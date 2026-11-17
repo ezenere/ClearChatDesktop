@@ -654,6 +654,32 @@ test('turno continuado: ruído com a resposta JÁ pronta (não ouvida) devolve a
   m.stop()
 })
 
+test('mudo com a fala ainda aberta (cliente que só descartou): termina como fala sem texto — a resposta retida volta, nada fica preso em "Ouvindo…"', async () => {
+  synthMode = 'gated'
+  synthCalls.length = 0
+  emitted.length = 0
+  gates.length = 0
+  const { manager: m } = await boot()
+  m.stop()
+  const { sid } = await newChat()
+  m.start(sid)
+  m.speechBegin()
+  m.speechEnd()
+  const before = requests.length
+  m.turn('duas')
+  await waitFor(() => synthCalls.length >= 1, 8000, '1ª síntese')
+  m.speechBegin({ dropped: [] }) // fala do usuário: a resposta fica retida
+  synthMode = 'auto'
+  await idle(sid)
+  // o usuário muta no meio da fala e o cliente não mandou o turno dela
+  const st = m.mute(true)
+  assert.equal(st.muted, true)
+  await waitFor(() => emitted.includes('WAV:Primeira frase.'), 8000, 'resposta liberada')
+  assert.equal(requests.length - before, 1, 'nada regerado')
+  m.mute(false)
+  m.stop()
+})
+
 // ---------------- histórico idêntico + overrides ----------------
 
 test('histórico de um turno de voz = de um turno de texto + meta.voice (request idêntica)', async () => {

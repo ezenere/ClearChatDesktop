@@ -17,11 +17,15 @@ import {
   startTranscribeSession,
   STT_PARTIAL_WINDOW_MS,
   trimTrailingSilence,
-  VOICE_SAMPLE_RATE
+  VOICE_SAMPLE_RATE,
+  setGateVadDefault
 } from '../src/main/voice/session.ts'
 import { STT_PARTIAL_INTERVAL_MS, type SttLocalBackend } from '../src/main/voice/stt.ts'
 import type { TranscribeResult } from '../src/main/voice/stt.ts'
 import { DEFAULT_STT_SETTINGS, type SttSettings } from '../src/shared/voice.ts'
+
+// mecânica da sessão com áudio sintético que não é voz: portão só pelo nível (o modelo tem testes próprios)
+setGateVadDefault(false)
 
 // ---------------- helpers ----------------
 

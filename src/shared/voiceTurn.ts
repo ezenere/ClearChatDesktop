@@ -198,6 +198,13 @@ export function turnSilenceFor(end: UtteranceEnd, timing: TurnTiming): number {
 export type AdaptiveGateEvent = 'start' | 'speculate' | 'resume' | 'end' | null
 
 /**
+ * Duração máxima de UMA fala aberta (ms): passou disso, ela fecha mesmo sem o silêncio exigido — rede
+ * de segurança para um som que ainda passe por voz sem fim (TV, música); o que foi dito vira turno e
+ * a próxima fala abre outro.
+ */
+export const MAX_UTTERANCE_MS = 120_000
+
+/**
  * Porta de fala do usuário com fim de turno adaptativo (pura). `'start'` no 1º quadro audível;
  * `'speculate'` UMA vez por pausa quando o silêncio contínuo cruza `speculativeAtMs` (o chamador
  * pede a transcrição especulativa e devolve o veredito em `setVerdict`); `'resume'` quando a fala
@@ -213,6 +220,8 @@ export class AdaptiveTurnGate {
   #speculating = false
   #verdict: UtteranceEnd | null = null
   #specSeq = 0
+  /** Duração da fala aberta (ms, com as pausas). */
+  #openMs = 0
 
   constructor(timing: TurnTiming, threshold: number) {
     this.timing = timing
@@ -275,8 +284,14 @@ export class AdaptiveTurnGate {
       if (!loud) return null
       this.#speaking = true
       this.#silenceMs = 0
+      this.#openMs = dt
       this.#resetPause()
       return 'start'
+    }
+    this.#openMs += dt
+    if (this.#openMs >= MAX_UTTERANCE_MS) {
+      this.#close()
+      return 'end'
     }
     if (loud) {
       const resumed = this.#speculating
@@ -302,6 +317,7 @@ export class AdaptiveTurnGate {
   reset(): void {
     this.#speaking = false
     this.#silenceMs = 0
+    this.#openMs = 0
     this.#resetPause()
   }
 
@@ -313,6 +329,7 @@ export class AdaptiveTurnGate {
   #close(): void {
     this.#speaking = false
     this.#silenceMs = 0
+    this.#openMs = 0
     // o veredito fica legível até o próximo 'start' (o chamador decide reusar a especulação)
   }
 }

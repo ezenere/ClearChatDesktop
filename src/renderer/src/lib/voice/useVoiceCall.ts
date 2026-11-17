@@ -31,6 +31,7 @@ import { DEFAULT_BARGE_IN, DEFAULT_TURN_TIMING, type TurnTiming } from '@shared/
 import { DUCK_FADE_MS, PlaybackDuck, VoicedSpan, type BargeInReason } from '@shared/voicePolicy'
 import { AdaptiveTurnGate, classifyUtteranceEnd, type UtteranceEnd } from '@shared/voiceTurn'
 import { LevelGate } from '@shared/speechGate'
+import { VadStream } from '@shared/sileroVad'
 import { AudioCapture, type LevelFrame } from '../audio/capture'
 import { api, errorMessage } from '../api'
 import { useStore } from '../../store'
@@ -110,6 +111,8 @@ export function useVoiceCall(): void {
   const voicedRef = useRef(new VoicedSpan())
   /** Fala do usuário durante a reprodução: ducking → descartada (curta) × barge-in (insistiu). */
   const holdRef = useRef<PlaybackDuck | null>(null)
+  /** Fecha a fala aberta como no silêncio (o mudo no meio da fala — o que foi dito vira turno). */
+  const closeUtteranceRef = useRef<(() => void) | null>(null)
   /** Frases da resposta atual que começaram a tocar (barge-in: o histórico fica só com elas). */
   const startedRef = useRef<Set<string>>(new Set())
   /** Texto da fala atual chegando durante o ducking (parcial ao vivo) — o efeito da captura assina. */
@@ -343,6 +346,11 @@ export function useVoiceCall(): void {
     // ativação e digitação nunca abaixam a resposta nem abrem um turno. O nível chega com as
     // settings (antes de a captura abrir).
     let level = new LevelGate()
+    // modelo de voz (Silero — @shared/sileroVad): o quadro só é fala se o modelo disser voz; ruído
+    // constante, chiado e teclado não abrem nem seguram a fala. Aparelho lento demais / falha ao
+    // carregar → a regra por nível (registrado na timeline)
+    const vad = new VadStream()
+    let vadNoted = false
     const VOICED = 1
     const SPEECH = 0.5
     const gate = new AdaptiveTurnGate(timing, SPEECH)
@@ -433,6 +441,7 @@ export function useVoiceCall(): void {
       endUtterance(askedSeq === gate.specSeq && askedSeq > 0, voicedRef.current.spanMs)
       voicedRef.current.reset()
     }
+    closeUtteranceRef.current = closeUtterance
 
     /** Pausa cruzou ~250 ms: transcrição especulativa (na ordem dos pushes) → veredito. */
     const speculate = (seq: number): void => {
@@ -471,10 +480,22 @@ export function useVoiceCall(): void {
 
     const onLevel = (raw: number, frame?: LevelFrame): void => {
       setLevel(raw)
-      // com as amostras do quadro a regra é a completa do portão: estalo (tecla, batida) e
-      // sequência curta nunca são fala — digitar não abaixa a resposta nem abre um turno
+      // com as amostras do quadro a regra é a completa do portão: o modelo de voz (quando em uso),
+      // estalo (tecla, batida) e sequência curta nunca são fala — digitar não abaixa a resposta nem
+      // abre um turno
+      const prob = frame?.samples.length ? vad.push(frame.samples, frame.sampleRate) : null
+      if (!vadNoted && vad.unavailableReason) {
+        vadNoted = true
+        timeline({
+          kind: 'decision',
+          class: 'VAD',
+          played: false,
+          reason: `vad-${vad.unavailableReason}`,
+          latencyMs: Math.round(vad.avgMs)
+        })
+      }
       const voiced = frame?.samples.length
-        ? level.pushSamples(frame.samples, frame.sampleRate, { frameMs: frame.ms })
+        ? level.pushSamples(frame.samples, frame.sampleRate, { frameMs: frame.ms, vad: prob })
         : level.pushRms(raw, FRAME_MS)
       const rms = voiced ? VOICED : 0
       const ev = gate.push(rms, FRAME_MS)
@@ -573,6 +594,7 @@ export function useVoiceCall(): void {
       const all = await loadVoiceSettings()
       if (disposed) return
       level = new LevelGate({ activationDb: all.audioInput.activationDb })
+      vad.reset()
       const capture = new AudioCapture({ silence: false })
       captureRef.current = capture
       capture.on('level', onLevel)
@@ -603,6 +625,7 @@ export function useVoiceCall(): void {
     return () => {
       disposed = true
       gateRef.current = null
+      if (closeUtteranceRef.current === closeUtterance) closeUtteranceRef.current = null
       speakingRef.current = false
       prerollRef.current = []
       gate.reset()
@@ -620,7 +643,10 @@ export function useVoiceCall(): void {
   const toggleMute = useCallback(async (): Promise<void> => {
     const next = !useStore.getState().voiceCall.muted
     if (next) {
-      // captura pausada: microfone liberado; a fala em curso é descartada
+      // captura pausada: microfone liberado. A fala em curso FECHA como no silêncio (o que foi dito
+      // vira turno — mutar no meio da fala é "terminei"; ruído vira transcrição vazia e a chamada
+      // volta a ouvir); a fala por cima ainda não confirmada só devolve o volume
+      if (speakingRef.current || holdRef.current?.open) closeUtteranceRef.current?.()
       speakingRef.current = false
       prerollRef.current = []
       gateRef.current?.reset()

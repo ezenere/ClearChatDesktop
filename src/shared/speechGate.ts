@@ -15,6 +15,8 @@
 // Consumo: `src/main/voice/session.ts` (todas as vias — parciais, segmentos, especulação e a final;
 // ditado e chamada). Ver SPEC.md → "Áudio → Portão de ativação de fala".
 
+import { VadStream } from './sileroVad'
+
 // ---------------- nível de ativação (sensibilidade — `audioInput.activationDb`) ----------------
 
 /** Nível de ativação padrão (dBFS de RMS): abaixo disto nunca é fala. */
@@ -88,6 +90,29 @@ export const MIN_SPEECH_RUN_MS = 60
 export const SPEECH_RUN_HOLD_MS = 150
 /** Queda máxima (dB) do último quadro da janela em relação ao mais forte para confirmar a fala. */
 export const SPEECH_RUN_MAX_DECAY_DB = 12
+
+// ---------------- piso de ruído pelo mínimo (ruído alto constante) ----------------
+//
+// O piso só aprendia com quadros ABAIXO do limiar: ruído constante acima do nível de ativação
+// (ventilador, rua, o ganho automático do microfone do celular subindo o chiado quando o usuário
+// para de falar) contava como fala para sempre e o turno da chamada nunca fechava (2026-11-16). O
+// mínimo do nível numa janela de `FLOOR_MIN_WINDOW_MS` (em sub-janelas de `FLOOR_MIN_SUB_MS`)
+// independe da classificação: a fala tem pausas entre palavras (o mínimo dela fica no ruído), o
+// ruído constante não — então, com a janela cheia, o piso sobe até o mínimo dela.
+
+/** Janela (ms) do mínimo do nível que puxa o piso para cima. */
+export const FLOOR_MIN_WINDOW_MS = 2000
+/** Sub-janela (ms) do mínimo deslizante. */
+export const FLOOR_MIN_SUB_MS = 250
+
+// ---------------- com o modelo de voz (Silero — @shared/sileroVad) ----------------
+
+/** Probabilidade de voz que ABRE uma fala (o padrão do Silero) … */
+export const VAD_START_PROB = 0.5
+/** … e a que a mantém (histerese: o padrão do Silero, 0,15 abaixo). */
+export const VAD_END_PROB = 0.35
+/** Com o modelo, margem (dB) sobre o piso de ruído para o nível contar (o modelo separa o resto). */
+export const VAD_NOISE_MARGIN_DB = 3
 
 /** Energia (soma dos quadrados) de cada sub-bloco de `IMPULSE_SUBBLOCK_MS` (o resto fica fora). */
 export function subblockEnergies(samples: ArrayLike<number>, sampleRate: number): Float64Array {
@@ -182,8 +207,27 @@ export class LevelGate {
   /** Tempo desde o último quadro com nível de fala não impulsivo (ms). */
   #gapMs = 0
   #backfill = 0
+  /** Mínimo deslizante do nível: sub-janela atual e as anteriores completas (dBFS). */
+  #subMin = Infinity
+  #subMs = 0
+  #mins: number[] = []
 
-  constructor(opts: { activationDb?: number; noiseFloorDb?: number } = {}) {
+  /** O piso sobe até o mínimo do nível da janela (`FLOOR_MIN_WINDOW_MS`) — ruído alto constante. */
+  readonly #floorFromMin: boolean
+
+  constructor(
+    opts: {
+      activationDb?: number
+      noiseFloorDb?: number
+      /**
+       * Piso pelo mínimo da janela (padrão true — a detecção de fala da chamada: ruído constante não
+       * segura o turno). O portão do STT (`SpeechGate`) desliga: lá o modelo de voz rejeita o ruído
+       * e um trecho longo de nível constante ainda é áudio a transcrever.
+       */
+      floorFromMin?: boolean
+    } = {}
+  ) {
+    this.#floorFromMin = opts.floorFromMin !== false
     this.activationDb = normalizeActivationDb(opts.activationDb)
     this.#floorDb =
       typeof opts.noiseFloorDb === 'number' && Number.isFinite(opts.noiseFloorDb)
@@ -219,7 +263,8 @@ export class LevelGate {
     db: number,
     frameMs: number = GATE_FRAME_MS,
     impulsive = false,
-    energies?: Float64Array
+    energies?: Float64Array,
+    vad?: number | null
   ): boolean {
     const level = Number.isFinite(db) ? db : -120
     const dt = Number.isFinite(frameMs) && frameMs > 0 ? frameMs : GATE_FRAME_MS
@@ -228,7 +273,12 @@ export class LevelGate {
     const rate = (a: number): number => 1 - Math.pow(1 - a, k)
     if (level < this.#floorDb) this.#floorDb += rate(0.25) * (level - this.#floorDb)
     else if (!loud) this.#floorDb += rate(0.02) * (level - this.#floorDb)
+    // ruído alto constante: com a janela cheia, o piso sobe até o mínimo dela (~200 ms)
+    const minDb = this.#floorFromMin ? this.#trackMin(level, dt) : -Infinity
+    if (minDb > this.#floorDb) this.#floorDb += rate(0.1) * (minDb - this.#floorDb)
     this.#backfill = 0
+    if (typeof vad === 'number' && Number.isFinite(vad))
+      return this.#pushVad(level, dt, impulsive, vad)
     if (loud && !impulsive) {
       this.#gapMs = 0
       this.#runMs += dt
@@ -262,6 +312,57 @@ export class LevelGate {
   }
 
   /**
+   * Com a probabilidade do modelo de voz (`vad`, 0..1 — @shared/sileroVad): o quadro é fala quando o
+   * nível passa de `max(ativação, piso + VAD_NOISE_MARGIN_DB)` E o modelo diz voz — para ABRIR,
+   * `VAD_START_PROB` por `MIN_SPEECH_RUN_MS` seguidos (e o quadro não é um estalo); aberta, basta
+   * `VAD_END_PROB` (histerese) e pausas de até `SPEECH_RUN_HOLD_MS` não exigem nova confirmação.
+   * Ruído (ventilador, chiado, teclado) tem probabilidade baixa: não abre nem segura a fala.
+   */
+  #pushVad(level: number, dt: number, impulsive: boolean, vad: number): boolean {
+    const loud = level >= Math.max(this.activationDb, this.#floorDb + VAD_NOISE_MARGIN_DB)
+    const voice =
+      loud &&
+      vad >= (this.#confirmed ? VAD_END_PROB : VAD_START_PROB) &&
+      (this.#confirmed || !impulsive)
+    if (voice) {
+      this.#gapMs = 0
+      this.#runMs += dt
+      this.#runFrames++
+      if (this.#confirmed) return true
+      if (this.#runMs < MIN_SPEECH_RUN_MS - 1e-6) return false
+      this.#confirmed = true
+      this.#backfill = this.#runFrames - 1
+      return true
+    }
+    this.#gapMs += dt
+    this.#runMs = 0
+    this.#runFrames = 0
+    this.#runWindow = []
+    if (this.#confirmed && this.#gapMs > SPEECH_RUN_HOLD_MS) this.#confirmed = false
+    return false
+  }
+
+  /**
+   * Mínimo deslizante do nível (`FLOOR_MIN_WINDOW_MS`, em sub-janelas): −∞ enquanto a janela não
+   * encheu (no começo, uma fala sem pausa ainda não prova ruído constante).
+   */
+  #trackMin(level: number, dt: number): number {
+    if (level < this.#subMin) this.#subMin = level
+    this.#subMs += dt
+    const subs = Math.round(FLOOR_MIN_WINDOW_MS / FLOOR_MIN_SUB_MS)
+    if (this.#subMs >= FLOOR_MIN_SUB_MS - 1e-6) {
+      this.#mins.push(this.#subMin)
+      if (this.#mins.length > subs) this.#mins.shift()
+      this.#subMin = Infinity
+      this.#subMs = 0
+    }
+    if (this.#mins.length < subs) return -Infinity
+    let m = this.#subMin
+    for (const x of this.#mins) if (x < m) m = x
+    return m
+  }
+
+  /**
    * A janela da sequência é som sustentado: não está morrendo (último quadro perto do mais forte)
    * e, com as energias dos sub-blocos, a energia está espalhada por ela.
    */
@@ -281,9 +382,17 @@ export class LevelGate {
     return impulseRatioDb(all) < IMPULSE_MEAN_OVER_MEDIAN_DB
   }
 
-  /** Um quadro de RMS (0..1) — o nível que a captura emite (`impulsive` quando conhecido). */
-  pushRms(rms: number, frameMs: number = GATE_FRAME_MS, impulsive = false): boolean {
-    return this.pushDb(rmsToDb(rms), frameMs, impulsive)
+  /**
+   * Um quadro de RMS (0..1) — o nível que a captura emite (`impulsive` quando conhecido; `vad` = a
+   * probabilidade de voz do modelo, quando em uso).
+   */
+  pushRms(
+    rms: number,
+    frameMs: number = GATE_FRAME_MS,
+    impulsive = false,
+    vad?: number | null
+  ): boolean {
+    return this.pushDb(rmsToDb(rms), frameMs, impulsive, undefined, vad)
   }
 
   /**
@@ -293,7 +402,7 @@ export class LevelGate {
   pushSamples(
     samples: ArrayLike<number>,
     sampleRate: number,
-    opts: { frameMs?: number; scale?: number } = {}
+    opts: { frameMs?: number; scale?: number; vad?: number | null } = {}
   ): boolean {
     const n = samples.length
     let sum = 0
@@ -302,7 +411,7 @@ export class LevelGate {
     const rms = n ? Math.sqrt(sum / n) / scale : 0
     const energies = subblockEnergies(samples, sampleRate)
     const frameMs = opts.frameMs ?? (n * 1000) / (sampleRate > 0 ? sampleRate : 16_000)
-    return this.pushDb(rmsToDb(rms), frameMs, isImpulsiveEnergies(energies), energies)
+    return this.pushDb(rmsToDb(rms), frameMs, isImpulsiveEnergies(energies), energies, opts.vad)
   }
 }
 
@@ -318,17 +427,36 @@ export class SpeechGate {
   readonly sampleRate: number
   readonly activationDb: number
   readonly #level: LevelGate
+  /** Modelo de voz (Silero) — a mesma regra da detecção de fala da chamada; null = só o nível. */
+  readonly #vad: VadStream | null
   #flags = new Uint8Array(1024)
   #frames = 0
   #residual = new Uint8Array(0)
+  /** Probabilidade de voz informada no `push` atual (null = modelo próprio / só o nível). */
+  #external: number | null = null
 
-  constructor(opts: { activationDb?: number; sampleRate?: number; noiseFloorDb?: number } = {}) {
+  constructor(
+    opts: {
+      activationDb?: number
+      sampleRate?: number
+      noiseFloorDb?: number
+      /** true = com o modelo de voz (`VadStream` próprio); ou um já pronto (testes). */
+      vad?: boolean | VadStream
+    } = {}
+  ) {
     this.sampleRate = opts.sampleRate && opts.sampleRate > 0 ? opts.sampleRate : 16_000
     this.activationDb = normalizeActivationDb(opts.activationDb)
     this.#level = new LevelGate({
       activationDb: opts.activationDb,
-      noiseFloorDb: opts.noiseFloorDb
+      noiseFloorDb: opts.noiseFloorDb,
+      floorFromMin: false
     })
+    this.#vad = opts.vad instanceof VadStream ? opts.vad : opts.vad ? new VadStream() : null
+  }
+
+  /** O modelo de voz está decidindo (carregou e o aparelho dá conta). */
+  get vadActive(): boolean {
+    return !!this.#vad?.available
   }
 
   /** Bytes de PCM16 por quadro. */
@@ -356,8 +484,13 @@ export class SpeechGate {
     return i >= 0 && i < this.#frames && this.#flags[i] === 1
   }
 
-  /** Acrescenta PCM16 (little-endian); quadros incompletos esperam o próximo pedaço. */
-  push(pcm: Uint8Array): void {
+  /**
+   * Acrescenta PCM16 (little-endian); quadros incompletos esperam o próximo pedaço. `vad` = a
+   * probabilidade de voz que o chamador JÁ calculou para este pedaço (a chamada do celular — um
+   * modelo só por aparelho): vale para os quadros dele, no lugar do modelo próprio.
+   */
+  push(pcm: Uint8Array, vad?: number | null): void {
+    this.#external = typeof vad === 'number' && Number.isFinite(vad) ? vad : null
     const fb = this.frameBytes
     let buf = pcm
     if (this.#residual.length) {
@@ -376,7 +509,11 @@ export class SpeechGate {
   }
 
   #frame(samples: Float32Array): void {
-    const voiced = this.#level.pushSamples(samples, this.sampleRate, { frameMs: GATE_FRAME_MS })
+    const vad = this.#external ?? (this.#vad ? this.#vad.push(samples, this.sampleRate) : null)
+    const voiced = this.#level.pushSamples(samples, this.sampleRate, {
+      frameMs: GATE_FRAME_MS,
+      vad
+    })
     if (this.#frames >= this.#flags.length) {
       const bigger = new Uint8Array(this.#flags.length * 2)
       bigger.set(this.#flags)

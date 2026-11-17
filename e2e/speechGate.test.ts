@@ -19,13 +19,20 @@ import {
   normalizeActivationDb,
   rmsToDb
 } from '../src/shared/speechGate.ts'
-import { startTranscribeSession, VOICE_SAMPLE_RATE } from '../src/main/voice/session.ts'
+import {
+  startTranscribeSession,
+  VOICE_SAMPLE_RATE,
+  setGateVadDefault
+} from '../src/main/voice/session.ts'
 import { DEFAULT_STT_SETTINGS, normalizeAudioInput, type SttSettings } from '../src/shared/voice.ts'
 import { SCHEMA } from '../src/main/dbSchema'
 import { ensureMemorySchema } from '../src/main/memory/schema'
 import { ensureSearchIndex } from '../src/main/searchIndex'
 import { ensureSyncSchema } from '../src/main/sync/schema'
 import { applyRemote, buildLocal } from '../src/main/sync/records'
+
+// mecânica da sessão com áudio sintético que não é voz: portão só pelo nível (o modelo tem testes próprios)
+setGateVadDefault(false)
 
 // ---------------- sinais sintéticos (PCM16 mono 16 kHz) ----------------
 

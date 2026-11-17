@@ -147,6 +147,11 @@ export interface TranscribeSessionDeps {
    */
   segmented?: boolean
   /**
+   * Portão do STT com o modelo de voz (Silero — @shared/sileroVad; padrão true): só o trecho que o
+   * modelo julga voz vai ao STT. false = só o nível (testes que medem o portão por nível).
+   */
+  vad?: boolean
+  /**
    * Falha FATAL (chave/cota/config) numa parcial, segmento ou especulação — a final ainda vai
    * falhar: a chamada de voz encerra já em vez de esperar o fim da fala (o IPC repassa).
    */
@@ -900,6 +905,16 @@ async function transcribeFinal(
 }
 
 /**
+ * Portão do STT com o modelo de voz por padrão (`deps.vad` decide por sessão). Os testes da MECÂNICA
+ * da sessão (parciais, segmentos, final) usam áudio sintético que não é voz (seno, bytes constantes)
+ * e desligam aqui; o portão com o modelo tem os testes próprios (`e2e/sileroVad.test.ts`).
+ */
+let gateVadDefault = true
+export function setGateVadDefault(on: boolean): void {
+  gateVadDefault = on
+}
+
+/**
  * Cria a sessão de transcrição (uma ativa por vez). `push` acumula PCM16 mono 16 kHz; parciais
  * melhor-esforço saem por `onPartial`; `stop()` transcreve o buffer final (com fallback quando há
  * `local` injetado) e `cancel()` descarta tudo sem transcrever. **Autocura**: uma sessão ativa
@@ -956,7 +971,9 @@ export function startTranscribeSession(
     gate: new SpeechGate({
       activationDb: opts.activationDb,
       sampleRate: VOICE_SAMPLE_RATE,
-      noiseFloorDb: lastNoiseFloorDb
+      noiseFloorDb: lastNoiseFloorDb,
+      // modelo de voz (Silero): só a fala de verdade vai ao STT — a mesma regra da chamada
+      vad: deps.vad ?? gateVadDefault
     }),
     // segmentos só com o backend da final utilizável (modo local sem motor: a final já falha)
     // (modo local sem motor: o 1º segmento falha com erro `config` e desliga a segmentação)

@@ -645,11 +645,21 @@ export class VoiceCallManager {
     this.stop(f.reason)
   }
 
-  /** Mudo do microfone (a captura é pausada no renderer; aqui só reflete no estado). */
+  /**
+   * Mudo do microfone (a captura é pausada no renderer/celular). O cliente fecha a fala em curso
+   * ANTES do mudo (o que foi dito vira turno); se ela ainda estiver aberta aqui (cliente que só
+   * descartou), ela termina como fala sem texto — a resposta retida volta, o turno parado retoma —
+   * em vez de deixar a chamada presa em "Ouvindo…" (o mudo não encerrava o turno, 2026-11-16).
+   */
   mute(muted: boolean): VoiceCallState {
     if (!this.#sessionId) return this.state()
     this.#muted = !!muted
-    // mudo descarta a fala em curso (o renderer não manda o turno dela)
+    if (this.#muted && this.#machine.userSpeaking) {
+      this.#interruptingSpeech = false
+      this.#machine.speechEnded()
+      this.#emitTimeline({ ts: this.#now(), kind: 'speech-end' })
+      return this.turn('')
+    }
     if (this.#muted) this.#interruptingSpeech = false
     this.#emitState()
     return this.state()

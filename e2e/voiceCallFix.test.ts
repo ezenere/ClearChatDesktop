@@ -42,9 +42,13 @@ import { VoiceCallManager, type VoiceCallUtterance } from '../src/main/voice/cal
 import {
   STT_SEGMENT_MIN_MS,
   joinSegments,
-  startTranscribeSession
+  startTranscribeSession,
+  setGateVadDefault
 } from '../src/main/voice/session.ts'
 import type { AgentEvent, Chat, ChatConfig } from '../src/shared/types.ts'
+
+// mecânica da sessão com áudio sintético que não é voz: portão só pelo nível (o modelo tem testes próprios)
+setGateVadDefault(false)
 
 const RATE = 24_000
 const tick = (ms = 0): Promise<void> => new Promise((r) => setTimeout(r, ms))
