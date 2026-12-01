@@ -128,8 +128,10 @@ export interface ClaudeArgsInput {
   model: string
   effort?: string | null
   systemPromptFile: string
-  /** Arquivo .jsonl da sessão a retomar (caminho absoluto). */
+  /** Sessão a retomar (id; o arquivo fica em `claudeProjectsDir(cwd)`). */
   resume?: string | null
+  /** Sessão nova com este id (1º turno, sem histórico para importar). */
+  sessionId?: string | null
   /** Ponte MCP com as tools do ClearChat; null = sem tools (chamadas laterais). */
   mcp?: ClaudeMcp | null
   /** false = `--no-session-persistence` (chamadas laterais: nada fica gravado). */
@@ -174,11 +176,23 @@ export function claudeArgs(i: ClaudeArgsInput): string[] {
     )
   }
   if (i.resume) args.push('--resume', i.resume)
+  else if (i.sessionId) args.push('--session-id', i.sessionId)
   if (i.persist === false) args.push('--no-session-persistence')
   return args
 }
 
 // ---------------- sessão importada ----------------
+
+/**
+ * Pasta onde o Claude Code guarda as sessões de uma pasta de trabalho: `<config>/projects/<cwd com
+ * cada caractere não alfanumérico trocado por '-'>` (conferido nas sessões desta máquina em
+ * 2026-12-01). A pasta de trabalho do motor é do ClearChat e curta — o nome é previsível também no
+ * Windows. Retomar pelo id acha o arquivo aí e continua gravando nele.
+ */
+export function claudeProjectsDir(cwd: string, env: Record<string, string | undefined>): string {
+  const config = env.CLAUDE_CONFIG_DIR || join(env.HOME || env.USERPROFILE || '', '.claude')
+  return join(config, 'projects', cwd.replace(/[^A-Za-z0-9]/g, '-'))
+}
 
 export type ClaudeBlock = Record<string, unknown> & { type: string }
 export interface ClaudeMessage {

@@ -2,7 +2,7 @@
 // núcleo do motor Claude Code (ambiente sem chaves de API, argumentos, sessão importada, processo).
 // Nada aqui chama modelo: o `claude` dos testes é um falso (e2e/fakes/fakeClaude.mjs).
 // Rodar: node --import ./e2e/ts-hooks.mjs --test e2e/engines.test.ts
-import { test } from 'node:test'
+import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { McpBridge } from '../src/main/engines/bridge.ts'
@@ -17,6 +17,15 @@ import {
   stdinUserMessage,
   toClaudeToolName
 } from '../src/main/engines/claudeCode.ts'
+import { mkdtempSync, readFileSync, readdirSync, existsSync as fsExists } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join as pjoin, resolve as presolve } from 'node:path'
+import { claudeInfo, claudeProjectsDir } from '../src/main/engines/claudeCode.ts'
+import { runClaudeTurn, type ClaudeTurnDeps } from '../src/main/engines/claudeTurn.ts'
+import type { StreamAccumulator } from '../src/main/agent/llm.ts'
+import { mcpBridge } from '../src/main/engines/bridge.ts'
+
+after(() => mcpBridge.close())
 
 test('ponte MCP: lista as tools da sessão, chama com o _meta e recusa sem token', async () => {
   const bridge = new McpBridge()
@@ -249,4 +258,267 @@ test('claude: nomes das tools da ponte, binário e cota', () => {
   assert.equal(r?.utilization, 0.81)
   assert.equal(r?.windows?.five_hour.utilization, 0.06)
   assert.equal(parseRateLimit({}), null)
+})
+
+// ---------------- turno do motor com o `claude` falso ----------------
+
+const FAKE = presolve('e2e/fakes/fakeClaude.mjs')
+
+function setup(scenario = 'text'): {
+  dir: string
+  env: Record<string, string>
+  logs: () => Record<string, unknown>[]
+} {
+  const dir = mkdtempSync(pjoin(tmpdir(), 'cc-engine-'))
+  const log = pjoin(dir, 'log.jsonl')
+  const env = {
+    HOME: dir,
+    PATH: process.env.PATH ?? '',
+    CLAUDE_CONFIG_DIR: pjoin(dir, 'claude-config'),
+    FAKE_CLAUDE_LOG: log,
+    FAKE_CLAUDE_SCENARIO: scenario,
+    NODE_PATH: presolve('node_modules')
+  }
+  return {
+    dir,
+    env,
+    logs: () =>
+      fsExists(log)
+        ? readFileSync(log, 'utf8')
+            .trim()
+            .split('\n')
+            .map((l) => JSON.parse(l))
+        : []
+  }
+}
+
+function deps(over: Partial<ClaudeTurnDeps> = {}): ClaudeTurnDeps & {
+  commits: StreamAccumulator[]
+  tools: { id: string; name: string; args: string }[]
+} {
+  const commits: StreamAccumulator[] = []
+  const tools: { id: string; name: string; args: string }[] = []
+  return {
+    commits,
+    tools,
+    signal: new AbortController().signal,
+    onDraft: () => {},
+    onCommit: (acc) => commits.push(structuredClone({ ...acc })),
+    runTool: async (id, name, args) => {
+      // a tool só roda depois da mensagem que a contém estar gravada
+      assert.ok(
+        commits.some((c) => c.toolCalls.some((t) => t.id === id)),
+        'mensagem gravada antes'
+      )
+      tools.push({ id, name, args })
+      return { content: [{ type: 'text', text: 'conteúdo A' }] }
+    },
+    ...over
+  }
+}
+
+const body = (messages: unknown[], tools = true): Record<string, unknown> => ({
+  model: 'haiku',
+  system: [{ type: 'text', text: 'Você é o ClearChat.' }],
+  messages,
+  ...(tools
+    ? {
+        tools: [
+          {
+            name: 'read_file',
+            description: 'Lê',
+            input_schema: { type: 'object', properties: { path: { type: 'string' } } },
+            cache_control: { type: 'ephemeral' }
+          }
+        ]
+      }
+    : {})
+})
+
+test('turno: importa o histórico (outro provedor) na sessão do Claude Code e manda só a última mensagem', async () => {
+  const s = setup('text')
+  const d = deps()
+  const r = await runClaudeTurn(
+    {
+      bin: FAKE,
+      env: s.env,
+      cwd: pjoin(s.dir, 'work'),
+      version: '9.9.9',
+      model: 'haiku',
+      effort: 'low',
+      resume: null,
+      body: body([
+        { role: 'user', content: [{ type: 'text', text: 'oi' }] },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'call_gpt', name: 'read_file', input: { path: 'x' } }]
+        },
+        { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'call_gpt', content: 'X' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'resposta do GPT' }] },
+        { role: 'user', content: [{ type: 'text', text: 'e agora?' }] }
+      ])
+    },
+    d
+  )
+  assert.equal(r.kind, 'final')
+  if (r.kind !== 'final') return
+  assert.equal(r.text, 'olá do fake')
+  const run = s.logs()[0] as {
+    args: string[]
+    stdin: { message: { content: unknown } }
+    env: string[]
+  }
+  const resume = run.args[run.args.indexOf('--resume') + 1]
+  assert.equal(r.sessionId, resume)
+  const file = pjoin(claudeProjectsDir(pjoin(s.dir, 'work'), s.env), `${resume}.jsonl`)
+  const lines = readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+  assert.equal(lines.length, 4, 'o histórico sem a última mensagem')
+  assert.equal(lines[1].message.content[0].name, 'mcp__clearchat__read_file')
+  assert.deepEqual(run.stdin.message.content, [{ type: 'text', text: 'e agora?' }])
+  assert.equal(run.args[run.args.indexOf('--effort') + 1], 'low')
+  assert.ok(!run.env.includes('ANTHROPIC_API_KEY'))
+  // o arquivo do system prompt é apagado no fim
+  assert.deepEqual(readdirSync(pjoin(s.dir, 'work', '.prompts')), [])
+  assert.equal(d.commits.length, 1)
+  assert.equal(d.commits[0].content, 'olá do fake')
+})
+
+test('turno: 1ª mensagem (sem histórico) abre sessão nova com --session-id; cursor válido retoma', async () => {
+  const s = setup('text')
+  const r1 = await runClaudeTurn(
+    {
+      bin: FAKE,
+      env: s.env,
+      cwd: pjoin(s.dir, 'work'),
+      version: '9',
+      model: 'haiku',
+      resume: null,
+      body: body([{ role: 'user', content: [{ type: 'text', text: 'oi' }] }], false)
+    },
+    deps()
+  )
+  assert.equal(r1.kind, 'final')
+  const a1 = (s.logs()[0] as { args: string[] }).args
+  assert.ok(a1.includes('--session-id') && !a1.includes('--resume'))
+  assert.ok(!a1.includes('--mcp-config'), 'sem tools: sem ponte')
+  const r2 = await runClaudeTurn(
+    {
+      bin: FAKE,
+      env: s.env,
+      cwd: pjoin(s.dir, 'work'),
+      version: '9',
+      model: 'haiku',
+      resume: 'sessao-nativa',
+      body: body([
+        { role: 'user', content: [{ type: 'text', text: 'oi' }] },
+        { role: 'assistant', content: [{ type: 'text', text: 'olá' }] },
+        { role: 'user', content: [{ type: 'text', text: 'de novo' }] }
+      ])
+    },
+    deps()
+  )
+  assert.equal(r2.kind, 'final')
+  const a2 = (s.logs()[1] as { args: string[] }).args
+  assert.equal(a2[a2.indexOf('--resume') + 1], 'sessao-nativa')
+  assert.ok(!fsExists(claudeProjectsDir(pjoin(s.dir, 'work'), s.env)), 'retomada não reescreve')
+})
+
+test('turno: tool pela ponte — espera a mensagem gravada, roda no runTool e o resultado volta ao motor', async () => {
+  const s = setup('tool')
+  const d = deps()
+  const limits: unknown[] = []
+  d.onRateLimit = (x) => limits.push(x)
+  const r = await runClaudeTurn(
+    {
+      bin: FAKE,
+      env: s.env,
+      cwd: pjoin(s.dir, 'work'),
+      version: '9',
+      model: 'haiku',
+      resume: null,
+      body: body([{ role: 'user', content: [{ type: 'text', text: 'leia a.txt' }] }])
+    },
+    d
+  )
+  assert.equal(r.kind, 'final')
+  if (r.kind !== 'final') return
+  assert.equal(r.text, 'li: conteúdo A')
+  assert.deepEqual(d.tools, [{ id: 'toolu_A', name: 'read_file', args: '{"path":"a.txt"}' }])
+  assert.equal(d.commits.length, 2)
+  assert.equal(d.commits[0].toolCalls[0].name, 'read_file', 'sem o prefixo da ponte')
+  assert.equal(d.commits[0].toolCalls[0].arguments, '{"path":"a.txt"}')
+  const bridgeLog = s.logs().find((l) => 'bridgeTools' in l) as { bridgeTools: string[] }
+  assert.deepEqual(bridgeLog.bridgeTools, ['read_file'])
+  assert.equal(limits.length, 1)
+})
+
+test('turno: erro do Claude Code vira mensagem legível; cancelar mata o processo', async () => {
+  const s = setup('error')
+  const r = await runClaudeTurn(
+    {
+      bin: FAKE,
+      env: s.env,
+      cwd: pjoin(s.dir, 'work'),
+      version: '9',
+      model: 'haiku',
+      resume: null,
+      body: body([{ role: 'user', content: [{ type: 'text', text: 'oi' }] }], false)
+    },
+    deps()
+  )
+  assert.equal(r.kind, 'error')
+  if (r.kind === 'error') assert.match(r.error, /Limite da assinatura Claude/)
+
+  const h = setup('hang')
+  const ctrl = new AbortController()
+  setTimeout(() => ctrl.abort(), 300)
+  const r2 = await runClaudeTurn(
+    {
+      bin: FAKE,
+      env: h.env,
+      cwd: pjoin(h.dir, 'work'),
+      version: '9',
+      model: 'haiku',
+      resume: null,
+      body: body([{ role: 'user', content: [{ type: 'text', text: 'oi' }] }], false)
+    },
+    deps({ signal: ctrl.signal })
+  )
+  assert.equal(r2.kind, 'aborted')
+
+  const bad = await runClaudeTurn(
+    {
+      bin: FAKE,
+      env: s.env,
+      cwd: pjoin(s.dir, 'work'),
+      version: '9',
+      model: 'haiku',
+      resume: null,
+      body: body([{ role: 'assistant', content: [{ type: 'text', text: 'x' }] }], false)
+    },
+    deps()
+  )
+  assert.equal(bad.kind, 'error', 'sem mensagem do usuário no fim: nada a enviar')
+})
+
+test('claude: initialize — modelos e conta sem chamar modelo (o e-mail não sai)', async () => {
+  const s = setup('text')
+  const info = await claudeInfo({ bin: FAKE, env: s.env, cwd: s.dir })
+  assert.equal(info.version, '9.9.9')
+  assert.equal(info.loggedIn, true)
+  assert.equal(info.apiProvider, 'firstParty')
+  assert.equal(info.subscriptionType, 'max')
+  assert.deepEqual(
+    info.models.map((m) => m.value),
+    ['default', 'haiku']
+  )
+  assert.deepEqual(info.models[1].supportedEffortLevels, ['low', 'high'])
+  assert.ok(!JSON.stringify(info).includes('@'))
+  await assert.rejects(
+    claudeInfo({ bin: pjoin(s.dir, 'nao-existe'), env: s.env, cwd: s.dir }),
+    /não foi encontrado/
+  )
 })
