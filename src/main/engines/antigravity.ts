@@ -23,6 +23,13 @@ import type { ApiMessage, ContentPart, EngineQuotaWindow } from '@shared/types'
 import { markReasoning, newAccumulator, type StreamAccumulator } from '../agent/llm'
 import { mcpBridge, type BridgeTool, type McpBridge } from './bridge'
 import { BRIDGE_SERVER } from './claudeCode'
+import {
+  agyConversationsDir,
+  agySteps,
+  readAgyTemplate,
+  writeAgyConversation,
+  type AgyTemplate
+} from './agyImport'
 
 /** Nome da tool como o `agy` a mostra ao modelo (servidor eager) ↔ nome no ClearChat. */
 export const AGY_TOOL_PREFIX = `mcp_${BRIDGE_SERVER}_`
@@ -407,6 +414,8 @@ export class AgyHost {
   #starting: Promise<void> | null = null
   /** Quantas vezes aqueceu (testes). */
   warmups = 0
+  /** Molde de conversa (do aquecimento) para a importação nativa do histórico; null = sem. */
+  template: AgyTemplate | null = null
 
   constructor(key: string) {
     this.key = key
@@ -418,7 +427,9 @@ export class AgyHost {
     systemPrompt: string,
     tools: BridgeTool[],
     bridge: McpBridge,
-    signal: AbortSignal
+    signal: AbortSignal,
+    /** O turno vai importar histórico: precisa do molde (aquece mesmo sem tools). */
+    needTemplate = false
   ): Promise<AcpClient> {
     const sig = JSON.stringify([
       sp.bin,
@@ -427,6 +438,8 @@ export class AgyHost {
       tools.map((t) => [t.name, t.description, t.inputSchema])
     ])
     if (this.#client && !this.#client.dead && this.#sig === sig) {
+      if (needTemplate && !this.template && !signal.aborted)
+        await this.#warmup(this.#client, sp).catch(() => undefined)
       this.#touch()
       return this.#client
     }
@@ -434,9 +447,11 @@ export class AgyHost {
     if (this.#client && !this.#client.dead && this.#sig === sig) return this.#client
     this.close()
     this.#sig = sig
-    this.#starting = this.#start(sp, systemPrompt, tools, bridge, signal).finally(() => {
-      this.#starting = null
-    })
+    this.#starting = this.#start(sp, systemPrompt, tools, bridge, signal, needTemplate).finally(
+      () => {
+        this.#starting = null
+      }
+    )
     await this.#starting
     this.#touch()
     return this.#client!
@@ -447,8 +462,10 @@ export class AgyHost {
     systemPrompt: string,
     tools: BridgeTool[],
     bridge: McpBridge,
-    signal: AbortSignal
+    signal: AbortSignal,
+    needTemplate: boolean
   ): Promise<void> {
+    this.template = null
     this.#reg = tools.length
       ? await bridge.register({
           tools: () => tools,
@@ -498,8 +515,16 @@ export class AgyHost {
       protocolVersion: 1,
       clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false }
     })
-    if (!tools.length || signal.aborted) return
-    // aquecimento: conecta a ponte MCP (sem isso o 1º turno sai sem as tools)
+    if ((!tools.length && !needTemplate) || signal.aborted) return
+    await this.#warmup(client, sp)
+  }
+
+  /**
+   * Aquecimento: conecta a ponte MCP (sem isso o 1º turno sai sem as tools) e deixa o MOLDE da
+   * importação nativa (esquema + agente com o system prompt); a conversa descartável vai para a
+   * lista de apagar.
+   */
+  async #warmup(client: AcpClient, sp: AgySpawn): Promise<void> {
     const w = await client.request<{ sessionId: string }>('session/new', {
       cwd: sp.cwd,
       mcpServers: []
@@ -517,6 +542,10 @@ export class AgyHost {
     })
     this.warmups++
     await client.request('session/close', { sessionId: w.sessionId }).catch(() => undefined)
+    const home = sp.env.HOME || sp.env.USERPROFILE || ''
+    this.template = home
+      ? readAgyTemplate(join(agyConversationsDir(home), `${w.sessionId}.db`))
+      : null
     forgetAgyConversation(w.sessionId)
   }
 
@@ -645,6 +674,21 @@ export type AgyTurnResult =
   | { kind: 'final'; text: string; sessionId: string; usage?: AgyUsage }
   | { kind: 'error'; error: string }
   | { kind: 'aborted'; partial: string }
+
+/**
+ * Monta a conversa do agy com o histórico (importação nativa). null = sem molde ou falhou — o
+ * turno cai no histórico em texto.
+ */
+function importHistory(host: AgyHost, sp: AgySpawn, history: ApiMessage[]): string | null {
+  const t = host.template
+  const home = sp.env.HOME || sp.env.USERPROFILE || ''
+  if (!t || !home) return null
+  try {
+    return writeAgyConversation(t, agySteps(history), agyConversationsDir(home))
+  } catch {
+    return null
+  }
+}
 
 /** Tools da request (Chat Completions) → tools da ponte. */
 export function agyBridgeTools(body: Record<string, unknown>): BridgeTool[] {
@@ -803,16 +847,35 @@ export async function runAgyTurn(i: AgyTurnInput, d: AgyTurnDeps): Promise<AgyTu
   }
   d.signal.addEventListener('abort', onAbort, { once: true })
   try {
+    const wantsImport = !i.resume && !i.ephemeral && history.some((m) => m.role !== 'system')
     client = await host.ensure(
       i.spawn,
       system ? textOf(system.content) : '',
       tools,
       d.bridge ?? mcpBridge,
-      d.signal
+      d.signal,
+      wantsImport
     )
     if (d.signal.aborted) return { kind: 'aborted', partial: '' }
-    let prompt: AcpBlock[]
-    if (i.resume) {
+    let prompt: AcpBlock[] | null = null
+    const imported = wantsImport ? importHistory(host, i.spawn, history) : null
+    if (imported) {
+      // histórico NATIVO: a conversa montada a partir do ClearChat (texto, mídia, tool calls)
+      try {
+        await client.request('session/load', {
+          sessionId: imported,
+          cwd: i.spawn.cwd,
+          mcpServers: []
+        })
+        sessionId = imported
+        prompt = inputBlocks(input)
+      } catch {
+        forgetAgyConversation(imported)
+      }
+    }
+    if (prompt) {
+      /* histórico importado */
+    } else if (i.resume) {
       await client.request('session/load', {
         sessionId: i.resume,
         cwd: i.spawn.cwd,

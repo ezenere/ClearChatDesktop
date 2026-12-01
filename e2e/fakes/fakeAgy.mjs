@@ -3,7 +3,8 @@
 // responde `agy models` / `agy -p /usage` — sem modelo nenhum. Config em $HOME/.fake-agy.json:
 // { log, scenario: 'text' | 'tool' | 'error' | 'hang' }.
 /* eslint-disable */
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -89,9 +90,32 @@ async function callBridge(path) {
 async function prompt(id, p) {
   const sid = p.sessionId
   const scenario = cfg.scenario || 'text'
-  // aquecimento do motor (conecta a ponte): só responde
+  // aquecimento do motor (conecta a ponte): só responde — e grava a conversa (o molde da importação)
   if (p.prompt?.[0]?.text === 'ok') {
     log({ warmup: sid })
+    if (cfg.template !== false) {
+      const dir = join(process.env.HOME || '', '.gemini', 'antigravity-cli', 'conversations')
+      mkdirSync(dir, { recursive: true })
+      // ids do falso se repetem entre processos (o real usa UUID): recomeça o arquivo
+      rmSync(join(dir, `${sid}.db`), { force: true })
+      const db = new DatabaseSync(join(dir, `${sid}.db`))
+      db.exec(
+        'CREATE TABLE `trajectory_meta` (`trajectory_id` text,`cascade_id` text,`trajectory_type` integer,`source` integer,PRIMARY KEY (`trajectory_id`))'
+      )
+      db.exec(
+        'CREATE TABLE `steps` (`idx` integer,`step_type` integer NOT NULL DEFAULT 0,`status` integer NOT NULL DEFAULT 0,`metadata` blob,`step_payload` blob,`step_format` integer NOT NULL DEFAULT 0,PRIMARY KEY (`idx`))'
+      )
+      db.exec(
+        'CREATE TABLE `trajectory_metadata_blob` (`id` text DEFAULT "main",`data` blob,PRIMARY KEY (`id`))'
+      )
+      db.exec('PRAGMA user_version = 1')
+      db.prepare('INSERT INTO trajectory_meta VALUES (?, ?, 4, 17)').run('traj-' + sid, sid)
+      db.prepare('INSERT INTO trajectory_metadata_blob VALUES (?, ?)').run(
+        'main',
+        Buffer.from(`agente clearchat da conversa ${sid}`)
+      )
+      db.close()
+    }
     return out({
       jsonrpc: '2.0',
       id,
@@ -200,6 +224,26 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     return out({ jsonrpc: '2.0', id: m.id, result: { sessionId: `agy-sessao-${++sessions}` } })
   if (m.method === 'session/close') return out({ jsonrpc: '2.0', id: m.id, result: {} })
   if (m.method === 'session/load') {
+    // conversa importada pelo ClearChat: registra o que foi montado (tipos dos passos e o agente)
+    const f = join(
+      process.env.HOME || '',
+      '.gemini',
+      'antigravity-cli',
+      'conversations',
+      `${m.params.sessionId}.db`
+    )
+    if (existsSync(f)) {
+      const db = new DatabaseSync(f, { readOnly: true })
+      const steps = db.prepare('SELECT idx, step_type, step_payload FROM steps ORDER BY idx').all()
+      const meta = db.prepare('SELECT data FROM trajectory_metadata_blob').get()
+      log({
+        imported: m.params.sessionId,
+        stepTypes: steps.map((r) => r.step_type),
+        payloads: steps.map((r) => Buffer.from(r.step_payload).toString('latin1')),
+        agent: meta ? Buffer.from(meta.data).toString() : null
+      })
+      db.close()
+    }
     // reprodução do histórico (o cliente ignora)
     update(m.params.sessionId, {
       sessionUpdate: 'user_message_chunk',

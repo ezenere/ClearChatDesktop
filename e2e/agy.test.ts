@@ -168,14 +168,17 @@ test('agy: modelos, cota e tipo da conta (sem gastar cota)', () => {
 
 // ---------------- turno ACP com o `agy` falso ----------------
 
-function setup(scenario: string): {
+function setup(
+  scenario: string,
+  extra: Record<string, unknown> = {}
+): {
   home: string
   ws: string
   logs: () => Record<string, unknown>[]
 } {
   const home = mkdtempSync(join(tmpdir(), 'agy-turn-'))
   const log = join(home, 'log.jsonl')
-  writeFileSync(join(home, '.fake-agy.json'), JSON.stringify({ log, scenario }))
+  writeFileSync(join(home, '.fake-agy.json'), JSON.stringify({ log, scenario, ...extra }))
   return {
     home,
     ws: join(home, 'ws'),
@@ -232,8 +235,8 @@ const body = (messages: ApiMessage[], withTools = true): Record<string, unknown>
     : {})
 })
 
-test('agy turno: sessão nova com o histórico em texto; o agente leva o system prompt', async () => {
-  const s = setup('text')
+test('agy turno: sem molde de conversa, o histórico vai em texto; o agente leva o system prompt', async () => {
+  const s = setup('text', { template: false })
   const d = deps()
   const r = await runAgyTurn(
     {
@@ -403,8 +406,10 @@ test('agy host: aquece uma vez, reaproveita o processo e reinicia se o prompt mu
       },
       deps()
     )
-  assert.equal((await run('prompt A')).kind, 'final')
-  assert.equal((await run('prompt A')).kind, 'final')
+  const ra = await run('prompt A')
+  assert.equal(ra.kind, 'final', JSON.stringify(ra))
+  const rb = await run('prompt A')
+  assert.equal(rb.kind, 'final', JSON.stringify(rb))
   const host = agyHost('host-reuso')
   assert.equal(host.warmups, 1, 'o mesmo processo nos dois turnos')
   const logs = s.logs()
@@ -412,7 +417,8 @@ test('agy host: aquece uma vez, reaproveita o processo e reinicia se o prompt mu
   assert.equal(logs.filter((l) => l.warmup).length, 1)
   assert.ok(logs.some((l) => l.method === 'session/close'))
   assert.ok(!s.logs().some((l) => l.conversations), 'nada apagado com o processo aberto')
-  assert.equal((await run('prompt B')).kind, 'final')
+  const rc = await run('prompt B')
+  assert.equal(rc.kind, 'final', JSON.stringify(rc))
   assert.equal(host.warmups, 2, 'prompt mudou: processo novo')
   // a conversa do 1º aquecimento sai da lista do agy quando o processo novo sobe
   await new Promise((r) => setTimeout(r, 500))
@@ -476,4 +482,131 @@ test('agy: tool compacta aceita campos extras; chamada recusada pelo agy vira re
   assert.deepEqual(errors, [
     ['call_x', 'read_file', "Erro: additional properties 'path' not allowed", true]
   ])
+})
+
+// ---------------- importação nativa ----------------
+
+test('agy import: histórico do ClearChat → passos do agy (texto, mídia, tool calls, resultado com imagem)', async () => {
+  const { agySteps } = await import('../src/main/engines/agyImport.ts')
+  const png = Buffer.from('89504e470d0a1a0a', 'hex')
+  const steps = agySteps([
+    { role: 'system', content: 'sys' },
+    {
+      role: 'user',
+      content: [
+        { type: 'text', text: 'oi, sou o Zé' },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${png.toString('base64')}` } }
+      ]
+    },
+    {
+      role: 'assistant',
+      content: 'vou ler',
+      reasoning: 'pensei',
+      tool_calls: [
+        {
+          id: 'call_a',
+          type: 'function',
+          function: { name: 'read_file', arguments: '{"path":"a.png","limit":3}' }
+        }
+      ]
+    },
+    {
+      role: 'tool',
+      tool_call_id: 'call_a',
+      content: [
+        { type: 'text', text: '[imagem a.png]' },
+        { type: 'image_url', image_url: { url: `data:image/png;base64,${png.toString('base64')}` } }
+      ]
+    },
+    { role: 'tool', tool_call_id: 'orfa', content: 'sem chamada' },
+    { role: 'assistant', content: 'pronto' }
+  ])
+  assert.deepEqual(
+    steps.map((x) => x.type),
+    [14, 15, 132, 15],
+    'system, raciocínio e resultado órfão ficam de fora'
+  )
+  const raw = steps.map((x) => x.payload.toString('latin1'))
+  assert.ok(
+    raw[0].includes('oi, sou o Z') &&
+      raw[0].includes('image/png') &&
+      raw[0].includes(png.toString('latin1'))
+  )
+  assert.ok(
+    raw[1].includes('mcp_clearchat_read_file') &&
+      raw[1].includes('call_a') &&
+      raw[1].includes('vou ler')
+  )
+  assert.ok(!raw[1].includes('pensei'))
+  assert.ok(
+    raw[2].includes('clearchat/read_file') && raw[2].includes('call_a'),
+    'o resultado ligado à chamada'
+  )
+  assert.ok(
+    raw[2].includes('limit') &&
+      raw[2].includes('[imagem a.png]') &&
+      raw[2].includes(png.toString('latin1'))
+  )
+})
+
+test('agy import: turno sem sessão nativa monta a conversa (molde do aquecimento) e manda só a mensagem nova', async () => {
+  const s = setup('text')
+  const d = deps()
+  const r = await runAgyTurn(
+    {
+      spawn: { bin: FAKE, env: { HOME: s.home, PATH: process.env.PATH ?? '' }, cwd: s.ws },
+      hostKey: 'host-import',
+      body: body([
+        { role: 'user', content: 'pergunta pro GPT' },
+        {
+          role: 'assistant',
+          content: '',
+          tool_calls: [
+            {
+              id: 'call_g',
+              type: 'function',
+              function: { name: 'read_file', arguments: '{"path":"x"}' }
+            }
+          ]
+        },
+        { role: 'tool', tool_call_id: 'call_g', content: 'X=42' },
+        { role: 'assistant', content: 'resposta do GPT' },
+        { role: 'user', content: 'e agora?' }
+      ]),
+      model: '',
+      resume: null
+    },
+    d
+  )
+  assert.equal(r.kind, 'final')
+  const logs = s.logs()
+  const imp = logs.find((l) => l.imported) as {
+    imported: string
+    stepTypes: number[]
+    payloads: string[]
+    agent: string
+  }
+  assert.ok(imp, 'session/load de uma conversa montada pelo ClearChat')
+  assert.deepEqual(imp.stepTypes, [14, 15, 132, 15])
+  assert.ok(imp.payloads[2].includes('X=42'))
+  const warm = (logs.find((l) => l.warmup) as { warmup: string }).warmup
+  assert.equal(
+    imp.agent,
+    `agente clearchat da conversa ${imp.imported}`,
+    'o agente do molde, com o id novo'
+  )
+  assert.notEqual(imp.imported, warm)
+  if (r.kind === 'final') assert.equal(r.sessionId, imp.imported)
+  const p = logs.find((l) => l.prompt) as { prompt: { text?: string }[] }
+  assert.deepEqual(
+    p.prompt.map((b) => b.text),
+    ['e agora?'],
+    'só a mensagem nova (o histórico já está na conversa)'
+  )
+  assert.ok(
+    !logs.some(
+      (l) => l.method === 'session/new' && l !== logs.find((x) => x.method === 'session/new')
+    ),
+    'nenhuma sessão nova além do aquecimento'
+  )
 })
