@@ -128,14 +128,13 @@ type CompactConfig = Pick<ChatConfig, 'toolsCompact' | 'toolsFull'>
 /** Nome antigo → atual (`bash` → `shell`, `search_tool` → `tool_search`); só as chaves próprias. */
 /**
  * Nome canônico: alias antigo → nome atual; o prefixo da ponte MCP dos motores de assinatura
- * (`mcp__clearchat__read_file`, como o Claude Code mostra as tools ao modelo) sai.
+ * (`mcp__tools__read_file`, como o Claude Code mostra as tools ao modelo) sai.
  */
 const aliased = (raw: string): string => {
-  const n = raw.startsWith('mcp__clearchat__')
-    ? raw.slice('mcp__clearchat__'.length)
-    : raw.startsWith('mcp_clearchat_') // Antigravity
-      ? raw.slice('mcp_clearchat_'.length)
-      : raw
+  // Claude Code (`mcp__tools__x`) e Antigravity (`mcp_tools_x`); `clearchat` = o nome antigo da ponte
+  const m =
+    /^mcp__(?:tools|clearchat)__(.+)$/.exec(raw) ?? /^mcp_(?:tools|clearchat)_(.+)$/.exec(raw)
+  const n = m ? m[1] : raw
   return Object.prototype.hasOwnProperty.call(TOOL_ALIASES, n) ? TOOL_ALIASES[n] : n
 }
 

@@ -23,8 +23,11 @@ import type { EngineQuotaWindow } from '@shared/types'
 /** Linha que o Claude Code sempre põe antes do nosso system prompt (não dá para tirar). */
 export const CLAUDE_CODE_PREFIX = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
 
-/** Nome do servidor MCP da ponte (as tools viram `mcp__clearchat__<tool>`). */
-export const BRIDGE_SERVER = 'clearchat'
+/**
+ * Nome do servidor MCP da ponte (as tools viram `mcp__tools__<tool>`). Neutro de propósito: o
+ * modelo vê esse nome em todas as tools — não deve revelar o app (só o prompt do usuário diz).
+ */
+export const BRIDGE_SERVER = 'tools'
 export const CLAUDE_TOOL_PREFIX = `mcp__${BRIDGE_SERVER}__`
 
 /** Nome da tool como o modelo do Claude Code vê ↔ nome no ClearChat. */
@@ -260,10 +263,10 @@ export function claudeSessionLines(input: {
     const message =
       m.role === 'assistant'
         ? {
-            id: `msg_clearchat_${String(i).padStart(4, '0')}`,
+            id: `msg_import_${String(i).padStart(4, '0')}`,
             type: 'message',
             role: 'assistant',
-            model: input.model ?? 'clearchat-import',
+            model: input.model ?? 'imported',
             content,
             stop_reason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn',
             stop_sequence: null,

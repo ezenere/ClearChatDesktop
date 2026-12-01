@@ -4,9 +4,9 @@
 // conversas montadas aqui (o modelo viu texto, imagens e PDF do usuário, tool calls de outro modelo
 // — inclusive duas na mesma resposta — e imagem em resultado de tool):
 //   - passo 14 (usuário): 19 { 2: texto, 3 { 1: texto }, 9* { 1: mime, 2: bytes } }
-//   - passo 15 (modelo):  20 { 1: texto, 8: texto, 7* { 1: id, 2: mcp_clearchat_<tool>, 3: args } }
+//   - passo 15 (modelo):  20 { 1: texto, 8: texto, 7* { 1: id, 2: mcp_tools_<tool>, 3: args } }
 //   - passo 132 (tool MCP): 5 { 4 { a chamada: id, nome, args } } — é o que liga o resultado à
-//     chamada (sem ele o agy ignora o passo) —, 133 { a tool: mcp + clearchat/<tool> },
+//     chamada (sem ele o agy ignora o passo) —, 133 { a tool: mcp + tools/<tool> },
 //     140 { 1* { 1: chave, 2: valor }, 2 { 1: resultado, 4* { 1: mime, 2: bytes } } }
 //   - tabelas: o esquema e a `trajectory_metadata_blob` (o agente: nome, system prompt…) vêm de um
 //     MOLDE — a conversa de aquecimento do mesmo processo/workspace —, com os ids trocados; sem ela
@@ -17,6 +17,7 @@ import { renameSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
 import type { ApiMessage, ContentPart } from '@shared/types'
+import { BRIDGE_SERVER } from './claudeCode'
 
 // ---------------- protobuf (escrita) ----------------
 
@@ -70,7 +71,7 @@ function mediaItems(f: number, c: ApiMessage['content']): Buffer[] {
   return out
 }
 
-const toolName = (name: string): string => `mcp_clearchat_${name}`
+const toolName = (name: string): string => `mcp_${BRIDGE_SERVER}_${name}`
 
 /** Pares chave/valor dos argumentos (o agy guarda assim; valores não-texto vão em JSON). */
 function argPairs(args: string): Buffer[] {
@@ -145,10 +146,10 @@ export function agySteps(history: ApiMessage[]): AgyStep[] {
             133,
             pbMsg(
               2,
-              pbMsg(1, pbBytes(1, 'mcp'), pbBytes(2, `clearchat/${call.name}`)),
+              pbMsg(1, pbBytes(1, 'mcp'), pbBytes(2, `${BRIDGE_SERVER}/${call.name}`)),
               pbInt(2, 1),
               pbBytes(5, 'mcp'),
-              pbBytes(6, `clearchat/${call.name}`)
+              pbBytes(6, `${BRIDGE_SERVER}/${call.name}`)
             )
           ),
           pbMsg(

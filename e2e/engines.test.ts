@@ -140,10 +140,10 @@ test('claude: argumentos — zero tools nativas, prompt por arquivo, ponte liber
   assert.equal(after('--model'), 'opus')
   assert.equal(after('--effort'), 'high')
   assert.equal(after('--resume'), '/tmp/x.jsonl')
-  assert.equal(after('--allowedTools'), 'mcp__clearchat')
+  assert.equal(after('--allowedTools'), 'mcp__tools')
   assert.deepEqual(JSON.parse(after('--settings')), { autoCompactEnabled: false })
   const mcp = JSON.parse(after('--mcp-config'))
-  assert.deepEqual(mcp.mcpServers.clearchat, {
+  assert.deepEqual(mcp.mcpServers.tools, {
     type: 'http',
     url: 'http://127.0.0.1:1/mcp',
     headers: { Authorization: 'Bearer t' }
@@ -228,7 +228,7 @@ test('claude: sessão importada — envelope encadeado, Messages API, tools com 
   }
   assert.ok(!('cache_control' in lines[0].message.content[0]), 'sem cache_control')
   assert.ok(!('cache_control' in lines[2].message.content[0].content[0]))
-  assert.equal(lines[1].message.content[1].name, 'mcp__clearchat__read_file')
+  assert.equal(lines[1].message.content[1].name, 'mcp__tools__read_file')
   assert.equal(lines[1].message.stop_reason, 'tool_use')
   assert.equal(lines[3].message.stop_reason, 'end_turn')
   assert.equal(lines[1].message.role, 'assistant')
@@ -242,8 +242,8 @@ test('claude: sessão importada — envelope encadeado, Messages API, tools com 
 
 test('claude: nomes das tools da ponte, binário e cota', () => {
   assert.equal(toClaudeToolName('read_file'), `${CLAUDE_TOOL_PREFIX}read_file`)
-  assert.equal(toClaudeToolName('mcp__clearchat__x'), 'mcp__clearchat__x')
-  assert.equal(fromClaudeToolName('mcp__clearchat__read_file'), 'read_file')
+  assert.equal(toClaudeToolName('mcp__tools__x'), 'mcp__tools__x')
+  assert.equal(fromClaudeToolName('mcp__tools__read_file'), 'read_file')
   assert.equal(fromClaudeToolName('Bash'), 'Bash')
   const have = new Set(['/home/u/.local/bin/claude'])
   assert.equal(
@@ -389,7 +389,7 @@ test('turno: importa o histórico (outro provedor) na sessão do Claude Code e m
     .split('\n')
     .map((l) => JSON.parse(l))
   assert.equal(lines.length, 4, 'o histórico sem a última mensagem')
-  assert.equal(lines[1].message.content[0].name, 'mcp__clearchat__read_file')
+  assert.equal(lines[1].message.content[0].name, 'mcp__tools__read_file')
   assert.deepEqual(run.stdin.message.content, [{ type: 'text', text: 'e agora?' }])
   assert.equal(run.args[run.args.indexOf('--effort') + 1], 'low')
   assert.ok(!run.env.includes('ANTHROPIC_API_KEY'))
@@ -616,4 +616,48 @@ test('cota: get_usage do Claude (formato do servidor e limits[]), aviso do turno
       }
     ]
   )
+})
+
+test('nada que os motores mostram ao modelo revela o app (só o prompt do usuário pode dizer)', async () => {
+  const { agentMarkdown, mcpConfigJson, transcriptBlocks } =
+    await import('../src/main/engines/antigravity.ts')
+  const { agySteps } = await import('../src/main/engines/agyImport.ts')
+  const seen = [
+    agentMarkdown('PROMPT DO USUÁRIO'),
+    mcpConfigJson({ url: 'http://127.0.0.1:1/mcp', headers: {} }, ['read_file']),
+    JSON.stringify(
+      claudeArgs({
+        model: 'haiku',
+        systemPromptFile: '/s',
+        mcp: { url: 'http://127.0.0.1:1/mcp', headers: {} }
+      })
+    ),
+    JSON.stringify(transcriptBlocks([{ role: 'user', content: 'oi' }])),
+    claudeSessionLines({
+      sessionId: 's',
+      cwd: '/w',
+      version: '1',
+      messages: [
+        { role: 'user', content: [{ type: 'text', text: 'oi' }] },
+        {
+          role: 'assistant',
+          content: [{ type: 'tool_use', id: 'c', name: 'read_file', input: {} }]
+        }
+      ]
+    }),
+    agySteps([
+      { role: 'user', content: 'oi' },
+      {
+        role: 'assistant',
+        content: '',
+        tool_calls: [
+          { id: 'c', type: 'function', function: { name: 'read_file', arguments: '{}' } }
+        ]
+      },
+      { role: 'tool', tool_call_id: 'c', content: 'x' }
+    ])
+      .map((s) => s.payload.toString('latin1'))
+      .join('|')
+  ].join('\n')
+  assert.ok(!/clear\s*chat/i.test(seen), 'nome do app no que vai ao modelo')
 })

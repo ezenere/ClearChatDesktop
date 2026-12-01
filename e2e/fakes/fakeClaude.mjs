@@ -47,7 +47,7 @@ function textMessage(text, id) {
 
 async function callBridge(path) {
   const cfg = JSON.parse(flag('--mcp-config'))
-  const s = cfg.mcpServers.clearchat
+  const s = cfg.mcpServers.tools
   const client = new Client({ name: 'claude-code', version: '0' })
   await client.connect(
     new StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: s.headers } })
@@ -136,7 +136,7 @@ async function turn(msg) {
       content_block: {
         type: 'tool_use',
         id: 'toolu_A',
-        name: `mcp__clearchat__${fileCfg.toolName || 'read_file'}`,
+        name: `mcp__tools__${fileCfg.toolName || 'read_file'}`,
         input: {}
       }
     })

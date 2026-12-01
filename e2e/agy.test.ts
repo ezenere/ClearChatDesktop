@@ -39,7 +39,7 @@ const FAKE = resolve('e2e/fakes/fakeAgy.mjs')
 test('agy: agente customizado — o prompt do ClearChat, sem partes padrão, tools nativas nem herança', () => {
   const md = agentMarkdown('Você é o ClearChat.\n---\nlinha com traços')
   const [, front, ...body] = md.split(/^---$/m)
-  assert.match(front, /name: clearchat/)
+  assert.match(front, /name: principal/)
   assert.match(front, /excludeDefaultComponents: true/)
   assert.match(front, /inheritCustomizations: false/)
   assert.match(front, /tools: \[\]/)
@@ -50,14 +50,14 @@ test('agy: agente customizado — o prompt do ClearChat, sem partes padrão, too
       'shell'
     ])
   )
-  assert.deepEqual(mcp.mcpServers.clearchat.tools, {
+  assert.deepEqual(mcp.mcpServers.tools.tools, {
     read_file: { eager: true },
     shell: { eager: true }
   })
-  assert.equal(mcp.mcpServers.clearchat.serverUrl, 'http://127.0.0.1:9/mcp')
-  assert.equal(mcp.mcpServers.clearchat.timeoutSeconds, -1)
+  assert.equal(mcp.mcpServers.tools.serverUrl, 'http://127.0.0.1:9/mcp')
+  assert.equal(mcp.mcpServers.tools.timeoutSeconds, -1)
   assert.deepEqual(JSON.parse(mcpConfigJson(null, [])), { mcpServers: {} })
-  assert.equal(fromAgyToolName('mcp_clearchat_read_file'), 'read_file')
+  assert.equal(fromAgyToolName('mcp_tools_read_file'), 'read_file')
   const tools = agyBridgeTools({
     tools: [
       {
@@ -533,13 +533,13 @@ test('agy import: histórico do ClearChat → passos do agy (texto, mídia, tool
       raw[0].includes(png.toString('latin1'))
   )
   assert.ok(
-    raw[1].includes('mcp_clearchat_read_file') &&
+    raw[1].includes('mcp_tools_read_file') &&
       raw[1].includes('call_a') &&
       raw[1].includes('vou ler')
   )
   assert.ok(!raw[1].includes('pensei'))
   assert.ok(
-    raw[2].includes('clearchat/read_file') && raw[2].includes('call_a'),
+    raw[2].includes('tools/read_file') && raw[2].includes('call_a'),
     'o resultado ligado à chamada'
   )
   assert.ok(

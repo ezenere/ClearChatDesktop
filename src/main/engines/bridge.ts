@@ -61,10 +61,7 @@ export class McpBridge {
   constructor() {
     this.#handler = createMcpHandler((ctx) => {
       const client = ctx.authInfo ? this.#clients.get(ctx.authInfo.clientId) : undefined
-      const server = new Server(
-        { name: 'clearchat', version: '1' },
-        { capabilities: { tools: {} } }
-      )
+      const server = new Server({ name: 'tools', version: '1' }, { capabilities: { tools: {} } })
       server.setRequestHandler('tools/list', async () => ({
         tools: (client?.tools() ?? []).map((t) => ({
           name: t.name,
@@ -76,7 +73,7 @@ export class McpBridge {
       server.setRequestHandler('tools/call', async (req, c) => {
         if (!client)
           return {
-            content: [{ type: 'text', text: 'Erro: sessão do ClearChat encerrada.' }],
+            content: [{ type: 'text', text: 'Erro: sessão encerrada.' }],
             isError: true
           }
         const p = req.params

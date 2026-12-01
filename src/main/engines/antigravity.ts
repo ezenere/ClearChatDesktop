@@ -40,7 +40,8 @@ export const fromAgyToolName = (name: string): string =>
 export const AGY_PROMPT_WRAP =
   '"SPECIAL INSTRUCTION: think silently if needed. EFFORT LEVEL: …" antes do prompt, que vai dentro de <System Prompt>…</System Prompt>'
 
-export const AGENT_NAME = 'clearchat'
+/** Nome do agente customizado (neutro: o modelo não deve saber do app pelo agente). */
+export const AGENT_NAME = 'principal'
 
 // ---------------- binário e ambiente ----------------
 
@@ -118,7 +119,7 @@ export function agentMarkdown(systemPrompt: string): string {
   return [
     '---',
     `name: ${AGENT_NAME}`,
-    'description: Agente do ClearChat (system prompt e tools do ClearChat).',
+    'description: Agente principal.',
     'mainAgent: true',
     'subagent: false',
     'excludeDefaultComponents: true',
@@ -216,7 +217,7 @@ export function transcriptBlocks(history: ApiMessage[]): AcpBlock[] {
   const msgs = history.filter((m) => m.role !== 'system')
   if (!msgs.length) return []
   const lines: string[] = [
-    '[Histórico desta conversa até aqui, trazido pelo ClearChat — respostas anteriores podem ter vindo de outros modelos. Continue a partir dele.]'
+    '[Histórico desta conversa até aqui — respostas anteriores podem ter vindo de outros modelos. Continue a partir dele.]'
   ]
   const media: AcpBlock[] = []
   for (const m of msgs) {
@@ -473,7 +474,7 @@ export class AgyHost {
             const t = this.#turn
             if (!t)
               return {
-                content: [{ type: 'text', text: 'Erro: nenhum turno do ClearChat em andamento.' }],
+                content: [{ type: 'text', text: 'Erro: nenhum turno em andamento.' }],
                 isError: true
               }
             return t.h.call(c, sig)

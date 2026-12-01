@@ -72,7 +72,7 @@ const chunk = (sid, text, kind = 'agent_message_chunk') =>
 
 async function callBridge(path) {
   const conf = JSON.parse(readFileSync(join(process.cwd(), '.agents', 'mcp_config.json'), 'utf8'))
-  const s = conf.mcpServers.clearchat
+  const s = conf.mcpServers.tools
   const client = new Client({ name: 'antigravity-client', version: 'v1.0.0' })
   await client.connect(
     new StreamableHTTPClientTransport(new URL(s.serverUrl), { requestInit: { headers: s.headers } })
@@ -84,7 +84,7 @@ async function callBridge(path) {
     _meta: { 'antigravity.google/conversation_id': 'x' }
   })
   await client.close()
-  return { tools: tools.map((t) => t.name), eager: conf.mcpServers.clearchat.tools, r }
+  return { tools: tools.map((t) => t.name), eager: conf.mcpServers.tools.tools, r }
 }
 
 async function prompt(id, p) {
@@ -126,7 +126,7 @@ async function prompt(id, p) {
     prompt: p.prompt,
     sessionId: sid,
     cwd: process.cwd(),
-    agent: readFileSync(join(process.cwd(), '.agents', 'agents', 'clearchat.md'), 'utf8')
+    agent: readFileSync(join(process.cwd(), '.agents', 'agents', 'principal.md'), 'utf8')
   })
   if (scenario === 'hang') return
   if (scenario === 'error')
@@ -137,7 +137,7 @@ async function prompt(id, p) {
       sessionUpdate: 'tool_call',
       status: 'in_progress',
       toolCallId: 'call_x',
-      name: 'mcp_clearchat_read_file',
+      name: 'mcp_tools_read_file',
       rawInput: { path: 'a.txt' }
     })
     update(sid, {
@@ -163,8 +163,8 @@ async function prompt(id, p) {
     chunk(sid, 'Lendo o arquivo.')
     const call = {
       toolCallId: 'call_1',
-      name: 'mcp_clearchat_read_file',
-      title: 'Run mcp_clearchat_read_file',
+      name: 'mcp_tools_read_file',
+      title: 'Run mcp_tools_read_file',
       kind: 'other',
       rawInput: { path: 'a.txt', toolSummary: 'ler a.txt' }
     }
