@@ -2,7 +2,7 @@
 // Ver SPEC.md → "Runner / fila / interrupção".
 import { randomUUID } from 'crypto'
 import { homedir } from 'os'
-import { dirname } from 'path'
+import { dirname, join } from 'path'
 import type {
   ApiMessage,
   ApprovalCheck,
@@ -151,6 +151,7 @@ import {
   accToDraft,
   fetchGenerationCost,
   finalizeToolCalls,
+  setEngineStreamer,
   LlmHttpError,
   markReasoning,
   newAccumulator,
@@ -162,6 +163,7 @@ import {
 import {
   availableTools,
   buildRequest,
+  sentMessages,
   maskRequest,
   modelInfoFor,
   nativeDeferral,
@@ -191,6 +193,14 @@ import {
 } from '@shared/toolSearch'
 import { getToolSearchCaps, markToolSearchFailure } from '../toolSearchCaps'
 import { adapterFor } from './adapters'
+import { runClaudeTurn } from '../engines/claudeTurn'
+import { engineComplete } from '../engines/complete'
+import { claudeAccountCheck, claudeRuntime } from '../engines/runtime'
+import { engineCursors } from '../engines/cursorRepo'
+import { canResume } from '../engines/cursor'
+import { outcomeToMcp } from '../engines/mcpResult'
+import { claudeProjectsDir } from '../engines/claudeCode'
+import { expandAttachments } from '../attachments'
 import { connectionErrorText, isConnectionFailure, retryAppClosedText } from '@shared/network'
 import {
   callWithNetworkRetry,
@@ -1251,6 +1261,10 @@ async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
   } catch (e) {
     return { kind: 'error', error: errMsg(e) }
   }
+  // motor de assinatura (Claude Code): o turno inteiro vai pelo CLI — o loop do modelo é dele; as
+  // tools voltam para cá pela ponte MCP (executeTool: aprovação, Smart-Approve, cards)
+  if (providerKind(provider) === 'claude-code')
+    return engineStep(st, signal, { session, chat, reqSession, req, history })
   /** Queda da busca nativa nesta chamada (o modo nativo recusado e por quê). */
   let fallback = null as { from: 'native-anthropic' | 'native-openrouter'; reason: string } | null
 
@@ -1589,6 +1603,136 @@ async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
   }
 
   return { kind: 'final', text: acc.content }
+}
+
+/**
+ * Turno de um motor de assinatura (Claude Code — engines/claudeTurn.ts). Cada resposta do modelo
+ * vira uma mensagem do assistente (como num passo normal) e cada tool roda aqui pela ponte; no fim,
+ * o cursor guarda a sessão nativa para o próximo turno retomá-la (cache) — só se o turno terminou
+ * bem. Erro/cancelamento: o cursor sai e o próximo turno reimporta o histórico.
+ */
+async function engineStep(
+  st: RunState,
+  signal: AbortSignal,
+  x: {
+    session: Session
+    chat: Chat
+    reqSession: Session
+    req: BuiltRequest
+    history: StoredMessage[]
+  }
+): Promise<StepResult> {
+  const { session, chat, req } = x
+  const maxTokens = req.body.max_tokens
+  const rt = await claudeRuntime({
+    maxOutputTokens: typeof maxTokens === 'number' ? maxTokens : undefined
+  })
+  if ('error' in rt) return { kind: 'error', error: rt.error }
+  const problem = await claudeAccountCheck()
+  if (problem) return { kind: 'error', error: problem }
+  const cursor = engineCursors.get(session.id)
+  const resume = canResume(sentMessages(x.history), cursor, 'claude-code')
+    ? cursor!.nativeSessionId
+    : null
+  let current: StreamAccumulator | null = null
+  const draft = throttle(() => {
+    if (current) emit({ type: 'draft', sessionId: session.id, draft: accToDraft(current) })
+  }, 40)
+  const effort = (req.body.output_config as { effort?: string } | undefined)?.effort ?? null
+  const callsById = new Map<string, ToolCall>()
+  dbg('engine', session.id.slice(0, 8), 'model', x.reqSession.model, resume ? 'retoma' : 'importa')
+  const r = await runClaudeTurn(
+    {
+      bin: rt.bin,
+      env: rt.env,
+      cwd: rt.cwd,
+      version: rt.version,
+      body: req.body,
+      model: x.reqSession.model,
+      effort,
+      resume
+    },
+    {
+      signal,
+      onDraft: (acc) => {
+        current = acc
+        draft.call()
+      },
+      onCommit: (acc, t0) => {
+        current = null
+        draft.cancel()
+        emit({ type: 'draft', sessionId: session.id, draft: null })
+        const calls: ToolCall[] = finalizeToolCalls(acc).map((t) => ({
+          id: t.id,
+          type: 'function',
+          function: { name: t.name, arguments: t.arguments }
+        }))
+        for (const c of calls) callsById.set(c.id, c)
+        const assistant: ApiMessage = {
+          role: 'assistant',
+          content: acc.content ? acc.content : calls.length ? null : '',
+          ...(calls.length ? { tool_calls: calls } : {}),
+          ...(acc.reasoning.trim() ? { reasoning: acc.reasoning } : {})
+        }
+        const meta: MessageMeta = {
+          model: acc.model ?? x.reqSession.model,
+          durationMs: Date.now() - t0,
+          ...withReasoningMs(acc)
+        }
+        // assinatura: tokens sim, custo não (o Claude Code só estima)
+        if (acc.usage) {
+          const usage = { ...acc.usage }
+          delete usage.cost
+          meta.usage = usage
+        }
+        Object.assign(meta, voiceReplyMeta(chat, session, acc.content))
+        append(session.id, assistant, meta)
+      },
+      runTool: async (id, name, args, sig) => {
+        const call = callsById.get(id) ?? {
+          id,
+          type: 'function' as const,
+          function: { name, arguments: args }
+        }
+        const out = await executeTool(st, session, id, name, args, sig)
+        appendToolOutcome(session, call, out)
+        const content = out.parts?.length
+          ? expandAttachments([{ role: 'tool', tool_call_id: id, content: out.parts }])[0].content
+          : out.content
+        return outcomeToMcp(content as string | ContentPart[], out.status !== 'ok')
+      }
+    }
+  )
+  draft.cancel()
+  emit({ type: 'draft', sessionId: session.id, draft: null })
+  if (r.kind === 'final') {
+    const path = messagesRepo.path(session.id)
+    const last = path[path.length - 1]
+    if (last && r.sessionId) {
+      if (cursor && cursor.nativeSessionId !== r.sessionId)
+        dropNativeSession(rt, cursor.nativeSessionId)
+      engineCursors.set(session.id, {
+        engine: 'claude-code',
+        nativeSessionId: r.sessionId,
+        lastMessageId: last.id
+      })
+    }
+    return { kind: 'final', text: r.text }
+  }
+  if (cursor) {
+    engineCursors.delete(session.id)
+    dropNativeSession(rt, cursor.nativeSessionId)
+  }
+  if (r.kind === 'aborted') return { kind: 'aborted', partial: r.partial }
+  return { kind: 'error', error: r.error }
+}
+
+/** Sessão nativa substituída (reimportada): o arquivo antigo do Claude Code sai. */
+function dropNativeSession(rt: { cwd: string; env: Record<string, string> }, id: string): void {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return
+  void import('fs').then(({ rm }) =>
+    rm(join(claudeProjectsDir(rt.cwd, rt.env), `${id}.jsonl`), { force: true }, () => {})
+  )
 }
 
 /**
@@ -4482,6 +4626,8 @@ export async function stopChat(chatId: string): Promise<void> {
 
 /** Inicialização: sessões que ficaram rodando/aguardando → 'interrupted' (+ repara pareamento). */
 export function initRunner(): void {
+  // chamadas avulsas (compactação, título, juiz…) por um motor de assinatura
+  setEngineStreamer(engineComplete)
   // card de falha de conexão aberto num fechamento abrupto: o turno vira erro (mensagem persistida)
   const staleRetry = sessionsRepo.markStaleRetry()
   for (const id of staleRetry) {

@@ -374,6 +374,8 @@ export interface ProviderTestResult {
   ok: boolean
   error?: string
   modelCount?: number
+  /** Motores de assinatura: o que foi encontrado (ex.: "Claude Code 2.1.333 · plano Max"). */
+  detail?: string
 }
 
 export interface ChatCreateInput {

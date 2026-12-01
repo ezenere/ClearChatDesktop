@@ -1,7 +1,12 @@
 import { CircleAlert, CircleCheck, Eye, EyeOff, PlugZap } from 'lucide-react'
 import { useState } from 'react'
 import type { ProviderTestResult } from '@shared/ipc'
-import { PROVIDER_KIND_LABEL, PROVIDER_KINDS, type ProviderKind } from '@shared/providerKinds'
+import {
+  isEngineKind,
+  PROVIDER_KIND_LABEL,
+  PROVIDER_KINDS,
+  type ProviderKind
+} from '@shared/providerKinds'
 import { draftWithBaseUrl, draftWithKind, parseHeaders, type ProviderDraft } from '../lib/provider'
 import { cn } from '../lib/format'
 import { Button, Label } from './ui/controls'
@@ -13,7 +18,35 @@ const KIND_DESCRIPTION: Record<ProviderKind, string> = {
   openrouter: 'OpenAI-compatible + extras (custo, reasoning, cache, PDF em qualquer modelo)',
   anthropic: 'POST /messages nativo: PDF, prompt caching, x-api-key',
   elevenlabs:
-    'Só voz: fala (TTS, WebSocket em streaming na chamada) — não aparece nos modelos de chat'
+    'Só voz: fala (TTS, WebSocket em streaming na chamada) — não aparece nos modelos de chat',
+  'claude-code': 'Sua assinatura Claude (Pro/Max) pelo Claude Code instalado neste computador',
+  antigravity: 'Sua conta Google pelo Antigravity CLI instalado neste computador'
+}
+
+/** Tipos oferecidos no formulário (o Antigravity entra quando o motor dele existir). */
+const FORM_KINDS: ProviderKind[] = PROVIDER_KINDS.filter((k) => k !== 'antigravity')
+
+function EngineHelp({ kind }: { kind: ProviderKind }): React.JSX.Element | null {
+  if (kind !== 'claude-code') return null
+  return (
+    <>
+      <p>
+        O ClearChat roda cada turno pelo <C>claude</C> oficial deste computador, logado com a sua
+        conta Claude — a cota é a da assinatura, sem chave de API. Instale o Claude Code e faça o
+        login no terminal (<C>claude</C>); o app nunca lê o seu login.
+      </p>
+      <p>
+        Vai só o que o ClearChat manda: o system prompt dele, as tools dele (por uma ponte MCP
+        local, com a aprovação de sempre) e o histórico do chat — importado na sessão do Claude Code
+        quando outro modelo respondeu antes. Sem tools nativas, CLAUDE.md ou configurações suas do
+        Claude Code. O “Ver request” mostra o que vai e a linha fixa que o Claude Code acrescenta.
+      </p>
+      <p>
+        Uso pessoal: a Anthropic não permite oferecer o login Claude a outras pessoas por um app. Só
+        no computador (o celular mostra os chats, mas o turno roda aqui).
+      </p>
+    </>
+  )
 }
 
 function BaseUrlHelp({ kind }: { kind: ProviderKind }): React.JSX.Element {
@@ -114,8 +147,8 @@ export function TestResult({
       )}
       <span className="min-w-0 break-words">
         {result.ok
-          ? `Conexão ok${result.modelCount != null ? ` · ${result.modelCount} modelos disponíveis` : ''}`
-          : result.error || 'Falha na conexão'}
+          ? `${result.detail ?? 'Conexão ok'}${result.modelCount != null ? ` · ${result.modelCount} modelos disponíveis` : ''}`
+          : `${result.error || 'Falha na conexão'}${result.detail ? ` (${result.detail})` : ''}`}
       </span>
     </div>
   )
@@ -151,6 +184,7 @@ export function ProviderFields({
                 Define o adaptador usado para falar com o provedor (formato da request, headers e
                 recursos como PDF e cache).
               </p>
+              <EngineHelp kind={draft.kind} />
             </ApiInfo>
           }
         >
@@ -158,87 +192,97 @@ export function ProviderFields({
         </Label>
         <Select<ProviderKind>
           value={draft.kind}
-          options={PROVIDER_KINDS.map((k) => ({
-            value: k,
-            label: PROVIDER_KIND_LABEL[k],
-            description: KIND_DESCRIPTION[k]
-          }))}
+          options={(FORM_KINDS.includes(draft.kind) ? FORM_KINDS : [...FORM_KINDS, draft.kind]).map(
+            (k) => ({
+              value: k,
+              label: PROVIDER_KIND_LABEL[k],
+              description: KIND_DESCRIPTION[k]
+            })
+          )}
           onChange={(k) => onChange(draftWithKind(draft, k))}
         />
       </div>
-      <div>
-        <Label
-          info={
-            <ApiInfo title="Base URL">
-              <BaseUrlHelp kind={draft.kind} />
-            </ApiInfo>
-          }
-        >
-          Base URL
-        </Label>
-        <input
-          className="field font-mono text-[12.5px]"
-          spellCheck={false}
-          value={draft.baseUrl}
-          onChange={(e) => onChange(draftWithBaseUrl(draft, e.target.value))}
-        />
-      </div>
-      <div>
-        <Label
-          info={
-            <ApiInfo title="API key">
-              <p>
-                Enviada no header{' '}
-                {draft.kind === 'anthropic' ? (
-                  <C>x-api-key: {'<chave>'}</C>
-                ) : draft.kind === 'elevenlabs' ? (
-                  <C>xi-api-key: {'<chave>'}</C>
-                ) : (
-                  <C>Authorization: Bearer {'<chave>'}</C>
-                )}{' '}
-                de cada request. Fica salva apenas no banco local; nos previews de request aparece
-                mascarada.
-              </p>
-            </ApiInfo>
-          }
-        >
-          API key
-        </Label>
-        <SecretInput
-          value={draft.apiKey}
-          autoFocus={autoFocusKey}
-          placeholder={
-            draft.kind === 'anthropic' ? 'sk-ant-…' : draft.kind === 'elevenlabs' ? 'sk_…' : 'sk-…'
-          }
-          onChange={(apiKey) => onChange({ ...draft, apiKey })}
-        />
-      </div>
-      {showHeaders && (
-        <div>
-          <Label
-            info={
-              <ApiInfo title="Headers extras">
-                <p>
-                  Objeto JSON de strings mesclado aos headers HTTP de todas as requests deste
-                  provedor (depois dos headers de autenticação e <C>Content-Type</C>).
-                </p>
-              </ApiInfo>
-            }
-            hint={headersErr ? <span className="text-danger">JSON inválido</span> : 'opcional'}
-          >
-            Headers extras
-          </Label>
-          <textarea
-            className={cn(
-              'field min-h-[64px] font-mono text-[12px]',
-              headersErr && 'border-danger/50'
-            )}
-            spellCheck={false}
-            placeholder='{ "X-Custom": "valor" }'
-            value={draft.headersText}
-            onChange={(e) => onChange({ ...draft, headersText: e.target.value })}
-          />
-        </div>
+      {!isEngineKind(draft.kind) && (
+        <>
+          <div>
+            <Label
+              info={
+                <ApiInfo title="Base URL">
+                  <BaseUrlHelp kind={draft.kind} />
+                </ApiInfo>
+              }
+            >
+              Base URL
+            </Label>
+            <input
+              className="field font-mono text-[12.5px]"
+              spellCheck={false}
+              value={draft.baseUrl}
+              onChange={(e) => onChange(draftWithBaseUrl(draft, e.target.value))}
+            />
+          </div>
+          <div>
+            <Label
+              info={
+                <ApiInfo title="API key">
+                  <p>
+                    Enviada no header{' '}
+                    {draft.kind === 'anthropic' ? (
+                      <C>x-api-key: {'<chave>'}</C>
+                    ) : draft.kind === 'elevenlabs' ? (
+                      <C>xi-api-key: {'<chave>'}</C>
+                    ) : (
+                      <C>Authorization: Bearer {'<chave>'}</C>
+                    )}{' '}
+                    de cada request. Fica salva apenas no banco local; nos previews de request
+                    aparece mascarada.
+                  </p>
+                </ApiInfo>
+              }
+            >
+              API key
+            </Label>
+            <SecretInput
+              value={draft.apiKey}
+              autoFocus={autoFocusKey}
+              placeholder={
+                draft.kind === 'anthropic'
+                  ? 'sk-ant-…'
+                  : draft.kind === 'elevenlabs'
+                    ? 'sk_…'
+                    : 'sk-…'
+              }
+              onChange={(apiKey) => onChange({ ...draft, apiKey })}
+            />
+          </div>
+          {showHeaders && (
+            <div>
+              <Label
+                info={
+                  <ApiInfo title="Headers extras">
+                    <p>
+                      Objeto JSON de strings mesclado aos headers HTTP de todas as requests deste
+                      provedor (depois dos headers de autenticação e <C>Content-Type</C>).
+                    </p>
+                  </ApiInfo>
+                }
+                hint={headersErr ? <span className="text-danger">JSON inválido</span> : 'opcional'}
+              >
+                Headers extras
+              </Label>
+              <textarea
+                className={cn(
+                  'field min-h-[64px] font-mono text-[12px]',
+                  headersErr && 'border-danger/50'
+                )}
+                spellCheck={false}
+                placeholder='{ "X-Custom": "valor" }'
+                value={draft.headersText}
+                onChange={(e) => onChange({ ...draft, headersText: e.target.value })}
+              />
+            </div>
+          )}
+        </>
       )}
     </div>
   )

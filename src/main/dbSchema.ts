@@ -86,4 +86,14 @@ CREATE TABLE IF NOT EXISTS schedules (
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_schedules_chat ON schedules(chat_id, status);
+
+-- Motores de assinatura (plano-assinaturas.md): a sessão nativa do motor (Claude Code, Antigravity)
+-- que espelha cada sessão do ClearChat e a última mensagem que ela já tem. Local (não sincroniza).
+CREATE TABLE IF NOT EXISTS engine_sessions (
+  session_id        TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+  engine            TEXT NOT NULL,
+  native_session_id TEXT NOT NULL,
+  last_message_id   TEXT NOT NULL,
+  updated_at        INTEGER NOT NULL
+);
 `

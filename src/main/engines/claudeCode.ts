@@ -411,7 +411,14 @@ export function runClaude(
       while ((nl = buf.indexOf('\n')) >= 0) {
         const line = buf.slice(0, nl)
         buf = buf.slice(nl + 1)
-        onLine(line)
+        try {
+          onLine(line)
+        } catch (e) {
+          // falha do lado do ClearChat ao tratar um evento: o turno termina com erro (sem travar)
+          child.kill('SIGTERM')
+          done({ ok: false, error: `falha ao tratar a resposta: ${(e as Error)?.message ?? e}` })
+          return
+        }
       }
     })
     child.stderr.setEncoding('utf8')
@@ -579,4 +586,15 @@ export function claudeInfo(
       }) + '\n'
     )
   })
+}
+
+/** Plano da conta do Claude Code (sem assinatura = conta de API → a cobrança seria por token). */
+export function claudeAccountProblem(info: ClaudeInfo): string | null {
+  if (!info.loggedIn)
+    return 'O Claude Code não está logado neste computador — rode `claude` no terminal e faça o login com a sua conta Claude.'
+  if (info.apiProvider && info.apiProvider !== 'firstParty')
+    return `O Claude Code está configurado para ${info.apiProvider} (nuvem/API), não para a assinatura Claude.`
+  if (!info.subscriptionType)
+    return 'O Claude Code está logado sem assinatura (conta de API): a cobrança seria por token. Faça o login com a conta Claude (Pro/Max).'
+  return null
 }

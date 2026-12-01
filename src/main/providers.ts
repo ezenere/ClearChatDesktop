@@ -8,6 +8,8 @@ import { adapterFor } from './agent/adapters'
 import { fetchAnthropicModels } from './agent/adapters/anthropic'
 import { readableError } from './agent/llm'
 import { listElevenLabsModels } from './voice/elevenlabs'
+import { claudeAccountProblem, type ClaudeModelOption } from './engines/claudeCode'
+import type { ReasoningEffort } from '@shared/types'
 
 const CACHE_MS = 5 * 60_000
 const cache = new Map<string, { at: number; key: string; models: ModelInfo[] }>()
@@ -59,6 +61,27 @@ export function mapModel(m: Record<string, unknown>): ModelInfo | null {
 
 type ModelsInput = Pick<Provider, 'baseUrl' | 'apiKey' | 'headers'> & { kind?: ProviderKind }
 
+/** Modelo do `initialize` do Claude Code → ModelInfo (esforço pelos níveis que ele informa). */
+export function claudeModelInfo(m: ClaudeModelOption): ModelInfo {
+  const family = m.description?.split(' · ')[0]?.trim()
+  const name =
+    m.value === 'default'
+      ? `Padrão do Claude Code${family ? ` (${family})` : ''}`
+      : family && family !== m.displayName
+        ? family
+        : m.displayName
+  const efforts = (m.supportedEffortLevels ?? []) as ReasoningEffort[]
+  return {
+    id: m.value,
+    name,
+    ...(/\[1m\]/i.test(m.value) ? { contextLength: 1_000_000 } : {}),
+    supportsTools: true,
+    inputModalities: ['text', 'image', 'file'],
+    supportedParams: efforts.length ? ['max_tokens', 'reasoning_effort'] : ['max_tokens'],
+    ...(efforts.length ? { reasoning: { efforts } } : {})
+  }
+}
+
 /** GET com erro legível (rede / HTTP / JSON inválido). */
 async function getJson(url: string, headers: Record<string, string>): Promise<unknown> {
   let res: Response
@@ -81,6 +104,12 @@ async function getJson(url: string, headers: Record<string, string>): Promise<un
 }
 
 async function fetchModels(p: ModelsInput): Promise<ModelInfo[]> {
+  if (providerKind(p) === 'claude-code') {
+    // sob demanda: o runtime do motor usa o Electron (os testes puros importam este módulo)
+    const { claudeAccount } = await import('./engines/runtime')
+    const info = await claudeAccount()
+    return info.models.map(claudeModelInfo)
+  }
   const base = p.baseUrl.replace(/\/+$/, '')
   if (!/^https?:\/\//i.test(base)) throw new Error('Base URL inválida (use http:// ou https://).')
   const adapter = adapterFor(p)
@@ -130,6 +159,16 @@ export async function testProvider(p: ProviderTestInput): Promise<ProviderTestRe
   try {
     const base = (p.baseUrl ?? '').trim().replace(/\/+$/, '')
     const kind = providerKind({ baseUrl: base, kind: p.kind })
+    if (kind === 'claude-code') {
+      const { claudeAccount } = await import('./engines/runtime')
+      const info = await claudeAccount()
+      const problem = claudeAccountProblem(info)
+      const plan = info.subscriptionType ? ` · plano ${info.subscriptionType}` : ''
+      const detail = `Claude Code ${info.version ?? '?'}${plan}`
+      return problem
+        ? { ok: false, error: problem, detail }
+        : { ok: true, modelCount: info.models.length, detail }
+    }
     const input = { kind, baseUrl: base, apiKey: (p.apiKey ?? '').trim(), headers: p.headers ?? {} }
     const models = await fetchModels(input)
     // /models do OpenRouter é público: valida a key em /key.

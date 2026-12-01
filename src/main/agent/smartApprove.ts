@@ -1,7 +1,7 @@
 // Smart-Approve no main: chamada ao juiz (fora do histórico) e liberações de uma vez só
 // ("Executar mesmo assim"). As regras puras ficam em @shared/smartApprove.
 import { DEFAULT_APP_SIGNATURE, resolveAppSignatureHeaders } from '@shared/appSignatures'
-import { providerKind } from '@shared/providerKinds'
+import { providerKind, usesMessagesFormat } from '@shared/providerKinds'
 import { planSideCall, sideChatBody, SIDE_THINKING } from '@shared/sideReasoning'
 import { sideCacheNote, sideWireMessages, type SideMessage } from '@shared/sideCache'
 import {
@@ -81,16 +81,15 @@ export function buildSideRequest(input: {
   const wire = sideWireMessages(messages, { cache: !!input.cache, kind, model })
   const cacheNote = sideCacheNote(wire)
   const notes = cacheNote ? [...plan.notes, cacheNote] : plan.notes
-  const body =
-    kind === 'anthropic'
-      ? // max_tokens é obrigatório na API nativa (o filtro nunca o tira na Anthropic)
-        buildAnthropicBody({
-          model,
-          messages: wire,
-          params: plan.send,
-          extra: plan.reasoning.thinking ? { thinking: plan.reasoning.thinking } : null
-        })
-      : sideChatBody(kind, model, wire, plan.send)
+  const body = usesMessagesFormat(kind)
+    ? // max_tokens é obrigatório na API nativa (o filtro nunca o tira na Anthropic)
+      buildAnthropicBody({
+        model,
+        messages: wire,
+        params: plan.send,
+        extra: plan.reasoning.thinking ? { thinking: plan.reasoning.thinking } : null
+      })
+    : sideChatBody(kind, model, wire, plan.send)
   return {
     url: adapter.chatUrl(provider.baseUrl),
     headers: adapter.headers(provider, signature),

@@ -41,6 +41,8 @@ export interface ClaudeTurnInput {
   effort?: string | null
   /** Sessão nativa a retomar (cursor válido); null = importar o histórico. */
   resume: string | null
+  /** Chamada avulsa (compactação, título, juiz…): a sessão é apagada no fim. */
+  ephemeral?: boolean
 }
 
 export interface ClaudeTurnDeps {
@@ -228,6 +230,9 @@ export async function runClaudeTurn(
     gate.close()
     reg?.dispose()
     rmSync(promptFile, { force: true })
+    const id = resume ?? sessionId
+    if (i.ephemeral && id)
+      rmSync(join(claudeProjectsDir(i.cwd, i.env), `${id}.jsonl`), { force: true })
   }
 }
 

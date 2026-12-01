@@ -1,5 +1,5 @@
 import { Sparkles } from 'lucide-react'
-import { providerKind } from '@shared/providerKinds'
+import { isEngineKind, providerKind } from '@shared/providerKinds'
 import { cn } from '../../lib/format'
 import { useStore } from '../../store'
 import { Tip } from '../ui/Tooltip'
@@ -31,10 +31,22 @@ export function ModelPill({
           <span className="text-faint"> · </span>
           <span className="font-mono">{model || 'sem modelo'}</span>
           <span className="block text-[11px] text-subtle">
-            Enviado como <code className="font-mono">model</code> para{' '}
-            {provider
-              ? `${provider.baseUrl}/${providerKind(provider) === 'anthropic' ? 'messages' : 'chat/completions'}`
-              : 'o endpoint do provedor'}{' '}
+            {provider && isEngineKind(providerKind(provider)) ? (
+              <>
+                Roda pelo{' '}
+                <code className="font-mono">
+                  {providerKind(provider) === 'claude-code' ? 'claude' : 'agy'}
+                </code>{' '}
+                deste computador (assinatura)
+              </>
+            ) : (
+              <>
+                Enviado como <code className="font-mono">model</code> para{' '}
+                {provider
+                  ? `${provider.baseUrl}/${providerKind(provider) === 'anthropic' ? 'messages' : 'chat/completions'}`
+                  : 'o endpoint do provedor'}
+              </>
+            )}{' '}
             · clique para trocar
           </span>
         </span>

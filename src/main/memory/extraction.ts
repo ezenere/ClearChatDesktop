@@ -11,7 +11,7 @@ import { withStoredOpenFile } from '@shared/openFile'
 import { DEFAULT_MEMORY_EXTRACTION_PROMPT } from '@shared/defaults'
 import { MEMORY_LIMITS as ML } from '@shared/limits'
 import type { MemoryExtractionResult } from '@shared/memory'
-import { providerKind } from '@shared/providerKinds'
+import { providerKind, usesMessagesFormat } from '@shared/providerKinds'
 import { toolDefinitionFor } from '@shared/tools'
 import type {
   ApiMessage,
@@ -106,17 +106,16 @@ export function buildExtractionRequest(
     chat.config.appSignatureCustom
   )
   const defs = tools.map((t) => toolDefinitionFor(t, []))
-  const body =
-    kind === 'anthropic'
-      ? buildAnthropicBody({ model, messages, tools: defs, params: {} })
-      : {
-          model,
-          messages,
-          tools: defs,
-          stream: true,
-          stream_options: { include_usage: true },
-          ...(kind === 'openrouter' ? { usage: { include: true } } : {})
-        }
+  const body = usesMessagesFormat(kind)
+    ? buildAnthropicBody({ model, messages, tools: defs, params: {} })
+    : {
+        model,
+        messages,
+        tools: defs,
+        stream: true,
+        stream_options: { include_usage: true },
+        ...(kind === 'openrouter' ? { usage: { include: true } } : {})
+      }
   return {
     url: adapter.chatUrl(provider.baseUrl),
     headers: adapter.headers(provider, signature),

@@ -1,0 +1,243 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
+// Motor Claude Code no runner real (plano-assinaturas.md §2), com o `claude` FALSO
+// (e2e/fakes/fakeClaude.mjs) — HOME e PATH apontam para uma pasta temporária: o `claude` de verdade
+// nunca roda. Cobre: 1º turno (sessão nova, cursor gravado), retomada (só a mensagem nova vai),
+// tool pela ponte com o executeTool de sempre (mensagem do assistente + resultado no histórico),
+// importação quando outro provedor respondeu no meio, conta sem assinatura bloqueada e o "Ver
+// request" com as notas do motor.
+// Rodar: node --import ./e2e/ts-hooks.mjs --test e2e/engineRunner.test.ts
+import { after, test } from 'node:test'
+import assert from 'node:assert/strict'
+import { registerHooks } from 'node:module'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+
+const TMP = mkdtempSync(join(tmpdir(), 'cc-runner-'))
+const BIN = join(TMP, 'bin')
+mkdirSync(BIN)
+symlinkSync(resolve('e2e/fakes/fakeClaude.mjs'), join(BIN, 'claude'))
+process.env.HOME = TMP
+process.env.PATH = [BIN, dirname(process.execPath), '/usr/bin', '/bin'].join(':')
+process.env.CLEARCHAT_TEST_USERDATA = TMP
+process.env.CLEARCHAT_SKIP_SHELL_ENV = '1'
+delete process.env.ANTHROPIC_API_KEY
+const LOG = join(TMP, 'claude.log')
+const scenario = (s: string): void =>
+  writeFileSync(join(TMP, '.fake-claude.json'), JSON.stringify({ log: LOG, scenario: s }))
+const runs = (): any[] =>
+  existsSync(LOG)
+    ? readFileSync(LOG, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l))
+        .filter((l) => l.args)
+    : []
+const arg = (r: any, f: string): string | undefined =>
+  r.args.includes(f) ? r.args[r.args.indexOf(f) + 1] : undefined
+
+const ELECTRON_STUB =
+  'data:text/javascript,' +
+  encodeURIComponent(`
+export const app = { getPath: () => process.env.CLEARCHAT_TEST_USERDATA, getVersion: () => '0.0.0', isPackaged: false }
+export class BrowserWindow { static getAllWindows() { return [] } }
+export const session = { fromPartition: () => ({}) }
+export const dialog = {}
+export const ipcMain = { handle() {} }
+export const nativeImage = {}
+export default { app, BrowserWindow, session, dialog, ipcMain, nativeImage }
+`)
+registerHooks({
+  resolve(spec, ctx, next) {
+    if (spec === 'electron') return { url: ELECTRON_STUB, shortCircuit: true }
+    return next(spec, ctx)
+  }
+})
+
+interface Mods {
+  runner: typeof import('../src/main/agent/runner.ts')
+  repo: typeof import('../src/main/repo.ts')
+  cursors: typeof import('../src/main/engines/cursorRepo.ts')
+  bridge: typeof import('../src/main/engines/bridge.ts')
+}
+let mods: Mods | null = null
+async function load(): Promise<Mods> {
+  if (mods) return mods
+  const llm = await import('../src/main/agent/llm.ts')
+  const complete = await import('../src/main/engines/complete.ts')
+  llm.setEngineStreamer(complete.engineComplete)
+  mods = {
+    runner: await import('../src/main/agent/runner.ts'),
+    repo: await import('../src/main/repo.ts'),
+    cursors: await import('../src/main/engines/cursorRepo.ts'),
+    bridge: await import('../src/main/engines/bridge.ts')
+  }
+  return mods
+}
+after(async () => {
+  if (mods) await mods.bridge.mcpBridge.close()
+})
+
+const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+async function waitFor<T>(
+  fn: () => T | null | undefined | false,
+  what: string,
+  ms = 10_000
+): Promise<T> {
+  const t0 = Date.now()
+  for (;;) {
+    const v = fn()
+    if (v) return v
+    if (Date.now() - t0 > ms) throw new Error(`timeout: ${what}`)
+    await sleep(25)
+  }
+}
+
+async function newChat(): Promise<string> {
+  const { repo } = await load()
+  const p = repo.providersRepo.create({
+    name: 'Claude Code',
+    kind: 'claude-code',
+    baseUrl: 'claude-code://local',
+    apiKey: '',
+    headers: {}
+  } as any)
+  const { session } = repo.chatsRepo.create({
+    config: { providerId: p.id, model: 'haiku', cwd: TMP, enabledTools: ['read_file'] } as any
+  })
+  return session.id
+}
+async function turn(sid: string, text: string): Promise<any[]> {
+  const { repo, runner } = await load()
+  runner.send(sid, text)
+  await waitFor(
+    () =>
+      !runner.isRunning(sid) &&
+      ['idle', 'error'].includes(repo.sessionsRepo.get(sid)!.status) &&
+      repo.sessionsRepo.get(sid),
+    `fim do turno (${text})`
+  )
+  return repo.messagesRepo.path(sid)
+}
+
+test('motor no runner: 1º turno abre sessão nova e grava o cursor; o 2º retoma mandando só a mensagem nova', async () => {
+  scenario('text')
+  const { cursors } = await load()
+  const sid = await newChat()
+  const n0 = runs().length
+  const msgs = await turn(sid, 'oi')
+  const r1 = runs()[n0]
+  assert.ok(r1, 'o claude falso rodou')
+  const native = arg(r1, '--session-id')
+  assert.ok(native, '1º turno: --session-id')
+  assert.equal(arg(r1, '--tools'), '')
+  assert.equal(arg(r1, '--model'), 'haiku')
+  assert.ok(arg(r1, '--mcp-config'), 'tools pela ponte')
+  assert.ok(!r1.env.includes('ANTHROPIC_API_KEY'))
+  const last = msgs[msgs.length - 1]
+  assert.equal(last.message.role, 'assistant')
+  assert.equal(last.message.content, 'olá do fake')
+  assert.equal(last.meta.model, 'claude-haiku')
+  assert.equal(last.meta.usage?.cost, undefined, 'assinatura: sem custo')
+  const c = cursors.engineCursors.get(sid)
+  assert.deepEqual(c, { engine: 'claude-code', nativeSessionId: native, lastMessageId: last.id })
+
+  await turn(sid, 'de novo')
+  const r2 = runs()[n0 + 1]
+  assert.equal(arg(r2, '--resume'), native, 'retoma a sessão nativa')
+  assert.deepEqual(
+    r2.stdin.message.content.map((b: any) => b.text),
+    ['de novo'],
+    'só a mensagem nova'
+  )
+})
+
+test('motor no runner: tool pela ponte roda no executeTool — chamada e resultado no histórico do ClearChat', async () => {
+  scenario('tool')
+  writeFileSync(join(TMP, 'a.txt'), 'conteúdo do arquivo A')
+  const sid = await newChat()
+  const msgs = await turn(sid, 'leia a.txt')
+  const a = msgs.find((m) => m.message.role === 'assistant' && m.message.tool_calls)
+  assert.ok(a, 'assistente com a tool call')
+  assert.equal(a.message.tool_calls[0].id, 'toolu_A')
+  assert.equal(a.message.tool_calls[0].function.name, 'read_file')
+  const t = msgs.find((m) => m.message.role === 'tool')
+  assert.equal(t.message.tool_call_id, 'toolu_A')
+  assert.match(String(t.message.content), /conteúdo do arquivo A/)
+  const fin = msgs[msgs.length - 1]
+  assert.equal(fin.message.role, 'assistant')
+  assert.match(fin.message.content, /^li: .*conteúdo do arquivo A/s)
+  const order = msgs.map((m) => m.message.role)
+  assert.deepEqual(order.slice(-4), ['user', 'assistant', 'tool', 'assistant'])
+})
+
+test('motor no runner: outro provedor respondeu no meio → o histórico é importado numa sessão nova', async () => {
+  scenario('text')
+  const { repo, cursors } = await load()
+  const sid = await newChat()
+  await turn(sid, 'oi')
+  const old = cursors.engineCursors.get(sid)!
+  // resposta de "outro provedor" no meio (como trocar de modelo e voltar)
+  const s = repo.sessionsRepo.get(sid)!
+  const path = repo.messagesRepo.path(sid)
+  const u = repo.messagesRepo.append(
+    s.id,
+    { role: 'user', content: 'pergunta pro GPT' },
+    {},
+    path[path.length - 1].id
+  )
+  repo.messagesRepo.append(
+    s.id,
+    { role: 'assistant', content: 'resposta do GPT' },
+    { model: 'gpt-6.1' },
+    u.id
+  )
+  const n0 = runs().length
+  await turn(sid, 'e agora, Claude?')
+  const r = runs()[n0]
+  const id = arg(r, '--resume')
+  assert.ok(id && id !== old.nativeSessionId, 'sessão nova (importada)')
+  const file = join(
+    TMP,
+    '.claude',
+    'projects',
+    join(TMP, 'engines', 'claude-code').replace(/[^A-Za-z0-9]/g, '-'),
+    `${id}.jsonl`
+  )
+  const lines = readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+  const texts = lines.map((l) => JSON.stringify(l.message.content))
+  assert.ok(
+    texts.some((t) => t.includes('resposta do GPT')),
+    'a resposta do outro provedor foi importada'
+  )
+  assert.deepEqual(
+    r.stdin.message.content.map((b: any) => b.text),
+    ['e agora, Claude?']
+  )
+  assert.equal(cursors.engineCursors.get(sid)!.nativeSessionId, id)
+})
+
+test('motor no runner: "Ver request" mostra o formato Messages API e as notas do motor', async () => {
+  const { runner } = await load()
+  const sid = await newChat()
+  const p = runner.previewRequest(sid) as any
+  const req = p.request ?? p
+  assert.equal(req.url, 'claude-code://local')
+  assert.equal(req.kind, 'claude-code')
+  assert.ok(!('max_tokens' in req.body), 'sem max_tokens padrão')
+  assert.ok(
+    (req.notes ?? []).some((n: string) =>
+      n.includes("You are a Claude agent, built on Anthropic's Claude Agent SDK.")
+    )
+  )
+})

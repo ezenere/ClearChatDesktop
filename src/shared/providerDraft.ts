@@ -2,7 +2,9 @@
 // inferência pela URL, headers e validação. Puro (sem React/IPC) — o renderer usa via
 // lib/provider.ts e o app mobile vendora este arquivo.
 import {
+  ENGINE_URL,
   inferProviderKind,
+  isEngineKind,
   PROVIDER_KIND_DEFAULT_URL,
   PROVIDER_KINDS,
   type ProviderKind
@@ -27,7 +29,9 @@ export const PROVIDER_KIND_NAME: Record<ProviderKind, string> = {
   openai: 'OpenAI',
   openrouter: 'OpenRouter',
   anthropic: 'Anthropic',
-  elevenlabs: 'ElevenLabs'
+  elevenlabs: 'ElevenLabs',
+  'claude-code': 'Claude Code',
+  antigravity: 'Antigravity'
 }
 
 const isDefaultUrl = (url: string): boolean => {
@@ -73,6 +77,15 @@ export function draftToInput(d: ProviderDraft): ProviderDraftInput | string {
   const headers = parseHeaders(d.headersText)
   if (typeof headers === 'string') return `Headers inválidos: ${headers}`
   if (!d.name.trim()) return 'Informe um nome'
+  // motor de assinatura: o CLI oficial deste computador — sem URL, chave nem headers
+  if (isEngineKind(d.kind))
+    return {
+      name: d.name.trim(),
+      kind: d.kind,
+      baseUrl: ENGINE_URL[d.kind],
+      apiKey: '',
+      headers: {}
+    }
   if (!/^https?:\/\//.test(d.baseUrl.trim()))
     return 'A base URL deve começar com http:// ou https://'
   if (/\s/.test(d.apiKey.trim())) return 'A API key não pode conter espaços.'

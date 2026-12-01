@@ -2,6 +2,7 @@
 // BuiltRequest.kind === 'anthropic' / api === 'messages' (Messages API do OpenRouter, busca nativa
 // de tools), POST {baseUrl}/messages (SSE nativo — adapters/anthropic.ts).
 import type { StreamDraft, Usage } from '@shared/types'
+import { isEngineKind } from '@shared/providerKinds'
 import type { BuiltRequest } from './request'
 import { applyAnthropicEvent, applyAnthropicMessage } from './adapters/anthropic'
 
@@ -212,6 +213,18 @@ export function finalizeToolCalls(acc: StreamAccumulator): AccToolCall[] {
     .map((t) => ({ ...t, id: t.id || genCallId() }))
 }
 
+/** Chamada por um motor de assinatura (engines/complete.ts — registrado no início do app). */
+export type EngineStreamer = (
+  req: BuiltRequest,
+  signal: AbortSignal,
+  acc: StreamAccumulator,
+  onUpdate: () => void
+) => Promise<StreamAccumulator>
+let engineStreamer: EngineStreamer | null = null
+export function setEngineStreamer(fn: EngineStreamer | null): void {
+  engineStreamer = fn
+}
+
 /**
  * Faz a chamada streaming. Atualiza `acc` à medida que chegam deltas e chama `onUpdate`.
  * Lança erro legível em HTTP != 2xx, erro no stream ou abort (o parcial fica em `acc`).
@@ -222,6 +235,11 @@ export async function streamChat(
   acc: StreamAccumulator,
   onUpdate: () => void
 ): Promise<StreamAccumulator> {
+  // motor de assinatura (Claude Code…): a chamada avulsa vai pelo CLI, sem HTTP
+  if (req.kind && isEngineKind(req.kind)) {
+    if (!engineStreamer) throw new Error('Motor de assinatura indisponível.')
+    return engineStreamer(req, signal, acc, onUpdate)
+  }
   // Watchdog: sem nenhum byte por STALL_MS (headers ou corpo) → erro legível.
   const stall = new AbortController()
   let stallTimer: NodeJS.Timeout | null = null

@@ -3,7 +3,7 @@
 import { SCHEDULE_TOOL_NAMES } from '@shared/schedule'
 import * as os from 'os'
 import { DEFAULT_SKILLS_SUPPORT_PROMPT, defaultToolsPrompt } from '@shared/defaults'
-import { providerKind, type ProviderKind } from '@shared/providerKinds'
+import { ENGINE_URL, providerKind, type ProviderKind } from '@shared/providerKinds'
 import { DEFAULT_APP_SIGNATURE, resolveAppSignatureHeaders } from '@shared/appSignatures'
 import {
   END_CALL_TOOL,
@@ -40,6 +40,7 @@ import { paramSupport, type ParamSupport } from '@shared/modelParams'
 import { cachedModelInfo } from '../providers'
 import { adapterFor, buildHeaders, chatCompletionsUrl } from './adapters'
 import { buildAnthropicBody, dropAudioParts, messagesUrl } from './adapters/anthropic'
+import { CLAUDE_CODE_PREFIX, CLAUDE_TOOL_PREFIX } from '../engines/claudeCode'
 import type {
   ApiMessage,
   Chat,
@@ -155,7 +156,7 @@ export const nativeHostsForTests = (): string[] => [...nativeTestHosts]
  * nota deles na mensagem seguinte do usuário (`withCallNotes`); as tags de voz das respostas da
  * chamada só ficam num turno de chamada com elas ligadas (`keepCallTags` — `withoutCallAudioTags`).
  */
-const sentMessages = (history: StoredMessage[], keepCallTags = false): StoredMessage[] => {
+export const sentMessages = (history: StoredMessage[], keepCallTags = false): StoredMessage[] => {
   const sent = withCallNotes(activeHistory(history)).filter((m) => !isDisplayOnly(m.meta))
   return withOpenFiles(keepCallTags ? sent : withoutCallAudioTags(sent))
 }
@@ -826,6 +827,42 @@ export function buildRequest(
   const support = filterParams(params, kind, provider.id, session.model, extra)
   const notes = [...toolSearchNotes(toolSearch, plan.full.length), ...support.notes]
   const extras = { ...(notes.length ? { notes } : {}), toolSearch }
+
+  if (kind === 'claude-code') {
+    // Motor Claude Code (assinatura): o mesmo formato da Messages API, traduzido para o CLI no
+    // turno (engines/claudeTurn.ts). Sem cache_control (o Claude Code marca o cache), sem
+    // max_tokens padrão (vai só o do chat, pelo ambiente) e sem extraBody (não há body HTTP).
+    const sent = expandAttachments(dropAudioParts(messages))
+    const body = buildAnthropicBody({
+      model: session.model,
+      messages: sent,
+      tools: cfg.nativeTools && tools.length ? tools : undefined,
+      params: support.send,
+      cacheEnabled: false,
+      extra: null
+    })
+    if (support.send.max_tokens == null) delete body.max_tokens
+    delete body.stream
+    const engineNotes = [
+      `Motor Claude Code (assinatura): o \`claude\` deste computador roda o turno. Antes do system prompt ele acrescenta a linha fixa "${CLAUDE_CODE_PREFIX}" — o resto é só o que está aqui (sem tools nativas, CLAUDE.md, lembretes de ambiente/data).`,
+      `Histórico: se desde o último turno do motor só chegaram mensagens suas, ele retoma a sessão dele (cache); senão as mensagens acima são importadas numa sessão nova. A última mensagem vai como entrada.`,
+      ...(cfg.nativeTools && tools.length
+        ? [
+            `Tools pela ponte MCP local, com o nome ${CLAUDE_TOOL_PREFIX}<tool>; a aprovação de cada chamada é do ClearChat.`
+          ]
+        : []),
+      ...(extra ? ['extraBody omitido: o motor não tem body HTTP.'] : [])
+    ]
+    return {
+      url: ENGINE_URL['claude-code'],
+      headers: {},
+      body,
+      kind,
+      api: 'messages',
+      notes: [...notes, ...engineNotes],
+      toolSearch
+    }
+  }
 
   if (native) {
     // Messages API: Anthropic nativa ou o /messages do OpenRouter (Bearer, assinatura de app)

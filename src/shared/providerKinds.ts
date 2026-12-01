@@ -7,23 +7,54 @@
 // - 'elevenlabs' → provedor de VOZ (não é de chat): ElevenLabs direta — TTS REST/WebSocket
 //                   (`/v1/text-to-speech/…`), header `xi-api-key`, "Testar conexão" = GET /v1/models.
 //                   Não aparece nos seletores de modelo de chat (`isChatProvider`).
+// - 'claude-code' / 'antigravity' → MOTORES de assinatura (protocolo 1.19.0, plano-assinaturas.md):
+//                   o app dirige o CLI oficial instalado e logado pelo usuário neste computador
+//                   (`claude`, `agy`) — sem URL nem chave; as tools do ClearChat vão por uma ponte
+//                   MCP local. Só no desktop (o celular mostra "roda só no computador").
 import type { Provider } from './types'
 
-export const PROVIDER_KINDS = ['openai', 'openrouter', 'anthropic', 'elevenlabs'] as const
+export const PROVIDER_KINDS = [
+  'openai',
+  'openrouter',
+  'anthropic',
+  'elevenlabs',
+  'claude-code',
+  'antigravity'
+] as const
 export type ProviderKind = (typeof PROVIDER_KINDS)[number]
+
+/** Motores de assinatura: CLI oficial no computador, sem URL/chave. */
+export const ENGINE_KINDS = ['claude-code', 'antigravity'] as const
+export type EngineKind = (typeof ENGINE_KINDS)[number]
+export const isEngineKind = (k: unknown): k is EngineKind =>
+  typeof k === 'string' && (ENGINE_KINDS as readonly string[]).includes(k)
+
+/** Formato Messages API da Anthropic (a nativa e o motor Claude Code, que recebe o mesmo formato). */
+export const usesMessagesFormat = (k: ProviderKind): boolean =>
+  k === 'anthropic' || k === 'claude-code'
 
 export const PROVIDER_KIND_LABEL: Record<ProviderKind, string> = {
   openai: 'OpenAI-compatible (genérico)',
   openrouter: 'OpenRouter',
   anthropic: 'Anthropic (API nativa)',
-  elevenlabs: 'ElevenLabs (voz)'
+  elevenlabs: 'ElevenLabs (voz)',
+  'claude-code': 'Claude Code (assinatura)',
+  antigravity: 'Antigravity (assinatura Google)'
+}
+
+/** URL "simbólica" dos motores (não é chamada — aparece no "Ver request"). */
+export const ENGINE_URL: Record<EngineKind, string> = {
+  'claude-code': 'claude-code://local',
+  antigravity: 'antigravity://local'
 }
 
 export const PROVIDER_KIND_DEFAULT_URL: Record<ProviderKind, string> = {
   openai: 'https://api.openai.com/v1',
   openrouter: 'https://openrouter.ai/api/v1',
   anthropic: 'https://api.anthropic.com/v1',
-  elevenlabs: 'https://api.elevenlabs.io'
+  elevenlabs: 'https://api.elevenlabs.io',
+  'claude-code': ENGINE_URL['claude-code'],
+  antigravity: ENGINE_URL.antigravity
 }
 
 /** O que cada tipo serve: chat (LLM) e/ou voz (TTS/STT). */
@@ -32,7 +63,9 @@ export const PROVIDER_KIND_CAPABILITIES: Record<ProviderKind, readonly ProviderC
   openai: ['chat', 'tts', 'stt'],
   openrouter: ['chat', 'tts', 'stt'],
   anthropic: ['chat'],
-  elevenlabs: ['tts'] // STT (Scribe) direto ainda não implementado
+  elevenlabs: ['tts'], // STT (Scribe) direto ainda não implementado
+  'claude-code': ['chat'],
+  antigravity: ['chat']
 }
 
 /** O tipo serve como provedor de chat (aparece nos seletores de modelo)? */
@@ -50,6 +83,8 @@ export function inferProviderKind(baseUrl: string): ProviderKind {
   if (u.includes('openrouter.ai')) return 'openrouter'
   if (u.includes('api.anthropic.com')) return 'anthropic'
   if (u.includes('elevenlabs.io')) return 'elevenlabs'
+  if (u.startsWith('claude-code://')) return 'claude-code'
+  if (u.startsWith('antigravity://')) return 'antigravity'
   return 'openai'
 }
 

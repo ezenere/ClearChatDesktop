@@ -5,20 +5,29 @@
 // - FAKE_CLAUDE_SCENARIO: 'text' (padrão) | 'tool' (chama read_file pela ponte MCP e responde com o
 //   resultado) | 'error' (resultado com erro) | 'hang' (não responde — para testar o cancelamento).
 /* eslint-disable */
-import { appendFileSync } from 'node:fs'
+import { appendFileSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 
 const args = process.argv.slice(2)
+if (args[0] === '--version') {
+  process.stdout.write('9.9.9 (Claude Code)\n')
+  process.exit(0)
+}
 const flag = (f) => {
   const i = args.indexOf(f)
   return i >= 0 ? args[i + 1] : undefined
 }
-const scenario = process.env.FAKE_CLAUDE_SCENARIO || 'text'
+// o motor monta o ambiente por lista (sem FAKE_*): o teste do runner deixa a config em $HOME
+let fileCfg = {}
+try {
+  fileCfg = JSON.parse(readFileSync(join(process.env.HOME || '', '.fake-claude.json'), 'utf8'))
+} catch {}
+const logFile = process.env.FAKE_CLAUDE_LOG || fileCfg.log
+const scenario = process.env.FAKE_CLAUDE_SCENARIO || fileCfg.scenario || 'text'
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
-const log = (o) =>
-  process.env.FAKE_CLAUDE_LOG &&
-  appendFileSync(process.env.FAKE_CLAUDE_LOG, JSON.stringify(o) + '\n')
+const log = (o) => logFile && appendFileSync(logFile, JSON.stringify(o) + '\n')
 const sessionId = flag('--resume') || flag('--session-id') || 'nova'
 const model = flag('--model') || 'default'
 const se = (event) => out({ type: 'stream_event', event, session_id: sessionId })
