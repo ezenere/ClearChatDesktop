@@ -131,7 +131,11 @@ type CompactConfig = Pick<ChatConfig, 'toolsCompact' | 'toolsFull'>
  * (`mcp__clearchat__read_file`, como o Claude Code mostra as tools ao modelo) sai.
  */
 const aliased = (raw: string): string => {
-  const n = raw.startsWith('mcp__clearchat__') ? raw.slice('mcp__clearchat__'.length) : raw
+  const n = raw.startsWith('mcp__clearchat__')
+    ? raw.slice('mcp__clearchat__'.length)
+    : raw.startsWith('mcp_clearchat_') // Antigravity
+      ? raw.slice('mcp_clearchat_'.length)
+      : raw
   return Object.prototype.hasOwnProperty.call(TOOL_ALIASES, n) ? TOOL_ALIASES[n] : n
 }
 
