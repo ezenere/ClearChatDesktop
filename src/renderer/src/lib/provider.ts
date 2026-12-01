@@ -17,12 +17,13 @@ export {
 export function useProviderTest(): {
   testing: boolean
   result: ProviderTestResult | null
-  test: (d: ProviderDraft) => Promise<void>
+  /** `id`: provedor já salvo (ChatGPT: o login é por provedor). */
+  test: (d: ProviderDraft, id?: string) => Promise<void>
   reset: () => void
 } {
   const [testing, setTesting] = useState(false)
   const [result, setResult] = useState<ProviderTestResult | null>(null)
-  const test = async (d: ProviderDraft): Promise<void> => {
+  const test = async (d: ProviderDraft, id?: string): Promise<void> => {
     const input = draftToInput(d)
     if (typeof input === 'string') {
       setResult({ ok: false, error: input })
@@ -33,6 +34,7 @@ export function useProviderTest(): {
     try {
       setResult(
         await api.providers.test({
+          ...(id ? { id } : {}),
           kind: input.kind,
           baseUrl: input.baseUrl,
           apiKey: input.apiKey,

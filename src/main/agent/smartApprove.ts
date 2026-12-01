@@ -22,6 +22,7 @@ import type {
 } from '@shared/types'
 import { newAccumulator, streamChat } from './llm'
 import { maskRequest, modelInfoFor, type BuiltRequest } from './request'
+import { asChatgptRequest } from './adapters/responses'
 import { adapterFor } from './adapters'
 import { buildAnthropicBody } from './adapters/anthropic'
 
@@ -90,13 +91,15 @@ export function buildSideRequest(input: {
         extra: plan.reasoning.thinking ? { thinking: plan.reasoning.thinking } : null
       })
     : sideChatBody(kind, model, wire, plan.send)
-  return {
+  const req: BuiltRequest = {
     url: adapter.chatUrl(provider.baseUrl),
     headers: adapter.headers(provider, signature),
     body,
     kind,
     ...(notes.length ? { notes } : {})
   }
+  // assinatura ChatGPT: o corpo de Chat Completions vira o da Responses (rota do plano)
+  return kind === 'chatgpt' ? asChatgptRequest(req, provider) : req
 }
 
 /** Request exata da chamada ao juiz. */

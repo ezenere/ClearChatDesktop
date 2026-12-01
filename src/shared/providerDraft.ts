@@ -31,7 +31,8 @@ export const PROVIDER_KIND_NAME: Record<ProviderKind, string> = {
   anthropic: 'Anthropic',
   elevenlabs: 'ElevenLabs',
   'claude-code': 'Claude Code',
-  antigravity: 'Antigravity'
+  antigravity: 'Antigravity',
+  chatgpt: 'ChatGPT'
 }
 
 const isDefaultUrl = (url: string): boolean => {
@@ -83,6 +84,16 @@ export function draftToInput(d: ProviderDraft): ProviderDraftInput | string {
       name: d.name.trim(),
       kind: d.kind,
       baseUrl: ENGINE_URL[d.kind],
+      apiKey: '',
+      headers: {}
+    }
+  // ChatGPT (assinatura): o login é deste computador (Configurações → Provedores → "Continue with
+  // ChatGPT"); a URL é a da API da OpenAI — sem chave nem headers no cadastro
+  if (d.kind === 'chatgpt')
+    return {
+      name: d.name.trim(),
+      kind: d.kind,
+      baseUrl: PROVIDER_KIND_DEFAULT_URL.chatgpt,
       apiKey: '',
       headers: {}
     }

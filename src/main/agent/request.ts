@@ -42,6 +42,7 @@ import { paramSupport, type ParamSupport } from '@shared/modelParams'
 import { cachedModelInfo } from '../providers'
 import { adapterFor, buildHeaders, chatCompletionsUrl } from './adapters'
 import { buildAnthropicBody, dropAudioParts, messagesUrl } from './adapters/anthropic'
+import { asChatgptRequest } from './adapters/responses'
 import { CLAUDE_CODE_PREFIX, CLAUDE_TOOL_PREFIX } from '../engines/claudeCode'
 import { AGY_PROMPT_WRAP, AGY_TOOL_PREFIX } from '../engines/antigravity'
 import { chatProcessLogGlob, chatToolOutputDir } from '../tools/toolOutputs'
@@ -87,6 +88,11 @@ export interface BuiltRequest {
    * ClearChat — imagens e PDFs chegam ao modelo do jeito dele). Ausente = sem Read.
    */
   engineRead?: string[]
+  /**
+   * ChatGPT (assinatura): o provedor cujo login deste computador assina a chamada — o token entra
+   * no header só na hora do envio (llm.ts), nunca na request montada (nem na prévia).
+   */
+  chatgptProviderId?: string
 }
 
 /** Como as tools foram nesta request (modo, motivo, adiadas/carregadas, reenvio de blocos). */
@@ -1037,6 +1043,26 @@ export function buildRequest(
     else body.reasoning_effort = effort
   }
   if (openRouter) body.usage = { include: true }
+
+  // assinatura ChatGPT: o mesmo corpo convertido para a Responses API (rota do plano)
+  if (kind === 'chatgpt')
+    return asChatgptRequest(
+      {
+        url: '',
+        headers: {},
+        body,
+        kind,
+        ...extras,
+        notes: [
+          ...(extras.notes ?? []),
+          ...(extra
+            ? ['extraBody omitido: a rota da assinatura ChatGPT aceita só os campos dela.']
+            : [])
+        ]
+      },
+      provider,
+      { reasoning: !!modelInfoFor(provider.id, session.model)?.reasoning?.efforts?.length }
+    )
 
   if (extra) Object.assign(body, extra)
 

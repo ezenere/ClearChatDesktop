@@ -2465,6 +2465,12 @@ export function createMockApi(scenario: string): ClearApi {
       listModels: () => delay(models, 300),
       test: () => delay({ ok: true, modelCount: 342 }, 600)
     },
+    chatgpt: {
+      status: async () => ({ loggedIn: false }),
+      login: async () => ({ ok: false, error: 'indisponível no mock' }),
+      cancelLogin: async () => {},
+      logout: async () => ({ revoked: true })
+    },
     engines: {
       quota: async () => null
     },

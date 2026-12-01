@@ -86,6 +86,7 @@ function ProviderEditor({
     <div className="animate-fade-in rounded-xl border border-border-strong/70 bg-bg/40 p-4">
       <ProviderFields
         draft={draft}
+        providerId={provider?.id}
         onChange={(d) => {
           setDraft(d)
           reset()
@@ -97,7 +98,7 @@ function ProviderEditor({
         {error && <TestResult result={{ ok: false, error }} />}
       </div>
       <div className="mt-4 flex items-center gap-2">
-        <TestButton testing={testing} onClick={() => void test(draft)} />
+        <TestButton testing={testing} onClick={() => void test(draft, provider?.id)} />
         <div className="ml-auto flex gap-2">
           <Button variant="ghost" onClick={onDone}>
             Cancelar

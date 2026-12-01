@@ -45,6 +45,12 @@ const api: FullClearApi = {
   engines: {
     quota: (kind, force) => invoke(IPC.engines.quota, kind, force)
   },
+  chatgpt: {
+    status: (providerId) => invoke(IPC.chatgpt.status, providerId),
+    login: (providerId) => invoke(IPC.chatgpt.login, providerId),
+    cancelLogin: (providerId) => invoke(IPC.chatgpt.cancelLogin, providerId),
+    logout: (providerId) => invoke(IPC.chatgpt.logout, providerId)
+  },
   settings: {
     get: (key) => invoke(IPC.settings.get, key),
     set: (key, value) => invoke(IPC.settings.set, key, value)

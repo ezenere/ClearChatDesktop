@@ -36,7 +36,7 @@ export type { NativeTurn, ToolSearchMode }
 export type NativeToolSearchMode = 'native-anthropic' | 'native-openrouter'
 
 /** Formato da request: Chat Completions (`/chat/completions`) ou Messages API (`/messages`). */
-export type WireApi = 'chat' | 'messages'
+export type WireApi = 'chat' | 'messages' | 'responses'
 
 export const isNativeMode = (m: unknown): m is NativeToolSearchMode =>
   m === 'native-anthropic' || m === 'native-openrouter'

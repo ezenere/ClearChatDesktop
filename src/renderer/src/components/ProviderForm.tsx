@@ -1,9 +1,10 @@
 import { CircleAlert, CircleCheck, Eye, EyeOff, PlugZap } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import type { ProviderTestResult } from '@shared/ipc'
+import type { ChatgptLoginStatus } from '@shared/chatgpt'
 import {
   AGY_PERSONAL_SETTING,
-  isEngineKind,
+  isDeviceLoginKind,
   PROVIDER_KIND_LABEL,
   PROVIDER_KINDS,
   type ProviderKind
@@ -22,13 +23,31 @@ const KIND_DESCRIPTION: Record<ProviderKind, string> = {
   elevenlabs:
     'Só voz: fala (TTS, WebSocket em streaming na chamada) — não aparece nos modelos de chat',
   'claude-code': 'Sua assinatura Claude (Pro/Max) pelo Claude Code instalado neste computador',
-  antigravity: 'Sua conta Google pelo Antigravity CLI instalado neste computador'
+  antigravity: 'Sua conta Google pelo Antigravity CLI instalado neste computador',
+  chatgpt: 'Sua assinatura ChatGPT pelo login oficial “Sign in with ChatGPT” neste computador'
 }
 
 /** Tipos oferecidos no formulário. */
 const FORM_KINDS: ProviderKind[] = [...PROVIDER_KINDS]
 
 function EngineHelp({ kind }: { kind: ProviderKind }): React.JSX.Element | null {
+  if (kind === 'chatgpt')
+    return (
+      <>
+        <p>
+          Usa a cota da sua assinatura ChatGPT pelo login oficial da OpenAI para apps locais (“Sign
+          in with ChatGPT”), sem chave de API. O login é deste computador: os tokens ficam cifrados
+          aqui e nunca sincronizam.
+        </p>
+        <p>
+          O turno é do ClearChat, como numa API: vão o system prompt, as tools (com a aprovação de
+          sempre) e o histórico do chat inteiro em <C>POST https://api.openai.com/v1/responses</C> (
+          <C>store: false</C>). A rota do plano não aceita temperatura, máximo de tokens e afins (o
+          “Ver request” mostra o que foi omitido).
+        </p>
+        <p>Só no computador, por enquanto (o celular mostra os chats, mas o turno roda aqui).</p>
+      </>
+    )
   if (kind === 'antigravity')
     return (
       <>
@@ -39,10 +58,10 @@ function EngineHelp({ kind }: { kind: ProviderKind }): React.JSX.Element | null 
         </p>
         <p>
           Vai o system prompt do ClearChat (num agente próprio, sem as partes padrão nem tools do
-          agy) e as tools do ClearChat por uma ponte MCP local, com a aprovação de sempre. O agy não
-          importa histórico: quando outro modelo respondeu antes, o histórico vai como texto na
-          mensagem. Ao subir, o processo faz uma chamada curta de aquecimento (sem ela o 1º turno
-          sai sem as tools).
+          agy) e as tools do ClearChat por uma ponte MCP local, com a aprovação de sempre. Quando
+          outro modelo respondeu antes, o ClearChat monta uma conversa do agy com o histórico. Ao
+          subir, o processo faz uma chamada curta de aquecimento (sem ela o 1º turno sai sem as
+          tools).
         </p>
         <p>
           Gemini Enterprise: valem os termos que a empresa assinou. Conta pessoal: o Google diz que
@@ -220,16 +239,115 @@ export function TestResult({
   )
 }
 
+/** ChatGPT: login deste computador ("Continue with ChatGPT" — o texto que a OpenAI exige). */
+function ChatgptLogin({ providerId }: { providerId?: string }): React.JSX.Element {
+  const [status, setStatus] = useState<ChatgptLoginStatus | null>(null)
+  const [busy, setBusy] = useState<'login' | 'logout' | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [note, setNote] = useState<string | null>(null)
+  useEffect(() => {
+    if (!providerId) return
+    let alive = true
+    void api.chatgpt.status(providerId).then((s) => alive && setStatus(s))
+    return () => {
+      alive = false
+      void api.chatgpt.cancelLogin(providerId)
+    }
+  }, [providerId])
+  if (!providerId)
+    return (
+      <p className="text-xs text-muted" data-testid="chatgpt-login-hint">
+        Adicione o provedor; depois, em Editar, entre com a sua conta do ChatGPT.
+      </p>
+    )
+  const login = async (): Promise<void> => {
+    setBusy('login')
+    setError(null)
+    setNote(null)
+    const r = await api.chatgpt.login(providerId)
+    setBusy(null)
+    if (!r.ok) setError(r.error)
+    setStatus(await api.chatgpt.status(providerId))
+  }
+  const logout = async (): Promise<void> => {
+    setBusy('logout')
+    setError(null)
+    const r = await api.chatgpt.logout(providerId)
+    setBusy(null)
+    setNote(
+      r.revoked
+        ? null
+        : 'Saiu deste computador, mas a revogação no ChatGPT não foi confirmada — desconecte o app nas configurações do ChatGPT, se quiser.'
+    )
+    setStatus(await api.chatgpt.status(providerId))
+  }
+  return (
+    <div className="space-y-2" data-testid="chatgpt-login">
+      {status?.loggedIn ? (
+        <div className="flex items-center justify-between gap-3">
+          <span className="text-xs text-muted" data-testid="chatgpt-login-status">
+            Conectado
+            {status.email ? (
+              <>
+                {' '}
+                como <b className="text-fg">{status.email}</b>
+              </>
+            ) : null}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            loading={busy === 'logout'}
+            onClick={() => void logout()}
+          >
+            Sair
+          </Button>
+        </div>
+      ) : (
+        <div className="flex items-center gap-2">
+          <Button
+            variant="primary"
+            loading={busy === 'login'}
+            onClick={() => void login()}
+            data-testid="chatgpt-login-button"
+          >
+            Continue with ChatGPT
+          </Button>
+          {busy === 'login' ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void api.chatgpt.cancelLogin(providerId)}
+            >
+              Cancelar
+            </Button>
+          ) : status?.expired ? (
+            <span className="text-xs text-warning">O login venceu — entre de novo.</span>
+          ) : null}
+        </div>
+      )}
+      {busy === 'login' && (
+        <p className="text-xs text-muted">Conclua o login no navegador que abriu.</p>
+      )}
+      {error && <TestResult result={{ ok: false, error }} />}
+      {note && <p className="text-xs text-muted">{note}</p>}
+    </div>
+  )
+}
+
 export function ProviderFields({
   draft,
   onChange,
   showHeaders = true,
-  autoFocusKey
+  autoFocusKey,
+  providerId
 }: {
   draft: ProviderDraft
   onChange: (d: ProviderDraft) => void
   showHeaders?: boolean
   autoFocusKey?: boolean
+  /** Provedor já salvo (o login do ChatGPT é por provedor). */
+  providerId?: string
 }): React.JSX.Element {
   const headersErr = typeof parseHeaders(draft.headersText) === 'string'
   return (
@@ -269,7 +387,8 @@ export function ProviderFields({
         />
       </div>
       {draft.kind === 'antigravity' && <AgyPersonalRisk />}
-      {!isEngineKind(draft.kind) && (
+      {draft.kind === 'chatgpt' && <ChatgptLogin providerId={providerId} />}
+      {!isDeviceLoginKind(draft.kind) && (
         <>
           <div>
             <Label

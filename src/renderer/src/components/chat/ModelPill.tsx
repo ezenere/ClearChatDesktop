@@ -43,7 +43,7 @@ export function ModelPill({
               <>
                 Enviado como <code className="font-mono">model</code> para{' '}
                 {provider
-                  ? `${provider.baseUrl}/${providerKind(provider) === 'anthropic' ? 'messages' : 'chat/completions'}`
+                  ? `${provider.baseUrl}/${providerKind(provider) === 'anthropic' ? 'messages' : providerKind(provider) === 'chatgpt' ? 'responses (assinatura ChatGPT)' : 'chat/completions'}`
                   : 'o endpoint do provedor'}
               </>
             )}{' '}

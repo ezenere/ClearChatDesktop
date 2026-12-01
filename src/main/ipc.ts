@@ -840,7 +840,14 @@ export function registerIpc(): void {
     },
     [IPC.providers.delete]: (id: string) => {
       invalidateModels(id)
+      const wasChatgpt = providersRepo.get(id)?.kind === 'chatgpt'
       providersRepo.delete(id)
+      // ChatGPT: revoga o login deste computador e esquece o registro (em segundo plano)
+      if (wasChatgpt)
+        void import('./chatgpt/auth').then(async (a) => {
+          await a.chatgptLogout(id).catch(() => undefined)
+          a.forgetChatgpt(id)
+        })
     },
     [IPC.providers.listModels]: async (providerId: string) => {
       const p = providersRepo.get(providerId)
@@ -848,6 +855,21 @@ export function registerIpc(): void {
       return listModels(p)
     },
     [IPC.providers.test]: (p: ProviderTestInput) => testProvider(p),
+
+    // ---- ChatGPT (assinatura): login deste computador ----
+    [IPC.chatgpt.status]: async (providerId: string) =>
+      (await import('./chatgpt/auth')).chatgptStatus(String(providerId)),
+    [IPC.chatgpt.login]: async (providerId: string) => {
+      const r = await (await import('./chatgpt/auth')).chatgptLogin(String(providerId))
+      if (r.ok) invalidateModels(String(providerId))
+      return r
+    },
+    [IPC.chatgpt.cancelLogin]: async (providerId: string) =>
+      (await import('./chatgpt/auth')).cancelChatgptLogin(String(providerId)),
+    [IPC.chatgpt.logout]: async (providerId: string) => {
+      invalidateModels(String(providerId))
+      return (await import('./chatgpt/auth')).chatgptLogout(String(providerId))
+    },
 
     // ---- motores de assinatura: cota (sem gastar cota) ----
     [IPC.engines.quota]: async (kind: unknown, force?: unknown) => {

@@ -6,6 +6,7 @@ import { ENGINE_URL, providerKind, type EngineKind, type ProviderKind } from '@s
 import type { Provider } from '@shared/types'
 import { anthropicHeaders, messagesUrl } from './anthropic'
 import { buildHeaders, chatCompletionsUrl } from './openai'
+import { responsesUrl } from './responses'
 
 export interface ProviderAdapter {
   kind: ProviderKind
@@ -63,7 +64,15 @@ const ADAPTERS: Record<ProviderKind, ProviderAdapter> = {
     getHeaders: (p) => elevenLabsAuthHeaders(p)
   },
   'claude-code': engine('claude-code'),
-  antigravity: engine('antigravity')
+  antigravity: engine('antigravity'),
+  // assinatura ChatGPT: Responses API com o token do login deste computador (entra no envio —
+  // llm.ts); o /models também vai com ele (providers.ts)
+  chatgpt: {
+    kind: 'chatgpt',
+    chatUrl: responsesUrl,
+    headers: () => ({ 'Content-Type': 'application/json' }),
+    getHeaders: () => ({})
+  }
 }
 
 function elevenLabsAuthHeaders(p: Pick<Provider, 'apiKey' | 'headers'>): Record<string, string> {

@@ -79,6 +79,12 @@ export const IPC = {
   engines: {
     quota: 'engines:quota'
   },
+  chatgpt: {
+    status: 'chatgpt:status',
+    login: 'chatgpt:login',
+    cancelLogin: 'chatgpt:cancelLogin',
+    logout: 'chatgpt:logout'
+  },
   chats: {
     list: 'chats:list',
     get: 'chats:get',
@@ -368,6 +374,8 @@ export const ALL_CHANNELS: IpcChannel[] = Object.values(IPC).flatMap(
 export type ProviderInput = Omit<Provider, 'id' | 'createdAt'>
 export type ProviderPatch = Partial<Omit<Provider, 'id' | 'createdAt'>>
 export interface ProviderTestInput {
+  /** Provedor já salvo (ChatGPT: o login deste computador é por provedor). */
+  id?: string
   kind?: import('./providerKinds').ProviderKind
   baseUrl: string
   apiKey: string
@@ -1155,6 +1163,15 @@ export interface ClearApi {
       kind: import('./providerKinds').EngineKind,
       force?: boolean
     ): Promise<import('./types').EngineQuota | null>
+  }
+  /** ChatGPT (assinatura): login deste computador, por provedor (os tokens nunca saem do main). */
+  chatgpt: {
+    status(providerId: string): Promise<import('./chatgpt').ChatgptLoginStatus>
+    /** "Continue with ChatGPT": abre o navegador e espera o login (até 5 min). */
+    login(providerId: string): Promise<{ ok: true; email?: string } | { ok: false; error: string }>
+    cancelLogin(providerId: string): Promise<void>
+    /** Sair: revoga e apaga os tokens. `revoked: false` = revogação remota não confirmada. */
+    logout(providerId: string): Promise<{ revoked: boolean }>
   }
   settings: {
     get<T = unknown>(key: string): Promise<T | null>

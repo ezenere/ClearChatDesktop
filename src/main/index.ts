@@ -14,6 +14,8 @@ import icon from '../../resources/icon.png?asset'
 import { closeDb, getDb, getDbPath } from './db'
 import { registerIpc, resetVoiceForWebContents, shutdownGpuVoice, shutdownVoiceCall } from './ipc'
 import { initMcp, shutdownMcp } from './mcp'
+import { chatgptAccessToken, configureChatgptAuth } from './chatgpt/auth'
+import { setChatgptTokenSource } from './agent/llm'
 import { shutdownSttWorker } from './voice/sttWorkerHost'
 import { shutdownTtsWorker } from './voice/ttsWorkerHost'
 import { registerEventWindow } from './events'
@@ -266,6 +268,24 @@ app.whenReady().then(() => {
     },
     openUrl: (url) => shell.openExternal(url)
   })
+  // ChatGPT (assinatura): login deste computador (tokens cifrados) e o token na hora do envio
+  configureChatgptAuth({
+    crypto: {
+      encrypt: (plain) =>
+        safeStorage.isEncryptionAvailable()
+          ? safeStorage.encryptString(plain).toString('base64')
+          : null,
+      decrypt: (stored) => {
+        try {
+          return safeStorage.decryptString(Buffer.from(stored, 'base64'))
+        } catch {
+          return null
+        }
+      }
+    },
+    openUrl: (url) => shell.openExternal(url)
+  })
+  setChatgptTokenSource(chatgptAccessToken)
   initRunner()
   // agendamentos: os que sobraram de um fechamento abrupto viram cancelados (aviso no chat)
   initScheduler()

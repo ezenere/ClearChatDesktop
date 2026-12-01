@@ -11,6 +11,10 @@
 //                   o app dirige o CLI oficial instalado e logado pelo usuário neste computador
 //                   (`claude`, `agy`) — sem URL nem chave; as tools do ClearChat vão por uma ponte
 //                   MCP local. Só no desktop (o celular mostra "roda só no computador").
+// - 'chatgpt'    → assinatura ChatGPT pelo login oficial "Sign in with ChatGPT" para apps locais
+//                   (protocolo 1.19.0): OAuth com PKCE neste computador (o login nunca sincroniza) e
+//                   POST {baseUrl}/responses (Responses API, store:false) — o loop é o do ClearChat,
+//                   como numa API. Só no desktop por enquanto (o callback do login é em 127.0.0.1).
 import type { Provider } from './types'
 
 export const PROVIDER_KINDS = [
@@ -19,7 +23,8 @@ export const PROVIDER_KINDS = [
   'anthropic',
   'elevenlabs',
   'claude-code',
-  'antigravity'
+  'antigravity',
+  'chatgpt'
 ] as const
 export type ProviderKind = (typeof PROVIDER_KINDS)[number]
 
@@ -28,6 +33,15 @@ export const ENGINE_KINDS = ['claude-code', 'antigravity'] as const
 export type EngineKind = (typeof ENGINE_KINDS)[number]
 export const isEngineKind = (k: unknown): k is EngineKind =>
   typeof k === 'string' && (ENGINE_KINDS as readonly string[]).includes(k)
+
+/**
+ * Assinaturas com login NESTE computador (motores e ChatGPT): sem chave nem URL no cadastro, o
+ * login nunca sincroniza e, por enquanto, só o desktop roda.
+ */
+export const DEVICE_LOGIN_KINDS = [...ENGINE_KINDS, 'chatgpt'] as const
+export type DeviceLoginKind = (typeof DEVICE_LOGIN_KINDS)[number]
+export const isDeviceLoginKind = (k: unknown): k is DeviceLoginKind =>
+  typeof k === 'string' && (DEVICE_LOGIN_KINDS as readonly string[]).includes(k)
 
 /** Formato Messages API da Anthropic (a nativa e o motor Claude Code, que recebe o mesmo formato). */
 export const usesMessagesFormat = (k: ProviderKind): boolean =>
@@ -39,15 +53,18 @@ export const PROVIDER_KIND_LABEL: Record<ProviderKind, string> = {
   anthropic: 'Anthropic (API nativa)',
   elevenlabs: 'ElevenLabs (voz)',
   'claude-code': 'Claude Code (assinatura)',
-  antigravity: 'Antigravity (assinatura Google)'
+  antigravity: 'Antigravity (assinatura Google)',
+  chatgpt: 'ChatGPT (assinatura)'
 }
 
 /** Aceite do risco da conta Google pessoal no Antigravity (setting LOCAL do dispositivo). */
 export const AGY_PERSONAL_SETTING = 'engineAntigravityPersonalRisk'
 
-/** Num aparelho sem o CLI (o celular): o motor não roda aqui. */
-export const engineElsewhereText = (k: EngineKind): string =>
-  `${k === 'claude-code' ? 'O Claude Code (assinatura)' : 'O Antigravity (assinatura Google)'} roda só no computador onde o ${k === 'claude-code' ? '`claude`' : '`agy`'} está instalado e logado — envie por lá ou troque de modelo neste chat.`
+/** Num aparelho sem o CLI/login (o celular): a assinatura não roda aqui. */
+export const engineElsewhereText = (k: DeviceLoginKind): string =>
+  k === 'chatgpt'
+    ? 'O ChatGPT (assinatura) roda só no computador onde você entrou com a sua conta — envie por lá ou troque de modelo neste chat.'
+    : `${k === 'claude-code' ? 'O Claude Code (assinatura)' : 'O Antigravity (assinatura Google)'} roda só no computador onde o ${k === 'claude-code' ? '`claude`' : '`agy`'} está instalado e logado — envie por lá ou troque de modelo neste chat.`
 
 /** URL "simbólica" dos motores (não é chamada — aparece no "Ver request"). */
 export const ENGINE_URL: Record<EngineKind, string> = {
@@ -61,7 +78,8 @@ export const PROVIDER_KIND_DEFAULT_URL: Record<ProviderKind, string> = {
   anthropic: 'https://api.anthropic.com/v1',
   elevenlabs: 'https://api.elevenlabs.io',
   'claude-code': ENGINE_URL['claude-code'],
-  antigravity: ENGINE_URL.antigravity
+  antigravity: ENGINE_URL.antigravity,
+  chatgpt: 'https://api.openai.com/v1'
 }
 
 /** O que cada tipo serve: chat (LLM) e/ou voz (TTS/STT). */
@@ -72,7 +90,8 @@ export const PROVIDER_KIND_CAPABILITIES: Record<ProviderKind, readonly ProviderC
   anthropic: ['chat'],
   elevenlabs: ['tts'], // STT (Scribe) direto ainda não implementado
   'claude-code': ['chat'],
-  antigravity: ['chat']
+  antigravity: ['chat'],
+  chatgpt: ['chat']
 }
 
 /** O tipo serve como provedor de chat (aparece nos seletores de modelo)? */

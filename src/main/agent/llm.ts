@@ -5,6 +5,7 @@ import type { StreamDraft, Usage } from '@shared/types'
 import { engineElsewhereText, isEngineKind } from '@shared/providerKinds'
 import type { BuiltRequest } from './request'
 import { applyAnthropicEvent, applyAnthropicMessage } from './adapters/anthropic'
+import { applyResponsesEvent, responsesEnded, responsesHttpError } from './adapters/responses'
 
 export interface AccToolCall {
   id: string
@@ -226,6 +227,17 @@ export function setEngineStreamer(fn: EngineStreamer | null): void {
 }
 
 /**
+ * Assinatura ChatGPT: access token do login deste computador (chatgpt/auth.ts — registrado no
+ * início do app; `force` = renovar mesmo sem vencer). Sem registro (celular, testes puros) = a
+ * assinatura não roda aqui.
+ */
+export type ChatgptTokenSource = (providerId: string, opts?: { force?: boolean }) => Promise<string>
+let chatgptToken: ChatgptTokenSource | null = null
+export function setChatgptTokenSource(fn: ChatgptTokenSource | null): void {
+  chatgptToken = fn
+}
+
+/**
  * Faz a chamada streaming. Atualiza `acc` à medida que chegam deltas e chama `onUpdate`.
  * Lança erro legível em HTTP != 2xx, erro no stream ou abort (o parcial fica em `acc`).
  */
@@ -270,21 +282,36 @@ async function doStream(
   onUpdate: () => void,
   kick: () => void
 ): Promise<StreamAccumulator> {
-  let res: Response
-  try {
-    res = await fetch(req.url, {
-      method: 'POST',
-      headers: req.headers,
-      body: JSON.stringify(req.body),
-      signal: sig
-    })
-  } catch (e) {
-    if (sig.aborted) throw e
-    const cause = (e as { cause?: { message?: string; code?: string } }).cause
-    throw new Error(
-      `Falha de rede ao chamar ${req.url}: ${(e as Error).message}${cause?.message ? ` (${cause.message})` : ''}`,
-      { cause: e }
-    )
+  const responses = req.api === 'responses'
+  // assinatura ChatGPT: o token entra só aqui (a request montada e a prévia nunca o têm)
+  const auth = async (force = false): Promise<Record<string, string>> => {
+    if (!responses || !req.chatgptProviderId) return req.headers
+    if (!chatgptToken) throw new Error(engineElsewhereText('chatgpt'))
+    const token = await chatgptToken(req.chatgptProviderId, force ? { force } : undefined)
+    return { ...req.headers, Authorization: `Bearer ${token}` }
+  }
+  const send = async (headers: Record<string, string>): Promise<Response> => {
+    try {
+      return await fetch(req.url, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(req.body),
+        signal: sig
+      })
+    } catch (e) {
+      if (sig.aborted) throw e
+      const cause = (e as { cause?: { message?: string; code?: string } }).cause
+      throw new Error(
+        `Falha de rede ao chamar ${req.url}: ${(e as Error).message}${cause?.message ? ` (${cause.message})` : ''}`,
+        { cause: e }
+      )
+    }
+  }
+  let res = await send(await auth())
+  if (res.status === 401 && responses && req.chatgptProviderId) {
+    // token recusado: renova uma vez e tenta de novo (persistindo, o erro do servidor aparece)
+    await res.body?.cancel().catch(() => {})
+    res = await send(await auth(true))
   }
   if (!res.ok) {
     let text = ''
@@ -293,16 +320,22 @@ async function doStream(
     } catch {
       /* ignora */
     }
-    throw new LlmHttpError(readableError(res.status, res.statusText, text), res.status)
+    throw new LlmHttpError(
+      (responses ? responsesHttpError(res.status, text) : null) ??
+        readableError(res.status, res.statusText, text),
+      res.status
+    )
   }
 
   const ctype = res.headers.get('content-type') ?? ''
   const gen = res.headers.get('x-generation-id')
   if (gen) acc.generationId = gen
   if (!res.body) throw new Error('Resposta sem corpo.')
-  const anthropic = req.kind === 'anthropic' || req.api === 'messages'
-  const apply = anthropic ? applyAnthropicEvent : applyChunk
+  const anthropic = !responses && (req.kind === 'anthropic' || req.api === 'messages')
+  const apply = responses ? applyResponsesEvent : anthropic ? applyAnthropicEvent : applyChunk
   if (ctype.includes('application/json')) {
+    if (responses)
+      throw new Error(`O ChatGPT respondeu sem stream: ${(await res.text()).slice(0, 300)}`)
     // Provider ignorou stream:true — resposta completa em JSON.
     const j = (await res.json()) as Record<string, unknown>
     if (anthropic) applyAnthropicMessage(acc, j)
@@ -351,10 +384,17 @@ async function doStream(
           done = true
           break
         }
+        if (responses && responsesEnded(acc)) {
+          done = true
+          break
+        }
       }
       if (changed) onUpdate()
     }
     if (sig.aborted) throw new DOMException('Aborted', 'AbortError')
+    // Responses: só `response.completed`/`incomplete` diz que acabou — fim do body antes = falha
+    if (responses && !responsesEnded(acc))
+      throw new Error('A resposta do ChatGPT foi cortada antes de terminar (stream sem conclusão).')
     acc.completed = true
     return acc
   } finally {

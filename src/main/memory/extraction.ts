@@ -27,6 +27,7 @@ import { adapterFor } from '../agent/adapters'
 import { buildAnthropicBody } from '../agent/adapters/anthropic'
 import { finalizeToolCalls, newAccumulator, streamChat } from '../agent/llm'
 import { maskRequest, type BuiltRequest } from '../agent/request'
+import { asChatgptRequest } from '../agent/adapters/responses'
 import { cleanSummary } from '../agent/compaction'
 import { runMemoryTool, type MemoryChange } from '../tools/memory'
 import type { MemoryService } from './service'
@@ -116,12 +117,14 @@ export function buildExtractionRequest(
         stream_options: { include_usage: true },
         ...(kind === 'openrouter' ? { usage: { include: true } } : {})
       }
-  return {
+  const req: BuiltRequest = {
     url: adapter.chatUrl(provider.baseUrl),
     headers: adapter.headers(provider, signature),
     body,
     kind
   }
+  // assinatura ChatGPT: o corpo de Chat Completions vira o da Responses (rota do plano)
+  return kind === 'chatgpt' ? asChatgptRequest(req, provider) : req
 }
 
 function addUsage(a: Usage | undefined, b: Usage | undefined): Usage | undefined {

@@ -483,6 +483,19 @@ export function paramRules(input: ParamRulesInput): ParamRules {
       effort: why.reasoning_effort ? null : effortSpec(input)
     }
   }
+  if (kind === 'chatgpt') {
+    // rota da assinatura (Responses API): só o esforço de raciocínio; o resto o servidor recusa
+    for (const k of PARAM_KEYS)
+      if (k !== 'reasoning_effort')
+        why[k] = 'a assinatura ChatGPT não aceita (a rota do plano recusa)'
+    return {
+      supported: PARAM_KEYS.filter((k) => !why[k]),
+      exclusive: [],
+      thinking: false,
+      why,
+      effort: effortSpec(input)
+    }
+  }
   const list = input.info?.supportedParams
   if (list) {
     const set = new Set(list)

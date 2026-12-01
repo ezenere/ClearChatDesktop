@@ -10,6 +10,7 @@ import { readableError } from './agent/llm'
 import { listElevenLabsModels } from './voice/elevenlabs'
 import { claudeAccountProblem, type ClaudeModelOption } from './engines/claudeCode'
 import type { ReasoningEffort } from '@shared/types'
+import { parseChatgptModels } from '@shared/chatgpt'
 
 const CACHE_MS = 5 * 60_000
 const cache = new Map<string, { at: number; key: string; models: ModelInfo[] }>()
@@ -59,7 +60,11 @@ export function mapModel(m: Record<string, unknown>): ModelInfo | null {
   return info
 }
 
-type ModelsInput = Pick<Provider, 'baseUrl' | 'apiKey' | 'headers'> & { kind?: ProviderKind }
+type ModelsInput = Pick<Provider, 'baseUrl' | 'apiKey' | 'headers'> & {
+  kind?: ProviderKind
+  /** Provedor salvo (ChatGPT: o login é por provedor). */
+  id?: string
+}
 
 /**
  * Modelo do `agy models` → ModelInfo (esforço = os níveis do "thought_level"; o padrão do agy é
@@ -127,7 +132,28 @@ async function getJson(url: string, headers: Record<string, string>): Promise<un
   }
 }
 
+/** ChatGPT (assinatura): `GET {api}/models` com o token do login deste computador. */
+async function fetchChatgptModels(p: ModelsInput): Promise<ModelInfo[]> {
+  if (!p.id) throw new Error('Salve o provedor e entre com a sua conta ("Continue with ChatGPT").')
+  // sob demanda: o login usa o banco do app (os testes puros importam este módulo)
+  const { chatgptAccessToken } = await import('./chatgpt/auth')
+  const base = p.baseUrl.replace(/\/+$/, '')
+  const get = async (force = false): Promise<unknown> =>
+    getJson(`${base}/models`, {
+      Authorization: `Bearer ${await chatgptAccessToken(p.id!, force ? { force } : undefined)}`
+    })
+  let j: unknown
+  try {
+    j = await get()
+  } catch (e) {
+    if (!/HTTP 401/.test((e as Error).message)) throw e
+    j = await get(true)
+  }
+  return parseChatgptModels(j)
+}
+
 async function fetchModels(p: ModelsInput): Promise<ModelInfo[]> {
+  if (providerKind(p) === 'chatgpt') return fetchChatgptModels(p)
   if (providerKind(p) === 'antigravity') {
     const { agyInfo } = await import('./engines/runtime')
     return (await agyInfo()).models.map(agyModelInfo)
@@ -174,7 +200,7 @@ export async function listModels(provider: Provider): Promise<ModelInfo[]> {
   const key = `${providerKind(provider)}|${provider.baseUrl}|${provider.apiKey}|${JSON.stringify(provider.headers)}`
   const c = cache.get(provider.id)
   if (c && c.key === key && Date.now() - c.at < CACHE_MS) return c.models
-  const models = await fetchModels(provider)
+  const models = await fetchModels({ ...provider, id: provider.id })
   cache.set(provider.id, { at: Date.now(), key, models })
   return models
 }
@@ -207,6 +233,35 @@ export async function testProvider(p: ProviderTestInput): Promise<ProviderTestRe
         ...(info.models.length
           ? {}
           : { error: 'O agy não listou modelos — faça o login no terminal (`agy`).' })
+      }
+    }
+    if (kind === 'chatgpt') {
+      if (!p.id)
+        return {
+          ok: false,
+          error: 'Adicione o provedor e entre com a sua conta ("Continue with ChatGPT").'
+        }
+      const { chatgptStatus } = await import('./chatgpt/auth')
+      const st = chatgptStatus(p.id)
+      if (!st.loggedIn)
+        return {
+          ok: false,
+          error: st.expired
+            ? 'O login do ChatGPT venceu — entre de novo.'
+            : 'Entre com a sua conta ("Continue with ChatGPT").'
+        }
+      const models = await fetchChatgptModels({
+        id: p.id,
+        kind,
+        baseUrl: base,
+        apiKey: '',
+        headers: {}
+      })
+      return {
+        ok: models.length > 0,
+        modelCount: models.length,
+        detail: `ChatGPT${st.email ? ` · ${st.email}` : ''}`,
+        ...(models.length ? {} : { error: 'A conta não listou modelos para uso por apps.' })
       }
     }
     if (kind === 'claude-code') {
