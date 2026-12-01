@@ -412,3 +412,35 @@ test('motor no runner: só a read_file ligada → a Read nativa e nenhuma ponte 
   assert.equal(arg(r, '--tools'), 'Read')
   assert.ok(!r.args.includes('--mcp-config'), 'sem tools do ClearChat: sem ponte')
 })
+
+test('Antigravity no runner: o system prompt mudou → não retoma a conversa antiga (o agy guarda o agente nela); monta uma nova', async () => {
+  agyScenario('text')
+  onboarding('business')
+  const { repo, cursors } = await load()
+  const sid = await newAgyChat()
+  await turn(sid, 'oi')
+  const first = cursors.engineCursors.get(sid)!
+  assert.ok(first.promptHash, 'cursor com a marca do agente')
+  // mesmo prompt: retoma
+  await turn(sid, 'de novo')
+  assert.ok(
+    agyLogs().some(
+      (l) => l.method === 'session/load' && l.params?.sessionId === first.nativeSessionId
+    )
+  )
+  // prompt novo (persona editada): conversa nova com o agente atual
+  const chat = repo.chatsRepo.get(repo.sessionsRepo.get(sid)!.chatId)!
+  repo.chatsRepo.update(chat.id, {
+    config: { ...chat.config, systemPrompt: 'Prompt NOVO da persona.' }
+  } as any)
+  const n0 = agyLogs().length
+  await turn(sid, 'e agora?')
+  const after = agyLogs().slice(n0)
+  const resumedOld = after.some(
+    (l) => l.method === 'session/load' && l.params?.sessionId === first.nativeSessionId
+  )
+  assert.ok(!resumedOld, 'não retomou a conversa com o agente antigo')
+  const imp = after.find((l) => l.imported)
+  assert.ok(imp, 'montou uma conversa nova (importada)')
+  assert.notEqual(cursors.engineCursors.get(sid)!.promptHash, first.promptHash)
+})

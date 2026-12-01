@@ -1,6 +1,6 @@
 // Loop do agente por sessão: build → stream → persistir assistant → tools → [fila] → repetir.
 // Ver SPEC.md → "Runner / fila / interrupção".
-import { randomUUID } from 'crypto'
+import { createHash, randomUUID } from 'crypto'
 import { homedir } from 'os'
 import { dirname, join } from 'path'
 import type {
@@ -203,6 +203,7 @@ import {
   claudeRuntime
 } from '../engines/runtime'
 import {
+  AGENT_NAME,
   agyThoughtLevel,
   closeAgyHosts,
   forgetAgyConversation,
@@ -1639,7 +1640,10 @@ async function engineStep(
 ): Promise<StepResult> {
   const { session, chat, req, kind } = x
   const cursor = engineCursors.get(session.id)
-  const resumable = canResume(sentMessages(x.history), cursor, kind)
+  // Antigravity: o agente (system prompt + tools) fica gravado DENTRO da conversa — prompt ou tools
+  // mudaram → conversa nova (importada) com o agente atual
+  const promptHash = kind === 'antigravity' ? agentHash(req.body) : undefined
+  const resumable = canResume(sentMessages(x.history), cursor, kind, promptHash)
   let current: StreamAccumulator | null = null
   const draft = throttle(() => {
     if (current) emit({ type: 'draft', sessionId: session.id, draft: accToDraft(current) })
@@ -1775,7 +1779,8 @@ async function engineStep(
       engineCursors.set(session.id, {
         engine: kind,
         nativeSessionId: r.sessionId,
-        lastMessageId: last.id
+        lastMessageId: last.id,
+        ...(promptHash ? { promptHash } : {})
       })
     }
     return { kind: 'final', text: r.text }
@@ -1818,6 +1823,16 @@ function engineResultParts(name: string, blocks: Record<string, unknown>[]): Con
     }
   }
   return media ? parts : null
+}
+
+/** Marca do agente de uma request do Antigravity: system prompt + tools (nome e esquema). */
+function agentHash(body: Record<string, unknown>): string {
+  const msgs = (Array.isArray(body.messages) ? body.messages : []) as ApiMessage[]
+  const system = msgs.find((m) => m.role === 'system')
+  return createHash('sha256')
+    .update(JSON.stringify([AGENT_NAME, system?.content ?? '', body.tools ?? []]))
+    .digest('hex')
+    .slice(0, 32)
 }
 
 /** Sessão nativa substituída (reimportada): o arquivo antigo do Claude Code sai. */

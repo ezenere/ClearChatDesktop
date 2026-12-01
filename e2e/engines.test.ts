@@ -661,3 +661,29 @@ test('nada que os motores mostram ao modelo revela o app (só o prompt do usuár
   ].join('\n')
   assert.ok(!/clear\s*chat/i.test(seen), 'nome do app no que vai ao modelo')
 })
+
+test('cursor: com a marca do agente, retomar exige o mesmo agente', async () => {
+  const { canResume } = await import('../src/main/engines/cursor.ts')
+  const sent = [
+    { id: 'a', message: { role: 'assistant' } },
+    { id: 'u', message: { role: 'user' } }
+  ]
+  const c = {
+    engine: 'antigravity' as const,
+    nativeSessionId: 'n',
+    lastMessageId: 'a',
+    promptHash: 'h1'
+  }
+  assert.equal(canResume(sent, c, 'antigravity', 'h1'), true)
+  assert.equal(canResume(sent, c, 'antigravity', 'h2'), false, 'agente mudou')
+  assert.equal(
+    canResume(sent, { ...c, promptHash: undefined }, 'antigravity', 'h1'),
+    false,
+    'cursor antigo sem marca'
+  )
+  assert.equal(
+    canResume(sent, { ...c, engine: 'claude-code' }, 'claude-code'),
+    true,
+    'Claude: sem marca (o prompt vai a cada turno)'
+  )
+})

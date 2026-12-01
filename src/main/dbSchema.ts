@@ -94,6 +94,7 @@ CREATE TABLE IF NOT EXISTS engine_sessions (
   engine            TEXT NOT NULL,
   native_session_id TEXT NOT NULL,
   last_message_id   TEXT NOT NULL,
-  updated_at        INTEGER NOT NULL
+  updated_at        INTEGER NOT NULL,
+  prompt_hash       TEXT
 );
 `

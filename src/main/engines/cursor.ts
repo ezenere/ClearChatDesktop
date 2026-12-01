@@ -8,6 +8,11 @@ export interface EngineCursor {
   nativeSessionId: string
   /** Última mensagem do histórico do ClearChat que a sessão nativa já tem. */
   lastMessageId: string
+  /**
+   * Marca do agente com que a sessão nativa foi criada (system prompt + tools). O Antigravity
+   * guarda o agente DENTRO da conversa: retomar com outro prompt manteria o antigo.
+   */
+  promptHash?: string
 }
 
 /**
@@ -19,9 +24,12 @@ export interface EngineCursor {
 export function canResume(
   sent: readonly { id: string; message: { role: string }; meta?: { kind?: string } }[],
   cursor: EngineCursor | null | undefined,
-  engine: EngineKind
+  engine: EngineKind,
+  /** Marca do agente atual; diferente da do cursor = reimporta (agente novo). */
+  promptHash?: string
 ): boolean {
   if (!cursor || cursor.engine !== engine) return false
+  if (promptHash !== undefined && cursor.promptHash !== promptHash) return false
   const i = sent.findIndex((m) => m.id === cursor.lastMessageId)
   if (i < 0) return false
   const after = sent.slice(i + 1)

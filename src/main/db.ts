@@ -46,6 +46,13 @@ function migrate(conn: Database.Database): void {
       "UPDATE providers SET kind = CASE WHEN base_url LIKE '%openrouter.ai%' THEN 'openrouter' WHEN base_url LIKE '%api.anthropic.com%' THEN 'anthropic' ELSE 'openai' END"
     )
   }
+  // motores: marca do agente (prompt + tools) da sessão nativa — o Antigravity guarda o agente
+  // dentro da conversa, então retomar exige o mesmo agente
+  const ecols = (
+    conn.prepare('PRAGMA table_info(engine_sessions)').all() as { name: string }[]
+  ).map((c) => c.name)
+  if (ecols.length && !ecols.includes('prompt_hash'))
+    conn.exec('ALTER TABLE engine_sessions ADD COLUMN prompt_hash TEXT')
   // tool `bash` renomeada para `shell` (histórico, configs de chats e personas) — uma vez
   try {
     const r = migrateToolShellRename(conn)
