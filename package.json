@@ -66,6 +66,7 @@
   "dependencies": {
     "@electron-toolkit/utils": "^4.0.0",
     "@modelcontextprotocol/client": "2.4.0",
+    "@modelcontextprotocol/server": "^2.4.0",
     "@napi-rs/whisper": "^0.0.4",
     "better-sqlite3": "^13.0.3",
     "hash-wasm": "4.12.0",

@@ -1,0 +1,568 @@
+// Motor "Claude Code (assinatura)" (plano-assinaturas.md §2): o ClearChat dirige o `claude` OFICIAL,
+// instalado e logado pelo usuário, no modo headless documentado (`-p` com JSON em stream). O
+// SDK do Agent faz o mesmo por baixo, mas traz ~400 MB de binários e três dependências; o
+// protocolo do CLI basta.
+//
+// - Assinatura, nunca API: o ambiente do processo filho é montado por lista (sem ANTHROPIC_*), e o
+//   "Testar" confere `account.apiProvider` no `initialize`. O app nunca lê nem guarda o token.
+// - Só o que o ClearChat manda: `--system-prompt-file` (substitui o prompt), `--tools ""` (zero
+//   tools nativas), `--setting-sources ""` + CLAUDE_CODE_DISABLE_CLAUDE_MDS (nada de CLAUDE.md,
+//   settings ou hooks do usuário), CLAUDE_CODE_DISABLE_ATTACHMENTS (sem lembretes de ambiente,
+//   data, e-mail…), ENABLE_TOOL_SEARCH=false (sem a tool fantasma da busca). Verificado em
+//   2026-12-01 (claude 2.1.333): sobra no system só a linha fixa do SDK (`CLAUDE_CODE_PREFIX`).
+// - Histórico: a sessão do Claude Code é um JSONL cujo `message` é o formato da Messages API —
+//   o ClearChat escreve a sessão a partir do histórico canônico (`claudeSessionLines`) e retoma
+//   pelo caminho absoluto (`--resume <arquivo>`). Tool calls de outros provedores entram como
+//   `tool_use`/`tool_result` nativos (nome `mcp__clearchat__<tool>`), com imagens e PDFs.
+import { spawn } from 'child_process'
+import { existsSync } from 'fs'
+import { delimiter, join } from 'path'
+import { randomUUID } from 'crypto'
+
+/** Linha que o Claude Code sempre põe antes do nosso system prompt (não dá para tirar). */
+export const CLAUDE_CODE_PREFIX = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+
+/** Nome do servidor MCP da ponte (as tools viram `mcp__clearchat__<tool>`). */
+export const BRIDGE_SERVER = 'clearchat'
+export const CLAUDE_TOOL_PREFIX = `mcp__${BRIDGE_SERVER}__`
+
+/** Nome da tool como o modelo do Claude Code vê ↔ nome no ClearChat. */
+export const toClaudeToolName = (name: string): string =>
+  name.startsWith(CLAUDE_TOOL_PREFIX) ? name : CLAUDE_TOOL_PREFIX + name
+export const fromClaudeToolName = (name: string): string =>
+  name.startsWith(CLAUDE_TOOL_PREFIX) ? name.slice(CLAUDE_TOOL_PREFIX.length) : name
+
+// ---------------- binário e ambiente ----------------
+
+/**
+ * Caminho do `claude`: o PATH do usuário (o do shell de login — o app aberto pelo menu pode não
+ * ter `~/.local/bin`), depois os lugares do instalador oficial.
+ */
+export function findClaudeBinary(
+  env: Record<string, string | undefined>,
+  platform: NodeJS.Platform = process.platform,
+  exists: (p: string) => boolean = existsSync
+): string | null {
+  const win = platform === 'win32'
+  const names = win ? ['claude.exe', 'claude.cmd'] : ['claude']
+  const home = env.HOME || env.USERPROFILE || ''
+  const dirs = (env.PATH ?? env.Path ?? '').split(win ? ';' : delimiter).filter(Boolean)
+  if (home) dirs.push(join(home, '.local', 'bin'), join(home, '.claude', 'local'))
+  for (const d of dirs) for (const n of names) if (exists(join(d, n))) return join(d, n)
+  return null
+}
+
+/** Variáveis do ambiente do usuário que o processo filho recebe (o resto fica de fora). */
+const PASS_ENV = [
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'PATH',
+  'SHELL',
+  'LANG',
+  'TMPDIR',
+  'XDG_RUNTIME_DIR',
+  'XDG_CONFIG_HOME',
+  'XDG_DATA_HOME',
+  'XDG_CACHE_HOME',
+  'XDG_STATE_HOME',
+  'DBUS_SESSION_BUS_ADDRESS',
+  'HTTPS_PROXY',
+  'HTTP_PROXY',
+  'NO_PROXY',
+  'https_proxy',
+  'http_proxy',
+  'no_proxy',
+  'NODE_EXTRA_CA_CERTS',
+  // Windows
+  'Path',
+  'PATHEXT',
+  'SystemRoot',
+  'SYSTEMROOT',
+  'windir',
+  'COMSPEC',
+  'USERPROFILE',
+  'APPDATA',
+  'LOCALAPPDATA',
+  'HOMEDRIVE',
+  'HOMEPATH',
+  'TEMP',
+  'TMP',
+  'ProgramData',
+  'ProgramFiles'
+]
+
+/**
+ * Ambiente do `claude`: só a lista acima (+ LC_*) e as chaves que cortam o que o Claude Code
+ * injetaria. NUNCA leva ANTHROPIC_API_KEY/AUTH_TOKEN: em `-p` a chave vence o login e a cobrança
+ * iria para a API sem ninguém perceber. `maxOutputTokens` = o max_tokens do chat, se definido.
+ */
+export function claudeEnv(
+  user: Record<string, string | undefined>,
+  opts: { maxOutputTokens?: number } = {}
+): Record<string, string> {
+  const env: Record<string, string> = {}
+  for (const k of PASS_ENV) {
+    const v = user[k]
+    if (v) env[k] = v
+  }
+  for (const [k, v] of Object.entries(user)) if (k.startsWith('LC_') && v) env[k] = v
+  if (!env.TERM) env.TERM = 'dumb'
+  env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC = '1'
+  env.CLAUDE_CODE_DISABLE_ATTACHMENTS = '1'
+  env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = '1'
+  env.ENABLE_TOOL_SEARCH = 'false'
+  if (opts.maxOutputTokens && opts.maxOutputTokens > 0)
+    env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(Math.floor(opts.maxOutputTokens))
+  return env
+}
+
+// ---------------- argumentos ----------------
+
+export interface ClaudeMcp {
+  url: string
+  headers: Record<string, string>
+}
+
+export interface ClaudeArgsInput {
+  model: string
+  effort?: string | null
+  systemPromptFile: string
+  /** Arquivo .jsonl da sessão a retomar (caminho absoluto). */
+  resume?: string | null
+  /** Ponte MCP com as tools do ClearChat; null = sem tools (chamadas laterais). */
+  mcp?: ClaudeMcp | null
+  /** false = `--no-session-persistence` (chamadas laterais: nada fica gravado). */
+  persist?: boolean
+}
+
+export function claudeArgs(i: ClaudeArgsInput): string[] {
+  const args = [
+    '-p',
+    '--input-format',
+    'stream-json',
+    '--output-format',
+    'stream-json',
+    '--verbose',
+    '--include-partial-messages',
+    '--tools',
+    '',
+    '--strict-mcp-config',
+    '--setting-sources',
+    '',
+    '--disable-slash-commands',
+    '--system-prompt-file',
+    i.systemPromptFile,
+    // o prompt atual a cada turno (o ClearChat pode mudar o prompt entre turnos — persona, memória)
+    '--system-prompt-snapshot',
+    'off',
+    '--settings',
+    JSON.stringify({ autoCompactEnabled: false }),
+    '--model',
+    i.model
+  ]
+  if (i.effort) args.push('--effort', i.effort)
+  if (i.mcp) {
+    args.push(
+      '--mcp-config',
+      JSON.stringify({
+        mcpServers: { [BRIDGE_SERVER]: { type: 'http', url: i.mcp.url, headers: i.mcp.headers } }
+      }),
+      // a aprovação de cada chamada é do ClearChat (executeTool), não do Claude Code
+      '--allowedTools',
+      `mcp__${BRIDGE_SERVER}`
+    )
+  }
+  if (i.resume) args.push('--resume', i.resume)
+  if (i.persist === false) args.push('--no-session-persistence')
+  return args
+}
+
+// ---------------- sessão importada ----------------
+
+export type ClaudeBlock = Record<string, unknown> & { type: string }
+export interface ClaudeMessage {
+  role: 'user' | 'assistant'
+  content: ClaudeBlock[]
+}
+
+/** Bloco sem `cache_control` (quem marca o cache é o Claude Code) e com o nome da tool da ponte. */
+function cleanBlock(b: ClaudeBlock): ClaudeBlock {
+  const out: ClaudeBlock = { ...b }
+  delete out.cache_control
+  if (out.type === 'tool_use' && typeof out.name === 'string') out.name = toClaudeToolName(out.name)
+  if (out.type === 'tool_result' && Array.isArray(out.content))
+    out.content = (out.content as ClaudeBlock[]).map(cleanBlock)
+  return out
+}
+
+/**
+ * Linhas JSONL de uma sessão do Claude Code com o histórico dado (formato Messages API, já
+ * alternando user/assistant — `toAnthropicMessages`). Envelope mínimo das entradas `user` e
+ * `assistant` (inspecionado em 2026-12-01: `parentUuid` encadeia a conversa; o resto do que o
+ * Claude Code grava são metadados dele).
+ */
+export function claudeSessionLines(input: {
+  sessionId: string
+  cwd: string
+  version: string
+  messages: ClaudeMessage[]
+  /** Modelo que aparece nas respostas importadas (só informativo). */
+  model?: string
+  now?: number
+  uuid?: () => string
+}): string {
+  const uuid = input.uuid ?? randomUUID
+  const t0 = input.now ?? Date.now()
+  let parent: string | null = null
+  const lines: string[] = []
+  input.messages.forEach((m, i) => {
+    const id = uuid()
+    const content = m.content.map(cleanBlock)
+    const message =
+      m.role === 'assistant'
+        ? {
+            id: `msg_clearchat_${String(i).padStart(4, '0')}`,
+            type: 'message',
+            role: 'assistant',
+            model: input.model ?? 'clearchat-import',
+            content,
+            stop_reason: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn',
+            stop_sequence: null,
+            usage: { input_tokens: 0, output_tokens: 0 }
+          }
+        : { role: 'user', content }
+    lines.push(
+      JSON.stringify({
+        parentUuid: parent,
+        isSidechain: false,
+        userType: 'external',
+        cwd: input.cwd,
+        sessionId: input.sessionId,
+        version: input.version,
+        type: m.role,
+        message,
+        uuid: id,
+        timestamp: new Date(t0 + i).toISOString()
+      })
+    )
+    parent = id
+  })
+  return lines.length ? lines.join('\n') + '\n' : ''
+}
+
+/** Mensagem de usuário do stdin (stream-json). */
+export const stdinUserMessage = (content: ClaudeBlock[]): string =>
+  JSON.stringify({ type: 'user', message: { role: 'user', content: content.map(cleanBlock) } })
+
+// ---------------- processo ----------------
+
+/** Janela de cota da assinatura (evento `rate_limit_event`). */
+export interface ClaudeRateLimit {
+  status?: string
+  rateLimitType?: string
+  utilization?: number
+  resetsAt?: number
+  windows?: Record<string, { utilization?: number; resetsAt?: number; status?: string }>
+}
+
+export interface ClaudeResult {
+  ok: boolean
+  /** `result.subtype` (success, error_max_turns, error_during_execution…) */
+  subtype?: string
+  sessionId?: string
+  text?: string
+  /** Erro legível (resultado com erro, processo que morreu, binário ausente). */
+  error?: string
+  aborted?: boolean
+  usage?: Record<string, unknown>
+  modelUsage?: Record<string, unknown>
+}
+
+export interface ClaudeRunHandlers {
+  /** Eventos crus da Messages API (`stream_event.event`): message_start … message_stop. */
+  onStreamEvent?: (ev: Record<string, unknown>) => void
+  onRateLimit?: (r: ClaudeRateLimit) => void
+  onInit?: (init: Record<string, unknown>) => void
+}
+
+export function parseRateLimit(e: Record<string, unknown>): ClaudeRateLimit | null {
+  const info = e.rate_limit_info as Record<string, unknown> | undefined
+  if (!info || typeof info !== 'object') return null
+  const num = (v: unknown): number | undefined => (typeof v === 'number' ? v : undefined)
+  const windows: ClaudeRateLimit['windows'] = {}
+  const uw = info.unifiedWindows as Record<string, Record<string, unknown>> | undefined
+  if (uw && typeof uw === 'object')
+    for (const [k, w] of Object.entries(uw))
+      if (w && typeof w === 'object')
+        windows[k] = {
+          utilization: num(w.utilization),
+          resetsAt: num(w.resetsAt),
+          status: typeof w.status === 'string' ? w.status : undefined
+        }
+  return {
+    status: typeof info.status === 'string' ? info.status : undefined,
+    rateLimitType: typeof info.rateLimitType === 'string' ? info.rateLimitType : undefined,
+    utilization: num(info.utilization),
+    resetsAt: num(info.resetsAt),
+    windows
+  }
+}
+
+export interface ClaudeSpawn {
+  bin: string
+  args: string[]
+  env: Record<string, string>
+  cwd: string
+}
+
+/**
+ * Roda UM turno: escreve as linhas no stdin (mensagens de usuário / pedidos de controle), lê o
+ * stdout (JSON por linha) até o `result` e fecha o stdin. Abortar = mata o processo (o que já
+ * foi gravado no histórico do ClearChat fica; a sessão do motor é reescrita no próximo turno).
+ */
+export function runClaude(
+  sp: ClaudeSpawn,
+  stdinLines: string[],
+  handlers: ClaudeRunHandlers,
+  signal: AbortSignal
+): Promise<ClaudeResult> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve({ ok: false, aborted: true, error: 'Cancelado.' })
+    let settled = false
+    let result: ClaudeResult | null = null
+    let stderr = ''
+    let buf = ''
+    const child = spawn(sp.bin, sp.args, {
+      cwd: sp.cwd,
+      env: sp.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    })
+    const done = (r: ClaudeResult): void => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      resolve(r)
+    }
+    const onAbort = (): void => {
+      child.kill('SIGTERM')
+      setTimeout(() => child.exitCode == null && child.kill('SIGKILL'), 3000).unref()
+      done({ ok: false, aborted: true, error: 'Cancelado.' })
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    const onLine = (line: string): void => {
+      if (!line.trim()) return
+      let e: Record<string, unknown>
+      try {
+        e = JSON.parse(line)
+      } catch {
+        return
+      }
+      const t = e.type
+      if (t === 'stream_event' && e.event && typeof e.event === 'object') {
+        // eventos de subagentes internos (parent_tool_use_id) não existem aqui: sem tools nativas
+        handlers.onStreamEvent?.(e.event as Record<string, unknown>)
+      } else if (t === 'rate_limit_event') {
+        const r = parseRateLimit(e)
+        if (r) handlers.onRateLimit?.(r)
+      } else if (t === 'system' && e.subtype === 'init') {
+        handlers.onInit?.(e)
+      } else if (t === 'result') {
+        const isError = e.is_error === true || (e.subtype && e.subtype !== 'success')
+        result = {
+          ok: !isError,
+          subtype: typeof e.subtype === 'string' ? e.subtype : undefined,
+          sessionId: typeof e.session_id === 'string' ? e.session_id : undefined,
+          text: typeof e.result === 'string' ? e.result : undefined,
+          usage: (e.usage as Record<string, unknown>) ?? undefined,
+          modelUsage: (e.modelUsage as Record<string, unknown>) ?? undefined,
+          ...(isError
+            ? {
+                error:
+                  (typeof e.result === 'string' && e.result) ||
+                  (Array.isArray(e.errors) && e.errors.join('; ')) ||
+                  `o Claude Code terminou com erro (${String(e.subtype ?? 'sem detalhe')})`
+              }
+            : {})
+        }
+        // o turno acabou: fecha o stdin (o processo sai sozinho)
+        child.stdin.end()
+      }
+    }
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (chunk: string) => {
+      buf += chunk
+      let nl: number
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl)
+        buf = buf.slice(nl + 1)
+        onLine(line)
+      }
+    })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (c: string) => {
+      stderr = (stderr + c).slice(-4000)
+    })
+    child.on('error', (err) =>
+      done({
+        ok: false,
+        error:
+          (err as NodeJS.ErrnoException).code === 'ENOENT'
+            ? `o Claude Code não foi encontrado em ${sp.bin}`
+            : `falha ao iniciar o Claude Code: ${err.message}`
+      })
+    )
+    child.on('close', (code) => {
+      if (buf.trim()) onLine(buf)
+      if (result) return done(result)
+      const tail = stderr.trim().split('\n').slice(-3).join(' ').slice(0, 600)
+      done({
+        ok: false,
+        error: `o Claude Code saiu sem resposta (código ${code ?? '?'})${tail ? `: ${tail}` : ''}`
+      })
+    })
+    child.stdin.on('error', () => {})
+    for (const l of stdinLines) child.stdin.write(l + '\n')
+  })
+}
+
+// ---------------- informações da conta e modelos (sem chamar modelo) ----------------
+
+export interface ClaudeModelOption {
+  value: string
+  displayName: string
+  description?: string
+  supportedEffortLevels?: string[]
+}
+
+export interface ClaudeInfo {
+  version?: string
+  models: ClaudeModelOption[]
+  /** 'firstParty' = conta claude.ai; outros = API/nuvem. Nunca guardamos o e-mail. */
+  apiProvider?: string
+  subscriptionType?: string
+  loggedIn: boolean
+}
+
+/**
+ * `initialize` do protocolo de controle: versão, modelos (com níveis de esforço) e o tipo da conta
+ * — sem chamar o modelo (não gasta cota).
+ */
+export function claudeInfo(
+  sp: Omit<ClaudeSpawn, 'args'>,
+  signal: AbortSignal = AbortSignal.timeout(20_000)
+): Promise<ClaudeInfo> {
+  return new Promise((resolve, reject) => {
+    const args = [
+      '-p',
+      '--input-format',
+      'stream-json',
+      '--output-format',
+      'stream-json',
+      '--verbose',
+      '--tools',
+      '',
+      '--strict-mcp-config',
+      '--setting-sources',
+      '',
+      '--no-session-persistence'
+    ]
+    const child = spawn(sp.bin, args, {
+      cwd: sp.cwd,
+      env: sp.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      windowsHide: true
+    })
+    let buf = ''
+    let stderr = ''
+    let settled = false
+    const finish = (fn: () => void): void => {
+      if (settled) return
+      settled = true
+      signal.removeEventListener('abort', onAbort)
+      child.stdin.end()
+      setTimeout(() => child.exitCode == null && child.kill('SIGTERM'), 2000).unref()
+      fn()
+    }
+    const onAbort = (): void => {
+      child.kill('SIGTERM')
+      finish(() => reject(new Error('o Claude Code não respondeu a tempo')))
+    }
+    signal.addEventListener('abort', onAbort, { once: true })
+    child.stdout.setEncoding('utf8')
+    child.stdout.on('data', (c: string) => {
+      buf += c
+      let nl: number
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl)
+        buf = buf.slice(nl + 1)
+        let e: Record<string, unknown>
+        try {
+          e = JSON.parse(line)
+        } catch {
+          continue
+        }
+        if (e.type !== 'control_response') continue
+        const outer = (e.response ?? {}) as Record<string, unknown>
+        if (outer.subtype === 'error')
+          return finish(() => reject(new Error(String(outer.error ?? 'erro no initialize'))))
+        const r = (outer.response ?? outer) as Record<string, unknown>
+        const account = (r.account ?? {}) as Record<string, unknown>
+        const models = Array.isArray(r.models)
+          ? (r.models as Record<string, unknown>[])
+              .filter((m) => typeof m.value === 'string')
+              .map((m) => ({
+                value: m.value as string,
+                displayName:
+                  typeof m.displayName === 'string' ? m.displayName : (m.value as string),
+                ...(typeof m.description === 'string' ? { description: m.description } : {}),
+                ...(Array.isArray(m.supportedEffortLevels)
+                  ? { supportedEffortLevels: (m.supportedEffortLevels as unknown[]).map(String) }
+                  : {})
+              }))
+          : []
+        return finish(() =>
+          resolve({
+            version: typeof r.claude_code_version === 'string' ? r.claude_code_version : undefined,
+            models,
+            apiProvider: typeof account.apiProvider === 'string' ? account.apiProvider : undefined,
+            subscriptionType:
+              typeof account.subscriptionType === 'string' ? account.subscriptionType : undefined,
+            loggedIn: !!(account.subscriptionType || account.apiProvider)
+          })
+        )
+      }
+    })
+    child.stderr.setEncoding('utf8')
+    child.stderr.on('data', (c: string) => (stderr = (stderr + c).slice(-2000)))
+    child.on('error', (err) =>
+      finish(() =>
+        reject(
+          new Error(
+            (err as NodeJS.ErrnoException).code === 'ENOENT'
+              ? `o Claude Code não foi encontrado em ${sp.bin}`
+              : err.message
+          )
+        )
+      )
+    )
+    child.on('close', (code) =>
+      finish(() =>
+        reject(
+          new Error(
+            `o Claude Code saiu sem responder (código ${code ?? '?'})${stderr.trim() ? `: ${stderr.trim().slice(-300)}` : ''}`
+          )
+        )
+      )
+    )
+    child.stdin.on('error', () => {})
+    child.stdin.write(
+      JSON.stringify({
+        type: 'control_request',
+        request_id: 'init',
+        request: { subtype: 'initialize' }
+      }) + '\n'
+    )
+  })
+}
