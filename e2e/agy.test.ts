@@ -10,6 +10,7 @@ import { join, resolve } from 'node:path'
 import {
   agentMarkdown,
   agyHost,
+  agyModelTarget,
   closeAgyHosts,
   setAgyTrashStore,
   agyAccountKind,
@@ -26,6 +27,7 @@ import {
   type AgyTurnDeps
 } from '../src/main/engines/antigravity.ts'
 import { mcpBridge } from '../src/main/engines/bridge.ts'
+import { agyModelInfo } from '../src/main/providers.ts'
 import type { StreamAccumulator } from '../src/main/agent/llm.ts'
 import type { ApiMessage } from '../src/shared/types.ts'
 
@@ -127,12 +129,36 @@ test('agy: histórico em texto visível (outros modelos) + a mensagem atual com 
 })
 
 test('agy: modelos, cota e tipo da conta (sem gastar cota)', () => {
+  // o agy lista cada nível como um modelo (na ordem dele); vira um modelo com os níveis em ordem
   assert.deepEqual(
     parseAgyModels(
-      'Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\n'
+      'Fetching available models...\ngemini-4-hydrogen-high\tGemini 4 Hydrogen (High)\ngemini-4-hydrogen-xhigh\tGemini 4 Hydrogen (XHigh)\ngemini-4-hydrogen-medium\tGemini 4 Hydrogen (Medium)\ngemini-4-hydrogen-low\tGemini 4 Hydrogen (Low)\noutro-modelo\tOutro Modelo\n'
     ),
-    [{ id: 'gemini-4-hydrogen-high', name: 'Gemini 4 Hydrogen (High)' }]
+    [
+      {
+        id: 'gemini-4-hydrogen',
+        name: 'Gemini 4 Hydrogen',
+        efforts: ['low', 'medium', 'high', 'xhigh']
+      },
+      { id: 'outro-modelo', name: 'Outro Modelo' }
+    ]
   )
+  assert.deepEqual(
+    agyModelInfo({ id: 'gemini-4-hydrogen', name: 'Gemini 4 Hydrogen', efforts: ['low', 'high'] })
+      .reasoning,
+    { efforts: ['low', 'high'], defaultEffort: 'high' }
+  )
+  assert.equal(agyModelInfo({ id: 'x', name: 'X' }).reasoning, undefined, 'sem níveis, sem esforço')
+  // id de variante (chats de antes): o nível do nome vale sem esforço; o esforço manda
+  assert.deepEqual(agyModelTarget('gemini-4-hydrogen-low'), {
+    model: 'gemini-4-hydrogen',
+    level: 'low'
+  })
+  assert.deepEqual(agyModelTarget('gemini-4-hydrogen-low', 'xhigh'), {
+    model: 'gemini-4-hydrogen',
+    level: 'xhigh'
+  })
+  assert.deepEqual(agyModelTarget('gemini-4-hydrogen'), { model: 'gemini-4-hydrogen', level: null })
   const q = parseAgyUsage(
     JSON.stringify({
       command: {
@@ -217,7 +243,7 @@ function deps(over: Partial<AgyTurnDeps> = {}): AgyTurnDeps & {
 }
 
 const body = (messages: ApiMessage[], withTools = true): Record<string, unknown> => ({
-  model: 'gemini-4-hydrogen-high',
+  model: 'gemini-4-hydrogen',
   messages: [{ role: 'system', content: 'Você é o ClearChat.' }, ...messages],
   ...(withTools
     ? {
@@ -247,7 +273,7 @@ test('agy turno: sem molde de conversa, o histórico vai em texto; o agente leva
         { role: 'assistant', content: 'resposta do GPT' },
         { role: 'user', content: 'e agora?' }
       ]),
-      model: 'gemini-4-hydrogen-high',
+      model: 'gemini-4-hydrogen',
       effort: 'low',
       resume: null
     },
@@ -265,15 +291,7 @@ test('agy turno: sem molde de conversa, o histórico vai em texto; o agente leva
   assert.match(p.prompt[0].text!, /resposta do GPT/, 'histórico em texto')
   assert.equal(p.prompt[p.prompt.length - 1].text, 'e agora?')
   assert.match(p.agent, /Você é o ClearChat\./)
-  assert.ok(logs.some((l) => l.method === 'session/set_model'))
-  assert.ok(
-    logs.some(
-      (l) =>
-        l.method === 'session/set_config_option' &&
-        (l.params as Record<string, unknown>).value === 'low'
-    ),
-    'esforço → thought_level'
-  )
+  assert.equal((p as { level?: string }).level, 'low', 'o esforço manda no nível')
   const init = logs.find((l) => l.method === 'initialize') as { args: string[] }
   assert.ok(
     init.args.includes('--agent') && init.args.includes('--include-default-customizations=false')
@@ -609,4 +627,41 @@ test('agy import: turno sem sessão nativa monta a conversa (molde do aqueciment
     ),
     'nenhuma sessão nova além do aquecimento'
   )
+})
+
+test('agy turno: modelo e nível — padrão do agy sem esforço, id de variante antigo, modelo inexistente vira erro visível', async () => {
+  const run = async (
+    model: string,
+    effort: string | null,
+    hostKey: string
+  ): Promise<{ r: Awaited<ReturnType<typeof runAgyTurn>>; level?: string }> => {
+    const s = setup('text')
+    const r = await runAgyTurn(
+      {
+        spawn: { bin: FAKE, env: { HOME: s.home, PATH: process.env.PATH ?? '' }, cwd: s.ws },
+        hostKey,
+        body: body([{ role: 'user', content: 'oi' }], false),
+        model,
+        effort,
+        resume: null
+      },
+      deps()
+    )
+    const p = s.logs().find((l) => l.prompt) as { level?: string } | undefined
+    return { r, level: p?.level }
+  }
+  const def = await run('gemini-4-hydrogen', null, 'nivel-1')
+  assert.equal(def.r.kind, 'final')
+  assert.equal(def.level, 'high', 'sem esforço: o padrão do agy')
+  const legacy = await run('gemini-4-hydrogen-low', null, 'nivel-2')
+  assert.equal(legacy.level, 'low', 'id de variante: o nível do nome')
+  const both = await run('gemini-4-hydrogen-low', 'medium', 'nivel-3')
+  assert.equal(both.level, 'medium', 'o esforço manda')
+  const bad = await run('nao-existe', null, 'nivel-4')
+  assert.equal(bad.r.kind, 'error')
+  if (bad.r.kind === 'error') assert.match(bad.r.error, /não oferece o modelo nao-existe/)
+  assert.equal(bad.level, undefined, 'não roda em outro modelo calado')
+  const badLevel = await run('gemini-4-hydrogen', 'ultra', 'nivel-5')
+  assert.equal(badLevel.r.kind, 'error')
+  if (badLevel.r.kind === 'error') assert.match(badLevel.r.error, /Esforço não aceito/)
 })

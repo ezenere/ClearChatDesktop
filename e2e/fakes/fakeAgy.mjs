@@ -58,6 +58,7 @@ if (args[0] !== 'acp') process.exit(2)
 const out = (o) => process.stdout.write(JSON.stringify(o) + '\n')
 let nextId = 1000
 let sessions = 0
+let level = 'high'
 const waiting = new Map()
 const ask = (method, params) =>
   new Promise((res) => {
@@ -124,6 +125,7 @@ async function prompt(id, p) {
   }
   log({
     prompt: p.prompt,
+    level,
     sessionId: sid,
     cwd: process.cwd(),
     agent: readFileSync(join(process.cwd(), '.agents', 'agents', 'principal.md'), 'utf8')
@@ -252,8 +254,42 @@ createInterface({ input: process.stdin }).on('line', (line) => {
     chunk(m.params.sessionId, 'resposta antiga')
     return out({ jsonrpc: '2.0', id: m.id, result: {} })
   }
-  if (m.method === 'session/set_model' || m.method === 'session/set_config_option')
+  // como o agy real: um modelo ("gemini-4-hydrogen") e o nível à parte; as variantes do
+  // `agy models` (…-low) só mudam o nível; trocar o modelo volta o nível ao padrão (high)
+  if (m.method === 'session/set_model') {
+    const v = /^gemini-4-hydrogen(?:-(low|medium|high|xhigh))?$/.exec(m.params.modelId)
+    if (!v)
+      return out({
+        jsonrpc: '2.0',
+        id: m.id,
+        error: { code: -32602, message: `Unknown model ID: ${m.params.modelId}` }
+      })
+    level = v[1] || 'high'
     return out({ jsonrpc: '2.0', id: m.id, result: {} })
+  }
+  if (m.method === 'session/set_config_option') {
+    const { configId, value } = m.params
+    if (configId === 'model' && value !== 'gemini-4-hydrogen')
+      return out({
+        jsonrpc: '2.0',
+        id: m.id,
+        error: { code: -32602, message: `Unknown model ID: ${value}` }
+      })
+    if (configId === 'model') level = 'high'
+    if (configId === 'thought_level') {
+      if (!['low', 'medium', 'high', 'xhigh'].includes(value))
+        return out({
+          jsonrpc: '2.0',
+          id: m.id,
+          error: {
+            code: -32602,
+            message: `Thinking level "${value}" is not offered for model "Gemini 4 Hydrogen"`
+          }
+        })
+      level = value
+    }
+    return out({ jsonrpc: '2.0', id: m.id, result: {} })
+  }
   if (m.method === 'session/prompt') return void prompt(m.id, m.params)
   if (m.method === 'session/cancel') return
   if (m.id != null) out({ jsonrpc: '2.0', id: m.id, error: { code: -32601, message: 'unknown' } })

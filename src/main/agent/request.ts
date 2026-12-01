@@ -894,14 +894,15 @@ export function buildRequest(
 
   if (kind === 'antigravity') {
     // Motor Antigravity (assinatura Google): formato Chat Completions, traduzido para o ACP no
-    // turno (engines/antigravity.ts). Só o esforço vai (vira o "thought_level" do agy).
+    // turno (engines/antigravity.ts). Só o esforço vai (vira o "thought_level" do agy; sem esforço,
+    // o padrão dele — "high").
     const sent = expandAttachments(dropAudioParts(messages))
     const body: Record<string, unknown> = { model: session.model, messages: sent }
     if (cfg.nativeTools && tools.length) body.tools = tools
     if (support.send.reasoning_effort) body.reasoning_effort = support.send.reasoning_effort
     const engineNotes = [
       `Motor Antigravity (assinatura Google): o \`agy\` deste computador roda o turno com um agente do ClearChat (o system prompt acima, sem as partes padrão nem tools nativas). O agy acrescenta ${AGY_PROMPT_WRAP}; sobram as tools manage_task, list_resources e read_resource.`,
-      `Histórico: se desde o último turno do motor só chegaram mensagens suas, ele retoma a conversa dele; senão as mensagens acima vão como TEXTO na 1ª mensagem de uma conversa nova (o agy não importa histórico), com as imagens anexadas.`,
+      `Histórico: se desde o último turno do motor só chegaram mensagens suas (e o system prompt e as tools são os mesmos), ele retoma a conversa dele; senão o ClearChat monta uma conversa nova do agy com as mensagens acima (texto, imagens, PDFs e tool calls). Se a montagem falhar, elas vão como texto na 1ª mensagem, com as imagens anexadas.`,
       ...(cfg.nativeTools && tools.length
         ? [
             `Tools pela ponte MCP local, com o nome ${AGY_TOOL_PREFIX}<tool>; a aprovação de cada chamada é do ClearChat. Ao subir, o processo do agy faz uma chamada curta ("ok", ~500 tokens) numa conversa descartável — sem ela o 1º turno sai sem as tools.`

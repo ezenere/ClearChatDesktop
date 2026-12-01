@@ -61,16 +61,27 @@ export function mapModel(m: Record<string, unknown>): ModelInfo | null {
 
 type ModelsInput = Pick<Provider, 'baseUrl' | 'apiKey' | 'headers'> & { kind?: ProviderKind }
 
-/** Modelo do `agy models` → ModelInfo (esforço = o "thought_level" do agy; janela de 1M). */
-export function agyModelInfo(m: { id: string; name: string }): ModelInfo {
+/**
+ * Modelo do `agy models` → ModelInfo (esforço = os níveis do "thought_level"; o padrão do agy é
+ * "high"; janela de 1M).
+ */
+export function agyModelInfo(m: { id: string; name: string; efforts?: string[] }): ModelInfo {
+  const efforts = (m.efforts ?? []) as ReasoningEffort[]
   return {
     id: m.id,
     name: m.name,
     contextLength: 1_048_576,
     supportsTools: true,
     inputModalities: ['text', 'image'],
-    supportedParams: ['reasoning_effort'],
-    reasoning: { efforts: ['low', 'medium', 'high', 'xhigh'] }
+    supportedParams: efforts.length ? ['reasoning_effort'] : [],
+    ...(efforts.length
+      ? {
+          reasoning: {
+            efforts,
+            ...(efforts.includes('high') ? { defaultEffort: 'high' as const } : {})
+          }
+        }
+      : {})
   }
 }
 

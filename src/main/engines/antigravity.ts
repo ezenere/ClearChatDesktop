@@ -633,11 +633,58 @@ function flushTrash(sp: AgySpawn): void {
   c.on('error', () => {})
 }
 
+/** Níveis de raciocínio do agy (o "thought_level"), em ordem crescente. */
+export const AGY_LEVELS = ['low', 'medium', 'high', 'xhigh'] as const
+/** Id de variante do `agy models` (`gemini-4-hydrogen-low`): modelo + nível. */
+const LEVEL_SUFFIX = /^(.+)-(low|medium|high|xhigh)$/
+
 /** Esforço do ClearChat → "thought_level" do agy (low/medium/high/xhigh). */
 export function agyThoughtLevel(e: string): string {
   if (e === 'none' || e === 'minimal') return 'low'
   if (e === 'max') return 'xhigh'
-  return ['low', 'medium', 'high', 'xhigh'].includes(e) ? e : 'high'
+  return (AGY_LEVELS as readonly string[]).includes(e) ? e : 'high'
+}
+
+/**
+ * Modelo + esforço do ClearChat → modelo e nível no agy. Aceita também o id de variante (chats de
+ * antes de as variantes virarem um modelo só): o nível do nome vale quando não há esforço.
+ */
+export function agyModelTarget(
+  model: string,
+  effort?: string | null
+): { model: string; level: string | null } {
+  const m = LEVEL_SUFFIX.exec(model)
+  return { model: m ? m[1] : model, level: effort || m?.[2] || null }
+}
+
+/**
+ * Escolhe modelo e nível na sessão. Erros sobem (modelo ou nível que o agy não oferece): rodar
+ * calado em outro modelo seria pior. O modelo vem antes — trocá-lo volta o nível ao padrão.
+ */
+async function selectAgyModel(
+  client: AcpClient,
+  sessionId: string,
+  model: string,
+  effort?: string | null
+): Promise<void> {
+  const t = agyModelTarget(model, effort)
+  if (t.model)
+    try {
+      await client.request('session/set_config_option', {
+        sessionId,
+        configId: 'model',
+        value: t.model
+      })
+    } catch {
+      // seletor clássico do ACP (aceita os ids de variante do `agy models`)
+      await client.request('session/set_model', { sessionId, modelId: model })
+    }
+  if (t.level)
+    await client.request('session/set_config_option', {
+      sessionId,
+      configId: 'thought_level',
+      value: t.level
+    })
 }
 
 // ---------------- turno ----------------
@@ -893,18 +940,7 @@ export async function runAgyTurn(i: AgyTurnInput, d: AgyTurnDeps): Promise<AgyTu
       prompt = [...transcriptBlocks(history), ...inputBlocks(input)]
     }
     host.begin(sessionId, handler)
-    if (i.model)
-      await client
-        .request('session/set_model', { sessionId, modelId: i.model })
-        .catch(() => undefined)
-    if (i.effort)
-      await client
-        .request('session/set_config_option', {
-          sessionId,
-          configId: 'thought_level',
-          value: i.effort
-        })
-        .catch(() => undefined)
+    if (i.model || i.effort) await selectAgyModel(client, sessionId, i.model, i.effort)
     const r = await client.request<{ stopReason?: string; usage?: AgyUsage }>('session/prompt', {
       sessionId,
       prompt
@@ -952,6 +988,11 @@ function usageOf(u: AgyUsage): NonNullable<StreamAccumulator['usage']> {
 }
 
 export function friendlyAgyError(e: string): string {
+  const model = /Unknown model ID:\s*(\S+)/i.exec(e)
+  if (model)
+    return `O Antigravity deste computador não oferece o modelo ${model[1]} — escolha outro modelo na lista.`
+  if (/Thinking level .* not offered/i.test(e))
+    return `Esforço não aceito por este modelo no Antigravity — escolha outro nível. (${e})`
   if (/rate limit|quota|exhausted|limit reached|out of credits/i.test(e))
     return `Limite da cota do Antigravity atingido: ${e}`
   if (/not (logged|signed) in|login|unauthenticated|auth/i.test(e))
@@ -964,15 +1005,35 @@ export function friendlyAgyError(e: string): string {
 export interface AgyModel {
   id: string
   name: string
+  /** Níveis de raciocínio (o "thought_level") que o modelo oferece. */
+  efforts?: string[]
 }
 
-/** `agy models` → id e nome. */
+/**
+ * `agy models` → modelos. O agy lista cada nível de raciocínio como um modelo
+ * (`gemini-4-hydrogen-low`, "Gemini 4 Hydrogen (Low)"…), mas é o mesmo modelo: a variante só muda o
+ * "thought_level" da sessão (conferido no agy 1.5.20, que mostra um modelo e o nível à parte). As
+ * variantes viram um modelo só, com os níveis como esforço.
+ */
 export function parseAgyModels(out: string): AgyModel[] {
-  return out
-    .split('\n')
-    .map((l) => l.split('\t'))
-    .filter((p) => p.length >= 2 && /^[a-z0-9][\w.-]+$/i.test(p[0].trim()))
-    .map((p) => ({ id: p[0].trim(), name: p.slice(1).join(' ').trim() }))
+  const models = new Map<string, AgyModel>()
+  for (const l of out.split('\n')) {
+    const p = l.split('\t')
+    const id = p[0]?.trim() ?? ''
+    if (p.length < 2 || !/^[a-z0-9][\w.-]+$/i.test(id)) continue
+    const name = p.slice(1).join(' ').trim()
+    const v = LEVEL_SUFFIX.exec(id)
+    const key = v ? v[1] : id
+    const m = models.get(key) ?? {
+      id: key,
+      name: v ? name.replace(/\s*\([^)]*\)\s*$/, '') : name
+    }
+    if (v) m.efforts = [...(m.efforts ?? []), v[2]]
+    models.set(key, m)
+  }
+  return [...models.values()].map((m) =>
+    m.efforts ? { ...m, efforts: AGY_LEVELS.filter((l) => m.efforts!.includes(l)) } : m
+  )
 }
 
 export interface AgyQuota {
