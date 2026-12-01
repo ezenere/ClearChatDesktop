@@ -19,7 +19,7 @@ import { spawn } from 'child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { delimiter, join } from 'path'
 import type { CallToolResult } from '@modelcontextprotocol/server'
-import type { ApiMessage, ContentPart } from '@shared/types'
+import type { ApiMessage, ContentPart, EngineQuotaWindow } from '@shared/types'
 import { markReasoning, newAccumulator, type StreamAccumulator } from '../agent/llm'
 import { mcpBridge, type BridgeTool, type McpBridge } from './bridge'
 import { BRIDGE_SERVER } from './claudeCode'
@@ -963,3 +963,18 @@ export function agyAccountKind(home: string): 'business' | 'personal' | 'unknown
 /** Aviso da conta pessoal (vai no formulário e no erro do turno). */
 export const AGY_PERSONAL_RISK =
   'Conta Google pessoal: o Google diz que usar o Antigravity CLI dentro de outro app "não é suportado" nos planos de consumidor e trata acesso por software de terceiros como violação dos termos, com risco de suspensão da conta Google. Ative só se aceitar o risco.'
+
+/** Agy: fração restante → percentual usado; "weekly" → "semana". */
+export function agyWindows(
+  quota: { bucket: string; window?: string; remaining: number; resetTime?: string }[]
+): EngineQuotaWindow[] {
+  return quota.map((b, i) => {
+    const t = b.resetTime ? Date.parse(b.resetTime) : NaN
+    return {
+      id: `${b.window ?? 'janela'}-${i}`,
+      label: b.window === 'weekly' ? 'semana' : b.window === 'daily' ? 'dia' : b.bucket,
+      usedPercent: Math.round((1 - b.remaining) * 1000) / 10,
+      ...(Number.isFinite(t) ? { resetsAt: t } : {})
+    }
+  })
+}

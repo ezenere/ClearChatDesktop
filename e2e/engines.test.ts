@@ -561,3 +561,59 @@ test('turno: tool NATIVA do Claude Code (o Read de um PDF salvo) — o resultado
   assert.equal(results[0][3], false)
   assert.equal(d.tools.length, 0, 'não passou pela ponte')
 })
+
+test('cota: get_usage do Claude (formato do servidor e limits[]), aviso do turno e /usage do agy', async () => {
+  const { parseClaudeUsage, rateLimitWindows } = await import('../src/main/engines/claudeCode.ts')
+  const { agyWindows } = await import('../src/main/engines/antigravity.ts')
+  const raw = parseClaudeUsage({
+    rate_limits: {
+      five_hour: { utilization: 59, resets_at: '2026-12-01T08:40:00.470461+00:00' },
+      seven_day: { utilization: 88, resets_at: '2026-12-06T08:00:00+00:00' },
+      seven_day_opus: null,
+      extra_usage: { is_enabled: false, utilization: null }
+    }
+  })
+  assert.deepEqual(
+    raw.map((w) => [w.id, w.label, w.usedPercent]),
+    [
+      ['five_hour', '5 h', 59],
+      ['seven_day', 'semana', 88]
+    ]
+  )
+  assert.equal(raw[0].resetsAt, Date.parse('2026-12-01T08:40:00.470461+00:00'))
+  const sdk = parseClaudeUsage({
+    rate_limits: { limits: [{ kind: 'weekly_all', group: 'weekly', percent: 40, resets_at: null }] }
+  })
+  assert.deepEqual(sdk, [{ id: 'weekly_all', label: 'semana', usedPercent: 40 }])
+  const ev = rateLimitWindows({
+    windows: {
+      five_hour: { utilization: 0.061, resetsAt: 1796114400 },
+      seven_day: { utilization: 0.81 }
+    }
+  })
+  assert.deepEqual(
+    ev.map((w) => [w.label, w.usedPercent, w.resetsAt]),
+    [
+      ['5 h', 6.1, 1796114400000],
+      ['semana', 81, undefined]
+    ]
+  )
+  assert.deepEqual(
+    agyWindows([
+      {
+        bucket: 'Weekly Limit Remaining',
+        window: 'weekly',
+        remaining: 0.977,
+        resetTime: '2026-12-08T05:33:04Z'
+      }
+    ]),
+    [
+      {
+        id: 'weekly-0',
+        label: 'semana',
+        usedPercent: 2.3,
+        resetsAt: Date.parse('2026-12-08T05:33:04Z')
+      }
+    ]
+  )
+})

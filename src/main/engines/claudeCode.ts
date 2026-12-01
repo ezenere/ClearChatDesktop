@@ -18,6 +18,7 @@ import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import { delimiter, join } from 'path'
 import { randomUUID } from 'crypto'
+import type { EngineQuotaWindow } from '@shared/types'
 
 /** Linha que o Claude Code sempre põe antes do nosso system prompt (não dá para tirar). */
 export const CLAUDE_CODE_PREFIX = "You are a Claude agent, built on Anthropic's Claude Agent SDK."
@@ -494,13 +495,14 @@ export interface ClaudeInfo {
 }
 
 /**
- * `initialize` do protocolo de controle: versão, modelos (com níveis de esforço) e o tipo da conta
- * — sem chamar o modelo (não gasta cota).
+ * Um pedido do protocolo de controle (`initialize`, `get_usage`…) a um `claude` novo, sem mensagem
+ * de usuário — não chama o modelo (não gasta cota). Devolve a resposta interna.
  */
-export function claudeInfo(
+export function claudeControl(
   sp: Omit<ClaudeSpawn, 'args'>,
+  request: Record<string, unknown>,
   signal: AbortSignal = AbortSignal.timeout(20_000)
-): Promise<ClaudeInfo> {
+): Promise<Record<string, unknown>> {
   return new Promise((resolve, reject) => {
     const args = [
       '-p',
@@ -554,32 +556,10 @@ export function claudeInfo(
         if (e.type !== 'control_response') continue
         const outer = (e.response ?? {}) as Record<string, unknown>
         if (outer.subtype === 'error')
-          return finish(() => reject(new Error(String(outer.error ?? 'erro no initialize'))))
-        const r = (outer.response ?? outer) as Record<string, unknown>
-        const account = (r.account ?? {}) as Record<string, unknown>
-        const models = Array.isArray(r.models)
-          ? (r.models as Record<string, unknown>[])
-              .filter((m) => typeof m.value === 'string')
-              .map((m) => ({
-                value: m.value as string,
-                displayName:
-                  typeof m.displayName === 'string' ? m.displayName : (m.value as string),
-                ...(typeof m.description === 'string' ? { description: m.description } : {}),
-                ...(Array.isArray(m.supportedEffortLevels)
-                  ? { supportedEffortLevels: (m.supportedEffortLevels as unknown[]).map(String) }
-                  : {})
-              }))
-          : []
-        return finish(() =>
-          resolve({
-            version: typeof r.claude_code_version === 'string' ? r.claude_code_version : undefined,
-            models,
-            apiProvider: typeof account.apiProvider === 'string' ? account.apiProvider : undefined,
-            subscriptionType:
-              typeof account.subscriptionType === 'string' ? account.subscriptionType : undefined,
-            loggedIn: !!(account.subscriptionType || account.apiProvider)
-          })
-        )
+          return finish(() =>
+            reject(new Error(String(outer.error ?? 'erro no pedido de controle')))
+          )
+        return finish(() => resolve((outer.response ?? outer) as Record<string, unknown>))
       }
     })
     child.stderr.setEncoding('utf8')
@@ -605,14 +585,98 @@ export function claudeInfo(
       )
     )
     child.stdin.on('error', () => {})
-    child.stdin.write(
-      JSON.stringify({
-        type: 'control_request',
-        request_id: 'init',
-        request: { subtype: 'initialize' }
-      }) + '\n'
-    )
+    child.stdin.write(JSON.stringify({ type: 'control_request', request_id: 'c1', request }) + '\n')
   })
+}
+
+/**
+ * `initialize` do protocolo de controle: versão, modelos (com níveis de esforço) e o tipo da conta
+ * — sem chamar o modelo (não gasta cota).
+ */
+export async function claudeInfo(
+  sp: Omit<ClaudeSpawn, 'args'>,
+  signal?: AbortSignal
+): Promise<ClaudeInfo> {
+  const r = await claudeControl(sp, { subtype: 'initialize' }, signal)
+  const account = (r.account ?? {}) as Record<string, unknown>
+  const models = Array.isArray(r.models)
+    ? (r.models as Record<string, unknown>[])
+        .filter((m) => typeof m.value === 'string')
+        .map((m) => ({
+          value: m.value as string,
+          displayName: typeof m.displayName === 'string' ? m.displayName : (m.value as string),
+          ...(typeof m.description === 'string' ? { description: m.description } : {}),
+          ...(Array.isArray(m.supportedEffortLevels)
+            ? { supportedEffortLevels: (m.supportedEffortLevels as unknown[]).map(String) }
+            : {})
+        }))
+    : []
+  return {
+    version: typeof r.claude_code_version === 'string' ? r.claude_code_version : undefined,
+    models,
+    apiProvider: typeof account.apiProvider === 'string' ? account.apiProvider : undefined,
+    subscriptionType:
+      typeof account.subscriptionType === 'string' ? account.subscriptionType : undefined,
+    loggedIn: !!(account.subscriptionType || account.apiProvider)
+  }
+}
+
+/** Rótulos das janelas de cota do Claude (o resto usa o nome do servidor). */
+const CLAUDE_WINDOW_LABEL: Record<string, string> = {
+  five_hour: '5 h',
+  session: '5 h',
+  seven_day: 'semana',
+  weekly_all: 'semana',
+  seven_day_opus: 'semana (Opus)',
+  seven_day_sonnet: 'semana (Sonnet)'
+}
+
+/**
+ * Resposta do `get_usage` → janelas (percentual usado 0–100). Aceita os dois formatos vistos: o
+ * corpo do servidor (`five_hour`/`seven_day` com `utilization` 0–100) e `limits[]` (tipos do SDK).
+ */
+export function parseClaudeUsage(r: Record<string, unknown>): EngineQuotaWindow[] {
+  const rl = (r.rate_limits ?? r) as Record<string, unknown>
+  const out: EngineQuotaWindow[] = []
+  const at = (v: unknown): number | undefined => {
+    const t = typeof v === 'string' ? Date.parse(v) : NaN
+    return Number.isFinite(t) ? t : undefined
+  }
+  if (Array.isArray(rl.limits)) {
+    for (const l of rl.limits as Record<string, unknown>[])
+      if (typeof l.percent === 'number')
+        out.push({
+          id: String(l.kind ?? l.group ?? out.length),
+          label: CLAUDE_WINDOW_LABEL[String(l.kind)] ?? String(l.label ?? l.group ?? l.kind ?? '?'),
+          usedPercent: l.percent,
+          ...(at(l.resets_at) ? { resetsAt: at(l.resets_at) } : {})
+        })
+    return out
+  }
+  for (const [k, v] of Object.entries(rl)) {
+    const w = v as Record<string, unknown> | null
+    if (!w || typeof w !== 'object' || typeof w.utilization !== 'number') continue
+    if (!CLAUDE_WINDOW_LABEL[k]) continue
+    out.push({
+      id: k,
+      label: CLAUDE_WINDOW_LABEL[k],
+      usedPercent: w.utilization,
+      ...(at(w.resets_at) ? { resetsAt: at(w.resets_at) } : {})
+    })
+  }
+  return out
+}
+
+/** `rate_limit_event` de um turno → janelas (utilização 0–1 → %; reset em segundos → ms). */
+export function rateLimitWindows(r: ClaudeRateLimit): EngineQuotaWindow[] {
+  return Object.entries(r.windows ?? {})
+    .filter(([, w]) => typeof w.utilization === 'number')
+    .map(([k, w]) => ({
+      id: k,
+      label: CLAUDE_WINDOW_LABEL[k] ?? k,
+      usedPercent: Math.round((w.utilization ?? 0) * 1000) / 10,
+      ...(w.resetsAt ? { resetsAt: w.resetsAt * 1000 } : {})
+    }))
 }
 
 /** Plano da conta do Claude Code (sem assinatura = conta de API → a cobrança seria por token). */

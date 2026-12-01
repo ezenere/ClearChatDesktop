@@ -29,6 +29,7 @@ import type {
   VoiceCallTimelineEvent
 } from '@shared/ipc'
 import type { MemoryCollection } from '@shared/memory'
+import type { EngineQuota } from '@shared/types'
 import type { McpServerView } from '@shared/mcp'
 import type {
   ChatHostInfo,
@@ -289,6 +290,8 @@ interface State {
   memoryCollections: MemoryCollection[]
   /** Incrementado a cada `memory-changed` (listas e preview recarregam). */
   memoryTick: number
+  /** Cota da assinatura dos motores deste computador (chip ao lado do modelo). */
+  engineQuota: Partial<Record<EngineQuota['kind'], EngineQuota>>
   /** Coleção/memória a abrir em Configurações → Memórias. */
   memoryFocus: MemoryFocus | null
   /** Incrementado a cada `skills-changed` (listas de skills recarregam). */
@@ -632,6 +635,7 @@ export const useStore = create<Store>()((set, get) => ({
   subFailures: {},
   memoryCollections: [],
   memoryTick: 0,
+  engineQuota: {},
   memoryFocus: null,
   skillsTick: 0,
   skillsFocus: null,
@@ -1858,6 +1862,9 @@ function applyEvent(e: AgentEvent): void {
       break
     case 'mcp-changed':
       scheduleMcpReload()
+      break
+    case 'engine-quota':
+      set((s) => ({ engineQuota: { ...s.engineQuota, [e.quota.kind]: e.quota } }))
       break
     case 'mcp-elicit':
       set((s) => ({

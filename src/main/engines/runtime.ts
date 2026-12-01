@@ -180,3 +180,17 @@ export async function agyInfo(): Promise<AgyInfo> {
     account: agyAccountKind(rt.home)
   }
 }
+
+/** Só a cota do agy (`/usage` em JSON — não gasta cota). null = indisponível. */
+export async function agyUsage(): Promise<AgyQuota[] | null> {
+  const rt = await agyRuntime('info')
+  if ('error' in rt) return null
+  const out = await execOut(
+    rt.spawn.bin,
+    ['-p', '/usage', '--output-format', 'json'],
+    rt.spawn.env,
+    rt.home || process.cwd()
+  ).catch(() => '')
+  const q = parseAgyUsage(out)
+  return q.length ? q : null
+}

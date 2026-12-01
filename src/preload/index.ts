@@ -42,6 +42,9 @@ const api: FullClearApi = {
     listModels: (providerId) => invoke(IPC.providers.listModels, providerId),
     test: (p) => invoke(IPC.providers.test, p)
   },
+  engines: {
+    quota: (kind, force) => invoke(IPC.engines.quota, kind, force)
+  },
   settings: {
     get: (key) => invoke(IPC.settings.get, key),
     set: (key, value) => invoke(IPC.settings.set, key, value)

@@ -1,6 +1,7 @@
 // Registro dos handlers IPC (ipcMain.handle) — um para cada canal em `IPC` (src/shared/ipc.ts).
 // Handlers recebem os argumentos posicionais na mesma ordem da API do preload.
 import { scheduler } from './schedule/service'
+import { isEngineKind } from '@shared/providerKinds'
 import { withoutStaleNative } from '@shared/toolSearch'
 import * as mcpApi from './mcp/api'
 import * as mcpOAuth from './mcp/oauth'
@@ -847,6 +848,13 @@ export function registerIpc(): void {
       return listModels(p)
     },
     [IPC.providers.test]: (p: ProviderTestInput) => testProvider(p),
+
+    // ---- motores de assinatura: cota (sem gastar cota) ----
+    [IPC.engines.quota]: async (kind: unknown, force?: unknown) => {
+      if (!isEngineKind(kind)) return null
+      const { engineQuota } = await import('./engines/quota')
+      return engineQuota(kind, force === true)
+    },
 
     // ---- settings ----
     // (as chaves de API dos buscadores e do Google Maps não passam por aqui: só pelos domínios

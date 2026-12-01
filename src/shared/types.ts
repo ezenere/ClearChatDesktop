@@ -1099,8 +1099,31 @@ export interface ProcessInfo {
   logFile: string
 }
 
+/** Uma janela de cota da assinatura de um motor (ex.: "5 h", "semana"). */
+export interface EngineQuotaWindow {
+  id: string
+  label: string
+  /** 0–100 */
+  usedPercent: number
+  /** epoch ms */
+  resetsAt?: number
+}
+
+/**
+ * Cota da assinatura de um motor (Claude Code / Antigravity) deste computador — só local, nunca
+ * sincroniza. Vem do CLI sem gastar cota (get_usage / `agy -p /usage`) e dos avisos dos turnos.
+ */
+export interface EngineQuota {
+  kind: 'claude-code' | 'antigravity'
+  windows: EngineQuotaWindow[]
+  /** epoch ms da leitura */
+  at: number
+}
+
 export type AgentEvent =
   | { type: 'session-created'; session: Session }
+  /** Cota de um motor de assinatura mudou (leitura nova ou aviso de um turno). */
+  | { type: 'engine-quota'; quota: EngineQuota }
   | { type: 'session-updated'; session: Session }
   /** Subsessão apagada (ex.: regenerate/apagar a mensagem do delegate_task). Inclui descendentes. */
   | { type: 'session-deleted'; sessionId: string; chatId: string }

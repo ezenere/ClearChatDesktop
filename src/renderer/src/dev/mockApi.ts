@@ -2465,6 +2465,9 @@ export function createMockApi(scenario: string): ClearApi {
       listModels: () => delay(models, 300),
       test: () => delay({ ok: true, modelCount: 342 }, 600)
     },
+    engines: {
+      quota: async () => null
+    },
     settings: {
       get: <T>(k: string) => delay((settings[k] ?? null) as T | null),
       set: async (k, v) => {

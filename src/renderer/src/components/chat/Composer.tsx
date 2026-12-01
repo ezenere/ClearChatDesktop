@@ -37,6 +37,7 @@ import { ComposerAttachmentChip } from './Attachments'
 import { useAttachmentSupport } from './attachmentSupport'
 import { useHistoryIncompatibility } from '../../lib/chatCompat'
 import { CompactBanner, ContextMeter } from './ContextMeter'
+import { QuotaChip } from './QuotaChip'
 import { QuestionForm } from './AskUser'
 import { McpElicitForm } from '../mcp/McpElicitForm'
 import { RetryForm } from './RetryCard'
@@ -1177,6 +1178,14 @@ export function Composer({
                               session.depth > 0 ? session : null
                             )}
                             model={session.depth > 0 ? session.model : chat.config.model}
+                          />
+                        )}
+                        {chat && (
+                          <QuotaChip
+                            providerId={sessionProviderId(
+                              chat.config,
+                              session.depth > 0 ? session : null
+                            )}
                           />
                         )}
                         {chat && <ContextMeter chat={chat} session={session} />}

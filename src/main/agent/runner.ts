@@ -195,6 +195,7 @@ import { getToolSearchCaps, markToolSearchFailure } from '../toolSearchCaps'
 import { adapterFor } from './adapters'
 import { runClaudeTurn } from '../engines/claudeTurn'
 import { engineComplete } from '../engines/complete'
+import { engineQuota, noteClaudeRateLimit } from '../engines/quota'
 import {
   agyAccountProblem,
   agyRuntime,
@@ -1741,7 +1742,7 @@ async function engineStep(
         resume: resumable ? cursor!.nativeSessionId : null,
         readDirs: req.engineRead
       },
-      deps
+      { ...deps, onRateLimit: noteClaudeRateLimit }
     )
   } else {
     const rt = await agyRuntime(session.id)
@@ -1764,6 +1765,8 @@ async function engineStep(
   }
   draft.cancel()
   emit({ type: 'draft', sessionId: session.id, draft: null })
+  // a cota do Antigravity não vem no turno: relê (sem gastar cota) para o chip do composer
+  if (kind === 'antigravity') void engineQuota('antigravity', true).catch(() => null)
   if (r.kind === 'final') {
     const path = messagesRepo.path(session.id)
     const last = path[path.length - 1]
