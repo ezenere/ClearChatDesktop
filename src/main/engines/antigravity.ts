@@ -615,6 +615,8 @@ export interface AgyTurnDeps {
     args: string,
     signal: AbortSignal
   ) => Promise<CallToolResult>
+  /** O agy recusou a chamada antes de chegar à ponte (validação): o resultado com o erro. */
+  onToolError?: (callId: string, name: string, error: string) => void
   bridge?: McpBridge
 }
 
@@ -632,11 +634,27 @@ export function agyBridgeTools(body: Record<string, unknown>): BridgeTool[] {
     .map((f) => ({
       name: f.name as string,
       description: typeof f.description === 'string' ? f.description : '',
-      inputSchema: (f.parameters && typeof f.parameters === 'object'
-        ? f.parameters
-        : { type: 'object', properties: {} }) as Record<string, unknown>,
+      inputSchema: permissive(
+        (f.parameters && typeof f.parameters === 'object'
+          ? f.parameters
+          : { type: 'object', properties: {} }) as Record<string, unknown>
+      ),
       meta: { 'antigravity/alwaysLoad': true }
     }))
+}
+
+/**
+ * Tool compacta (o esquema vazio — a definição completa vem pela `tool_search`): o agy valida os
+ * argumentos contra o esquema e trata "sem additionalProperties" como proibido (recusou `path` no
+ * read_file compacto, 2026-12-01). Esquema sem propriedades aceita campos extras; quem confere os
+ * argumentos é o executeTool (que devolve o erro com a definição completa).
+ */
+function permissive(schema: Record<string, unknown>): Record<string, unknown> {
+  const props = schema.properties
+  const empty = !props || (typeof props === 'object' && !Object.keys(props as object).length)
+  return empty && schema.additionalProperties === undefined
+    ? { ...schema, additionalProperties: true }
+    : schema
 }
 
 export async function runAgyTurn(i: AgyTurnInput, d: AgyTurnDeps): Promise<AgyTurnResult> {
@@ -693,6 +711,17 @@ export async function runAgyTurn(i: AgyTurnInput, d: AgyTurnDeps): Promise<AgyTu
         }
         markReasoning(a, Date.now())
         d.onDraft(a)
+      } else if (k === 'tool_call_update' && u.status === 'failed') {
+        const id = String(u.toolCallId ?? '')
+        const p = pendingCalls.find((c) => c.id === id && !c.matched)
+        if (!p) return
+        p.matched = true
+        commit()
+        d.onToolError?.(
+          id,
+          p.name,
+          `Erro: ${failureText(u) || 'a chamada foi recusada antes de rodar.'}`
+        )
       } else if (k === 'tool_call') {
         const rawName = String(
           u.name ?? (u.title as string | undefined)?.replace(/^Run\s+/, '') ?? ''
@@ -812,6 +841,19 @@ export async function runAgyTurn(i: AgyTurnInput, d: AgyTurnDeps): Promise<AgyTu
       if (sessionId) removeConversation(i.spawn, sessionId)
     }
   }
+}
+
+/** Texto do erro de uma tool_call_update com status "failed" (conteúdo ou rawOutput). */
+function failureText(u: Record<string, unknown>): string {
+  const parts: string[] = []
+  const content = Array.isArray(u.content) ? (u.content as Record<string, unknown>[]) : []
+  for (const c of content) {
+    const inner = (c.content ?? c) as { type?: string; text?: string }
+    if (inner.type === 'text' && inner.text) parts.push(inner.text)
+  }
+  if (!parts.length && u.rawOutput != null)
+    parts.push(typeof u.rawOutput === 'string' ? u.rawOutput : JSON.stringify(u.rawOutput))
+  return parts.join('\n').slice(0, 2000)
 }
 
 function usageOf(u: AgyUsage): NonNullable<StreamAccumulator['usage']> {

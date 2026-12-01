@@ -107,6 +107,33 @@ async function prompt(id, p) {
   if (scenario === 'hang') return
   if (scenario === 'error')
     return out({ jsonrpc: '2.0', id, error: { code: -32000, message: 'Rate limit exceeded' } })
+  if (scenario === 'toolfail') {
+    // o agy recusa a chamada antes da ponte (validação do esquema) e o modelo segue
+    update(sid, {
+      sessionUpdate: 'tool_call',
+      status: 'in_progress',
+      toolCallId: 'call_x',
+      name: 'mcp_clearchat_read_file',
+      rawInput: { path: 'a.txt' }
+    })
+    update(sid, {
+      sessionUpdate: 'tool_call_update',
+      toolCallId: 'call_x',
+      status: 'failed',
+      content: [
+        {
+          type: 'content',
+          content: { type: 'text', text: "additional properties 'path' not allowed" }
+        }
+      ]
+    })
+    chunk(sid, 'Não consegui ler.')
+    return out({
+      jsonrpc: '2.0',
+      id,
+      result: { stopReason: 'end_turn', usage: { inputTokens: 300, outputTokens: 5 } }
+    })
+  }
   if (scenario === 'tool') {
     chunk(sid, 'vou ler', 'agent_thought_chunk')
     chunk(sid, 'Lendo o arquivo.')

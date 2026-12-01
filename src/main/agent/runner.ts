@@ -1692,6 +1692,14 @@ async function engineStep(
         ? expandAttachments([{ role: 'tool', tool_call_id: id, content: out.parts }])[0].content
         : out.content
       return outcomeToMcp(content as string | ContentPart[], out.status !== 'ok')
+    },
+    onToolError: (id: string, name: string, error: string): void => {
+      const call = callsById.get(id) ?? {
+        id,
+        type: 'function' as const,
+        function: { name, arguments: '{}' }
+      }
+      appendToolOutcome(session, call, { content: error, status: 'error' } as ToolOutcome)
     }
   }
   dbg('engine', kind, session.id.slice(0, 8), x.reqSession.model, resumable ? 'retoma' : 'importa')

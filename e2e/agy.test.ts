@@ -419,3 +419,60 @@ test('agy host: aquece uma vez (conversa descartável apagada), reaproveita o pr
   assert.equal(host.warmups, 2, 'prompt mudou: processo novo')
   assert.equal(s.logs().filter((l) => l.method === 'initialize').length, 2)
 })
+
+test('agy: tool compacta aceita campos extras; chamada recusada pelo agy vira resultado com erro e a resposta seguinte é outra mensagem', async () => {
+  const tools = agyBridgeTools({
+    tools: [
+      {
+        type: 'function',
+        function: {
+          name: 'read_file',
+          description: 'Lê',
+          parameters: { type: 'object', properties: {} }
+        }
+      },
+      {
+        type: 'function',
+        function: {
+          name: 'shell',
+          description: 'x',
+          parameters: {
+            type: 'object',
+            properties: { cmd: { type: 'string' } },
+            additionalProperties: false
+          }
+        }
+      }
+    ]
+  })
+  assert.equal(
+    tools[0].inputSchema.additionalProperties,
+    true,
+    'compacta: aceita os argumentos reais'
+  )
+  assert.equal(tools[1].inputSchema.additionalProperties, false, 'completa: como veio')
+
+  const s = setup('toolfail')
+  const errors: [string, string, string][] = []
+  const d = deps({ onToolError: (id, name, e) => errors.push([id, name, e]) })
+  const r = await runAgyTurn(
+    {
+      spawn: { bin: FAKE, env: { HOME: s.home, PATH: process.env.PATH ?? '' }, cwd: s.ws },
+      hostKey: 'host-toolfail',
+      body: body([{ role: 'user', content: 'leia a.txt' }]),
+      model: '',
+      resume: null
+    },
+    d
+  )
+  assert.equal(r.kind, 'final')
+  assert.equal(d.commits.length, 2)
+  assert.deepEqual(
+    d.commits[0].toolCalls.map((t) => t.id),
+    ['call_x']
+  )
+  assert.equal(d.commits[1].content, 'Não consegui ler.')
+  assert.deepEqual(errors, [
+    ['call_x', 'read_file', "Erro: additional properties 'path' not allowed"]
+  ])
+})
