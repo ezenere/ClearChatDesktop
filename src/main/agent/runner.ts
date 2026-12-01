@@ -195,7 +195,18 @@ import { getToolSearchCaps, markToolSearchFailure } from '../toolSearchCaps'
 import { adapterFor } from './adapters'
 import { runClaudeTurn } from '../engines/claudeTurn'
 import { engineComplete } from '../engines/complete'
-import { claudeAccountCheck, claudeRuntime } from '../engines/runtime'
+import {
+  agyAccountProblem,
+  agyRuntime,
+  claudeAccountCheck,
+  claudeRuntime
+} from '../engines/runtime'
+import {
+  agyThoughtLevel,
+  closeAgyHosts,
+  forgetAgyConversation,
+  runAgyTurn
+} from '../engines/antigravity'
 import { engineCursors } from '../engines/cursorRepo'
 import { canResume } from '../engines/cursor'
 import { outcomeToMcp } from '../engines/mcpResult'
@@ -1263,8 +1274,9 @@ async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
   }
   // motor de assinatura (Claude Code): o turno inteiro vai pelo CLI — o loop do modelo é dele; as
   // tools voltam para cá pela ponte MCP (executeTool: aprovação, Smart-Approve, cards)
-  if (providerKind(provider) === 'claude-code')
-    return engineStep(st, signal, { session, chat, reqSession, req, history })
+  const pk = providerKind(provider)
+  if (pk === 'claude-code' || pk === 'antigravity')
+    return engineStep(st, signal, { session, chat, reqSession, req, history, kind: pk })
   /** Queda da busca nativa nesta chamada (o modo nativo recusado e por quê). */
   let fallback = null as { from: 'native-anthropic' | 'native-openrouter'; reason: string } | null
 
@@ -1606,10 +1618,11 @@ async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
 }
 
 /**
- * Turno de um motor de assinatura (Claude Code — engines/claudeTurn.ts). Cada resposta do modelo
- * vira uma mensagem do assistente (como num passo normal) e cada tool roda aqui pela ponte; no fim,
- * o cursor guarda a sessão nativa para o próximo turno retomá-la (cache) — só se o turno terminou
- * bem. Erro/cancelamento: o cursor sai e o próximo turno reimporta o histórico.
+ * Turno de um motor de assinatura (Claude Code — engines/claudeTurn.ts; Antigravity —
+ * engines/antigravity.ts). Cada resposta do modelo vira uma mensagem do assistente (como num passo
+ * normal) e cada tool roda aqui pela ponte; no fim, o cursor guarda a sessão nativa para o próximo
+ * turno retomá-la — só se o turno terminou bem. Erro/cancelamento: o cursor sai e o próximo turno
+ * reimporta o histórico.
  */
 async function engineStep(
   st: RunState,
@@ -1620,99 +1633,124 @@ async function engineStep(
     reqSession: Session
     req: BuiltRequest
     history: StoredMessage[]
+    kind: 'claude-code' | 'antigravity'
   }
 ): Promise<StepResult> {
-  const { session, chat, req } = x
-  const maxTokens = req.body.max_tokens
-  const rt = await claudeRuntime({
-    maxOutputTokens: typeof maxTokens === 'number' ? maxTokens : undefined
-  })
-  if ('error' in rt) return { kind: 'error', error: rt.error }
-  const problem = await claudeAccountCheck()
-  if (problem) return { kind: 'error', error: problem }
+  const { session, chat, req, kind } = x
   const cursor = engineCursors.get(session.id)
-  const resume = canResume(sentMessages(x.history), cursor, 'claude-code')
-    ? cursor!.nativeSessionId
-    : null
+  const resumable = canResume(sentMessages(x.history), cursor, kind)
   let current: StreamAccumulator | null = null
   const draft = throttle(() => {
     if (current) emit({ type: 'draft', sessionId: session.id, draft: accToDraft(current) })
   }, 40)
-  const effort = (req.body.output_config as { effort?: string } | undefined)?.effort ?? null
   const callsById = new Map<string, ToolCall>()
-  dbg('engine', session.id.slice(0, 8), 'model', x.reqSession.model, resume ? 'retoma' : 'importa')
-  const r = await runClaudeTurn(
-    {
-      bin: rt.bin,
-      env: rt.env,
-      cwd: rt.cwd,
-      version: rt.version,
-      body: req.body,
-      model: x.reqSession.model,
-      effort,
-      resume
+  const deps = {
+    signal,
+    onDraft: (acc: StreamAccumulator): void => {
+      current = acc
+      draft.call()
     },
-    {
-      signal,
-      onDraft: (acc) => {
-        current = acc
-        draft.call()
-      },
-      onCommit: (acc, t0) => {
-        current = null
-        draft.cancel()
-        emit({ type: 'draft', sessionId: session.id, draft: null })
-        const calls: ToolCall[] = finalizeToolCalls(acc).map((t) => ({
-          id: t.id,
-          type: 'function',
-          function: { name: t.name, arguments: t.arguments }
-        }))
-        for (const c of calls) callsById.set(c.id, c)
-        const assistant: ApiMessage = {
-          role: 'assistant',
-          content: acc.content ? acc.content : calls.length ? null : '',
-          ...(calls.length ? { tool_calls: calls } : {}),
-          ...(acc.reasoning.trim() ? { reasoning: acc.reasoning } : {})
-        }
-        const meta: MessageMeta = {
-          model: acc.model ?? x.reqSession.model,
-          durationMs: Date.now() - t0,
-          ...withReasoningMs(acc)
-        }
-        // assinatura: tokens sim, custo não (o Claude Code só estima)
-        if (acc.usage) {
-          const usage = { ...acc.usage }
-          delete usage.cost
-          meta.usage = usage
-        }
-        Object.assign(meta, voiceReplyMeta(chat, session, acc.content))
-        append(session.id, assistant, meta)
-      },
-      runTool: async (id, name, args, sig) => {
-        const call = callsById.get(id) ?? {
-          id,
-          type: 'function' as const,
-          function: { name, arguments: args }
-        }
-        const out = await executeTool(st, session, id, name, args, sig)
-        appendToolOutcome(session, call, out)
-        const content = out.parts?.length
-          ? expandAttachments([{ role: 'tool', tool_call_id: id, content: out.parts }])[0].content
-          : out.content
-        return outcomeToMcp(content as string | ContentPart[], out.status !== 'ok')
+    onCommit: (acc: StreamAccumulator, t0: number): void => {
+      current = null
+      draft.cancel()
+      emit({ type: 'draft', sessionId: session.id, draft: null })
+      const calls: ToolCall[] = finalizeToolCalls(acc).map((t) => ({
+        id: t.id,
+        type: 'function',
+        function: { name: t.name, arguments: t.arguments }
+      }))
+      for (const c of calls) callsById.set(c.id, c)
+      const assistant: ApiMessage = {
+        role: 'assistant',
+        content: acc.content ? acc.content : calls.length ? null : '',
+        ...(calls.length ? { tool_calls: calls } : {}),
+        ...(acc.reasoning.trim() ? { reasoning: acc.reasoning } : {})
       }
+      const meta: MessageMeta = {
+        model: acc.model ?? x.reqSession.model,
+        durationMs: Date.now() - t0,
+        ...withReasoningMs(acc)
+      }
+      // assinatura: tokens sim, custo não (o motor só estima)
+      if (acc.usage) {
+        const usage = { ...acc.usage }
+        delete usage.cost
+        meta.usage = usage
+      }
+      Object.assign(meta, voiceReplyMeta(chat, session, acc.content))
+      append(session.id, assistant, meta)
+    },
+    runTool: async (id: string, name: string, args: string, sig: AbortSignal) => {
+      const call = callsById.get(id) ?? {
+        id,
+        type: 'function' as const,
+        function: { name, arguments: args }
+      }
+      const out = await executeTool(st, session, id, name, args, sig)
+      appendToolOutcome(session, call, out)
+      const content = out.parts?.length
+        ? expandAttachments([{ role: 'tool', tool_call_id: id, content: out.parts }])[0].content
+        : out.content
+      return outcomeToMcp(content as string | ContentPart[], out.status !== 'ok')
     }
-  )
+  }
+  dbg('engine', kind, session.id.slice(0, 8), x.reqSession.model, resumable ? 'retoma' : 'importa')
+
+  let r:
+    | { kind: 'final'; text: string; sessionId: string }
+    | { kind: 'error'; error: string }
+    | { kind: 'aborted'; partial: string }
+  let drop: (id: string) => void
+  if (kind === 'claude-code') {
+    const maxTokens = req.body.max_tokens
+    const rt = await claudeRuntime({
+      maxOutputTokens: typeof maxTokens === 'number' ? maxTokens : undefined
+    })
+    if ('error' in rt) return { kind: 'error', error: rt.error }
+    const problem = await claudeAccountCheck()
+    if (problem) return { kind: 'error', error: problem }
+    drop = (id) => dropNativeSession(rt, id)
+    r = await runClaudeTurn(
+      {
+        bin: rt.bin,
+        env: rt.env,
+        cwd: rt.cwd,
+        version: rt.version,
+        body: req.body,
+        model: x.reqSession.model,
+        effort: (req.body.output_config as { effort?: string } | undefined)?.effort ?? null,
+        resume: resumable ? cursor!.nativeSessionId : null
+      },
+      deps
+    )
+  } else {
+    const rt = await agyRuntime(session.id)
+    if ('error' in rt) return { kind: 'error', error: rt.error }
+    const problem = agyAccountProblem(rt.home)
+    if (problem) return { kind: 'error', error: problem }
+    drop = (id) => forgetAgyConversation(rt.spawn, id)
+    const effort = req.body.reasoning_effort
+    r = await runAgyTurn(
+      {
+        spawn: rt.spawn,
+        hostKey: session.id,
+        body: req.body,
+        model: x.reqSession.model,
+        effort: typeof effort === 'string' ? agyThoughtLevel(effort) : null,
+        resume: resumable ? cursor!.nativeSessionId : null
+      },
+      deps
+    )
+  }
   draft.cancel()
   emit({ type: 'draft', sessionId: session.id, draft: null })
   if (r.kind === 'final') {
     const path = messagesRepo.path(session.id)
     const last = path[path.length - 1]
     if (last && r.sessionId) {
-      if (cursor && cursor.nativeSessionId !== r.sessionId)
-        dropNativeSession(rt, cursor.nativeSessionId)
+      if (cursor && cursor.nativeSessionId !== r.sessionId) drop(cursor.nativeSessionId)
       engineCursors.set(session.id, {
-        engine: 'claude-code',
+        engine: kind,
         nativeSessionId: r.sessionId,
         lastMessageId: last.id
       })
@@ -1721,7 +1759,7 @@ async function engineStep(
   }
   if (cursor) {
     engineCursors.delete(session.id)
-    dropNativeSession(rt, cursor.nativeSessionId)
+    drop(cursor.nativeSessionId)
   }
   if (r.kind === 'aborted') return { kind: 'aborted', partial: r.partial }
   return { kind: 'error', error: r.error }
@@ -4674,6 +4712,8 @@ export function initRunner(): void {
  * em andamento como 'interrupted', reparando o pareamento tool_calls ↔ tool de forma síncrona.
  */
 export function shutdownRunner(): void {
+  // processos persistentes do motor Antigravity (um `agy acp` por sessão)
+  closeAgyHosts()
   const ids = [...runs.keys()]
   // questionários pendentes: resultado "não respondido: o app foi fechado" (com o card respondível
   // como "Não respondido": perguntas resolvidas no meta)

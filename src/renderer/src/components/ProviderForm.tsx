@@ -1,7 +1,8 @@
 import { CircleAlert, CircleCheck, Eye, EyeOff, PlugZap } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { ProviderTestResult } from '@shared/ipc'
 import {
+  AGY_PERSONAL_SETTING,
   isEngineKind,
   PROVIDER_KIND_LABEL,
   PROVIDER_KINDS,
@@ -9,7 +10,8 @@ import {
 } from '@shared/providerKinds'
 import { draftWithBaseUrl, draftWithKind, parseHeaders, type ProviderDraft } from '../lib/provider'
 import { cn } from '../lib/format'
-import { Button, Label } from './ui/controls'
+import { api } from '../lib/api'
+import { Button, Label, Switch } from './ui/controls'
 import { Select } from './ui/Select'
 import { ApiInfo, C } from './ui/Tooltip'
 
@@ -23,10 +25,32 @@ const KIND_DESCRIPTION: Record<ProviderKind, string> = {
   antigravity: 'Sua conta Google pelo Antigravity CLI instalado neste computador'
 }
 
-/** Tipos oferecidos no formulário (o Antigravity entra quando o motor dele existir). */
-const FORM_KINDS: ProviderKind[] = PROVIDER_KINDS.filter((k) => k !== 'antigravity')
+/** Tipos oferecidos no formulário. */
+const FORM_KINDS: ProviderKind[] = [...PROVIDER_KINDS]
 
 function EngineHelp({ kind }: { kind: ProviderKind }): React.JSX.Element | null {
+  if (kind === 'antigravity')
+    return (
+      <>
+        <p>
+          O ClearChat roda cada turno pelo <C>agy</C> oficial deste computador (Antigravity CLI),
+          logado com a sua conta Google — a cota é a da conta, sem chave de API. Instale o CLI e
+          faça o login no terminal (<C>agy</C>); o app nunca lê o seu login.
+        </p>
+        <p>
+          Vai o system prompt do ClearChat (num agente próprio, sem as partes padrão nem tools do
+          agy) e as tools do ClearChat por uma ponte MCP local, com a aprovação de sempre. O agy não
+          importa histórico: quando outro modelo respondeu antes, o histórico vai como texto na
+          mensagem. Ao subir, o processo faz uma chamada curta de aquecimento (sem ela o 1º turno
+          sai sem as tools).
+        </p>
+        <p>
+          Gemini Enterprise: valem os termos que a empresa assinou. Conta pessoal: o Google diz que
+          usar o agy dentro de outro app “não é suportado” nos planos de consumidor e pode suspender
+          a conta — por isso só roda com o aceite abaixo.
+        </p>
+      </>
+    )
   if (kind !== 'claude-code') return null
   return (
     <>
@@ -87,6 +111,48 @@ function BaseUrlHelp({ kind }: { kind: ProviderKind }): React.JSX.Element {
       As requests vão para <C>POST {'{baseUrl}'}/chat/completions</C> (streaming SSE) e a lista de
       modelos vem de <C>GET {'{baseUrl}'}/models</C>.
     </p>
+  )
+}
+
+/** Aceite do risco da conta Google pessoal no Antigravity (setting LOCAL deste computador). */
+function AgyPersonalRisk(): React.JSX.Element {
+  const [on, setOn] = useState<boolean | null>(null)
+  useEffect(() => {
+    let alive = true
+    void api.settings
+      .get<boolean>(AGY_PERSONAL_SETTING)
+      .then((v) => alive && setOn(v === true))
+      .catch(() => alive && setOn(false))
+    return () => {
+      alive = false
+    }
+  }, [])
+  return (
+    <div className="flex items-center justify-between gap-3">
+      <Label
+        info={
+          <ApiInfo title="Conta pessoal">
+            <p>
+              Com uma conta Google pessoal (grátis, AI Pro ou Ultra), o Google trata o uso do agy
+              por outro app como fora dos termos e pode suspender a conta Google. Com Gemini
+              Enterprise não precisa disto. Vale só neste computador.
+            </p>
+          </ApiInfo>
+        }
+      >
+        Conta pessoal: por minha conta e risco
+      </Label>
+      <Switch
+        checked={!!on}
+        disabled={on === null}
+        label="Conta pessoal: por minha conta e risco"
+        testId="agy-personal-risk"
+        onChange={(v) => {
+          setOn(v)
+          void api.settings.set(AGY_PERSONAL_SETTING, v ? true : null)
+        }}
+      />
+    </div>
   )
 }
 
@@ -202,6 +268,7 @@ export function ProviderFields({
           onChange={(k) => onChange(draftWithKind(draft, k))}
         />
       </div>
+      {draft.kind === 'antigravity' && <AgyPersonalRisk />}
       {!isEngineKind(draft.kind) && (
         <>
           <div>

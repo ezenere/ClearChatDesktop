@@ -563,6 +563,18 @@ export function closeAgyHosts(): void {
   hosts.clear()
 }
 
+/** Conversa do `agy` que o ClearChat não usa mais (reimportada) sai da lista dele. */
+export function forgetAgyConversation(sp: AgySpawn, id: string): void {
+  removeConversation(sp, id)
+}
+
+/** Esforço do ClearChat → "thought_level" do agy (low/medium/high/xhigh). */
+export function agyThoughtLevel(e: string): string {
+  if (e === 'none' || e === 'minimal') return 'low'
+  if (e === 'max') return 'xhigh'
+  return ['low', 'medium', 'high', 'xhigh'].includes(e) ? e : 'high'
+}
+
 /** Conversa descartável (aquecimento, chamadas avulsas) sai da lista do `agy`. */
 function removeConversation(sp: AgySpawn, id: string): void {
   if (!/^[\w-]{8,}$/.test(id)) return

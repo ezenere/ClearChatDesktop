@@ -12,6 +12,19 @@ import {
   findClaudeBinary,
   type ClaudeInfo
 } from './claudeCode'
+import {
+  AGY_PERSONAL_RISK,
+  agyAccountKind,
+  agyEnv,
+  findAgyBinary,
+  parseAgyModels,
+  parseAgyUsage,
+  type AgyModel,
+  type AgyQuota,
+  type AgySpawn
+} from './antigravity'
+import { settingsRepo } from '../repo'
+import { AGY_PERSONAL_SETTING } from '@shared/providerKinds'
 
 export interface ClaudeRuntime {
   bin: string
@@ -82,5 +95,77 @@ export async function claudeAccountCheck(): Promise<string | null> {
     return problem
   } catch (e) {
     return (e as Error).message
+  }
+}
+
+// ---------------- Antigravity ----------------
+
+export { AGY_PERSONAL_SETTING }
+
+export const AGY_NOT_FOUND =
+  'O Antigravity CLI não está instalado neste computador (não achei o `agy`). Instale pelo site oficial do Google e faça o login no terminal (`agy`).'
+
+export async function agyRuntime(
+  sessionKey: string
+): Promise<{ spawn: AgySpawn; home: string } | { error: string }> {
+  const user = (await userEnv()).env ?? process.env
+  const bin = findAgyBinary(user)
+  if (!bin) return { error: AGY_NOT_FOUND }
+  const env = agyEnv(user)
+  const safe = sessionKey.replace(/[^A-Za-z0-9_-]/g, '_')
+  return {
+    spawn: { bin, env, cwd: join(app.getPath('userData'), 'engines', 'antigravity', safe) },
+    home: env.HOME || env.USERPROFILE || ''
+  }
+}
+
+/** Conta pessoal sem o aceite do risco → o turno não roda (null = pode rodar). */
+export function agyAccountProblem(home: string): string | null {
+  const kind = agyAccountKind(home)
+  if (kind === 'business') return null
+  if (settingsRepo.get<boolean>(AGY_PERSONAL_SETTING) === true) return null
+  return `${AGY_PERSONAL_RISK} Para usar mesmo assim: Configurações → Provedores → Antigravity → "Conta pessoal: por minha conta e risco".`
+}
+
+function execOut(
+  bin: string,
+  args: string[],
+  env: Record<string, string>,
+  cwd: string
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const c = execFile(
+      bin,
+      args,
+      { env, cwd, timeout: 60_000, windowsHide: true, maxBuffer: 4 << 20 },
+      (err, stdout) => (err && !stdout ? reject(err) : resolve(String(stdout ?? '')))
+    )
+    c.stdin?.end()
+  })
+}
+
+export interface AgyInfo {
+  version?: string
+  models: AgyModel[]
+  quota: AgyQuota[]
+  account: 'business' | 'personal' | 'unknown'
+}
+
+/** Versão, modelos, cota e tipo da conta — nada disso gasta cota. */
+export async function agyInfo(): Promise<AgyInfo> {
+  const rt = await agyRuntime('info')
+  if ('error' in rt) throw new Error(rt.error)
+  const { bin, env } = rt.spawn
+  const cwd = rt.home || process.cwd()
+  const [version, models, usage] = await Promise.all([
+    execOut(bin, ['--version'], env, cwd).catch(() => ''),
+    execOut(bin, ['models'], env, cwd),
+    execOut(bin, ['-p', '/usage', '--output-format', 'json'], env, cwd).catch(() => '')
+  ])
+  return {
+    version: /(\d+\.\d+\.\d+)/.exec(version)?.[1],
+    models: parseAgyModels(models),
+    quota: parseAgyUsage(usage),
+    account: agyAccountKind(rt.home)
   }
 }

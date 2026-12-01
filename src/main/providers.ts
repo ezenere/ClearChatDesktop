@@ -61,6 +61,19 @@ export function mapModel(m: Record<string, unknown>): ModelInfo | null {
 
 type ModelsInput = Pick<Provider, 'baseUrl' | 'apiKey' | 'headers'> & { kind?: ProviderKind }
 
+/** Modelo do `agy models` → ModelInfo (esforço = o "thought_level" do agy; janela de 1M). */
+export function agyModelInfo(m: { id: string; name: string }): ModelInfo {
+  return {
+    id: m.id,
+    name: m.name,
+    contextLength: 1_048_576,
+    supportsTools: true,
+    inputModalities: ['text', 'image'],
+    supportedParams: ['reasoning_effort'],
+    reasoning: { efforts: ['low', 'medium', 'high', 'xhigh'] }
+  }
+}
+
 /** Modelo do `initialize` do Claude Code → ModelInfo (esforço pelos níveis que ele informa). */
 export function claudeModelInfo(m: ClaudeModelOption): ModelInfo {
   const family = m.description?.split(' · ')[0]?.trim()
@@ -104,6 +117,10 @@ async function getJson(url: string, headers: Record<string, string>): Promise<un
 }
 
 async function fetchModels(p: ModelsInput): Promise<ModelInfo[]> {
+  if (providerKind(p) === 'antigravity') {
+    const { agyInfo } = await import('./engines/runtime')
+    return (await agyInfo()).models.map(agyModelInfo)
+  }
   if (providerKind(p) === 'claude-code') {
     // sob demanda: o runtime do motor usa o Electron (os testes puros importam este módulo)
     const { claudeAccount } = await import('./engines/runtime')
@@ -159,6 +176,28 @@ export async function testProvider(p: ProviderTestInput): Promise<ProviderTestRe
   try {
     const base = (p.baseUrl ?? '').trim().replace(/\/+$/, '')
     const kind = providerKind({ baseUrl: base, kind: p.kind })
+    if (kind === 'antigravity') {
+      const { agyInfo } = await import('./engines/runtime')
+      const info = await agyInfo()
+      const account =
+        info.account === 'business'
+          ? 'Gemini Enterprise'
+          : info.account === 'personal'
+            ? 'conta pessoal'
+            : 'conta não identificada'
+      const q = info.quota[0]
+      const quota = q
+        ? ` · ${Math.round(q.remaining * 100)}% da cota ${q.window === 'weekly' ? 'semanal' : ''}`.trimEnd()
+        : ''
+      return {
+        ok: info.models.length > 0,
+        modelCount: info.models.length,
+        detail: `Antigravity ${info.version ?? '?'} · ${account}${quota}`,
+        ...(info.models.length
+          ? {}
+          : { error: 'O agy não listou modelos — faça o login no terminal (`agy`).' })
+      }
+    }
     if (kind === 'claude-code') {
       const { claudeAccount } = await import('./engines/runtime')
       const info = await claudeAccount()

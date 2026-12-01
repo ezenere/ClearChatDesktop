@@ -42,6 +42,9 @@ export const PROVIDER_KIND_LABEL: Record<ProviderKind, string> = {
   antigravity: 'Antigravity (assinatura Google)'
 }
 
+/** Aceite do risco da conta Google pessoal no Antigravity (setting LOCAL do dispositivo). */
+export const AGY_PERSONAL_SETTING = 'engineAntigravityPersonalRisk'
+
 /** Num aparelho sem o CLI (o celular): o motor não roda aqui. */
 export const engineElsewhereText = (k: EngineKind): string =>
   `${k === 'claude-code' ? 'O Claude Code (assinatura)' : 'O Antigravity (assinatura Google)'} roda só no computador onde o ${k === 'claude-code' ? '`claude`' : '`agy`'} está instalado e logado — envie por lá ou troque de modelo neste chat.`

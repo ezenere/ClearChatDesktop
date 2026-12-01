@@ -24,6 +24,7 @@ const TMP = mkdtempSync(join(tmpdir(), 'cc-runner-'))
 const BIN = join(TMP, 'bin')
 mkdirSync(BIN)
 symlinkSync(resolve('e2e/fakes/fakeClaude.mjs'), join(BIN, 'claude'))
+symlinkSync(resolve('e2e/fakes/fakeAgy.mjs'), join(BIN, 'agy'))
 process.env.HOME = TMP
 process.env.PATH = [BIN, dirname(process.execPath), '/usr/bin', '/bin'].join(':')
 process.env.CLEARCHAT_TEST_USERDATA = TMP
@@ -82,7 +83,10 @@ async function load(): Promise<Mods> {
   return mods
 }
 after(async () => {
-  if (mods) await mods.bridge.mcpBridge.close()
+  if (mods) {
+    ;(await import('../src/main/engines/antigravity.ts')).closeAgyHosts()
+    await mods.bridge.mcpBridge.close()
+  }
 })
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
@@ -239,5 +243,94 @@ test('motor no runner: "Ver request" mostra o formato Messages API e as notas do
     (req.notes ?? []).some((n: string) =>
       n.includes("You are a Claude agent, built on Anthropic's Claude Agent SDK.")
     )
+  )
+})
+
+// ---------------- Antigravity ----------------
+
+const AGY_LOG = join(TMP, 'agy.log')
+const agyScenario = (s: string): void =>
+  writeFileSync(join(TMP, '.fake-agy.json'), JSON.stringify({ log: AGY_LOG, scenario: s }))
+const agyLogs = (): any[] =>
+  existsSync(AGY_LOG)
+    ? readFileSync(AGY_LOG, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l))
+    : []
+function onboarding(kind: 'personal' | 'business'): void {
+  const dir = join(TMP, '.gemini', 'antigravity-cli', 'cache')
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(
+    join(dir, 'onboarding.json'),
+    JSON.stringify(
+      kind === 'business'
+        ? { enterpriseOnboardingComplete: true }
+        : { consumerOnboardingComplete: true }
+    )
+  )
+}
+async function newAgyChat(): Promise<string> {
+  const { repo } = await load()
+  const p = repo.providersRepo.create({
+    name: 'Antigravity',
+    kind: 'antigravity',
+    baseUrl: 'antigravity://local',
+    apiKey: '',
+    headers: {}
+  } as any)
+  const { session } = repo.chatsRepo.create({
+    config: {
+      providerId: p.id,
+      model: 'gemini-4-hydrogen-high',
+      cwd: TMP,
+      enabledTools: ['read_file']
+    } as any
+  })
+  return session.id
+}
+
+test('Antigravity no runner: conta pessoal só roda com o aceite do risco (setting local)', async () => {
+  agyScenario('text')
+  onboarding('personal')
+  const { repo } = await load()
+  repo.settingsRepo.set('engineAntigravityPersonalRisk', null)
+  const sid = await newAgyChat()
+  const msgs = await turn(sid, 'oi')
+  const last = msgs[msgs.length - 1]
+  assert.equal(last.meta.kind, 'error')
+  assert.match(String(last.message.content), /não é suportado|suspensão/)
+  repo.settingsRepo.set('engineAntigravityPersonalRisk', true)
+  const ok = await turn(sid, 'oi de novo')
+  const fin = ok[ok.length - 1]
+  assert.equal(fin.message.role, 'assistant')
+  assert.equal(fin.message.content, 'olá do agy')
+  assert.equal(fin.message.reasoning, 'pensando')
+  repo.settingsRepo.set('engineAntigravityPersonalRisk', null)
+})
+
+test('Antigravity no runner: tool pela ponte no executeTool; o 2º turno retoma a conversa do agy', async () => {
+  agyScenario('tool')
+  onboarding('business')
+  writeFileSync(join(TMP, 'a.txt'), 'conteúdo do arquivo A')
+  const { cursors } = await load()
+  const sid = await newAgyChat()
+  const msgs = await turn(sid, 'leia a.txt')
+  const a = msgs.find((m) => m.message.role === 'assistant' && m.message.tool_calls)
+  assert.ok(a, 'assistente com a tool call')
+  assert.equal(a.message.tool_calls[0].id, 'call_1')
+  assert.equal(a.message.tool_calls[0].function.name, 'read_file')
+  assert.equal(a.message.tool_calls[0].function.arguments, '{"path":"a.txt"}')
+  const t = msgs.find((m) => m.message.role === 'tool')
+  assert.match(String(t.message.content), /conteúdo do arquivo A/)
+  const fin = msgs[msgs.length - 1]
+  assert.match(fin.message.content, /^li: .*conteúdo do arquivo A/s)
+  const c = cursors.engineCursors.get(sid)!
+  assert.equal(c.engine, 'antigravity')
+  agyScenario('text')
+  await turn(sid, 'e agora?')
+  assert.ok(
+    agyLogs().some((l) => l.method === 'session/load' && l.params?.sessionId === c.nativeSessionId),
+    'retomou a conversa nativa'
   )
 })
