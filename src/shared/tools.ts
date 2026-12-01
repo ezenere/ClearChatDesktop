@@ -945,3 +945,20 @@ export function toolDefinitionFor(name: ToolName, providerNames: string[]): Tool
     function: { ...d.function, parameters: { ...d.function.parameters, properties } }
   }
 }
+
+// ---------------- tool de leitura de arquivos ----------------
+
+/**
+ * Tool que lê arquivos para o modelo: a `read_file` do ClearChat ou, no motor Claude Code, a Read
+ * nativa dele (a nossa sai da lista — engines/claudeCode.ts).
+ */
+export type FileReader = 'read_file' | 'Read'
+
+/**
+ * Texto do ClearChat (descrição de tool, orientação do prompt, aviso num resultado) com a tool de
+ * leitura que o modelo tem. Só para texto do app — nunca para conteúdo (arquivo, página, saída de
+ * comando), que pode falar de `read_file` por outro motivo.
+ */
+export function withFileReader(text: string, reader: FileReader = 'read_file'): string {
+  return reader === 'read_file' ? text : text.replace(/\bread_file\b/g, reader)
+}

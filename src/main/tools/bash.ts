@@ -8,6 +8,7 @@
 import { spawn, spawnSync } from 'child_process'
 import { existsSync, realpathSync, statSync } from 'fs'
 import { LIMITS } from '@shared/limits'
+import { withFileReader, type FileReader } from '@shared/tools'
 import { shellLaunch } from './shellEnv'
 export { shellLabel } from './shellEnv'
 import {
@@ -31,6 +32,8 @@ const TAIL_KEEP = 2_000_000 // fim da saída (o meio além disso é descartado e
 
 export const BASH_HINT =
   '[dica: redirecione saídas grandes para um arquivo (cmd > saida.txt 2>&1) e inspecione com grep/head/tail ou read_file com offset/limit]'
+/** A dica com a tool de leitura que o modelo tem (`Read` no motor Claude Code). */
+export const bashHint = (reader?: FileReader): string => withFileReader(BASH_HINT, reader)
 
 let bwrapCache: boolean | null = null
 export function bwrapAvailable(): boolean {
@@ -272,7 +275,7 @@ function runShell(
         full,
         Math.max(1000, max - 400),
         LIMITS.bashHeadRatio,
-        BASH_HINT,
+        bashHint(ctx.reader),
         dropped ? { chars: dropped, lines: droppedLines } : undefined
       )
       const status = timedOut

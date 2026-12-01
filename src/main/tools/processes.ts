@@ -28,6 +28,7 @@ import { tmpdir } from 'os'
 import { join } from 'path'
 import { StringDecoder } from 'string_decoder'
 import { LIMITS } from '@shared/limits'
+import type { FileReader } from '@shared/tools'
 import type { ProcessInfo } from '@shared/types'
 import { bwrapAvailable, isDir, killGroup, real, sandboxBinds, shellArgv } from './bash'
 import { shellLaunch } from './shellEnv'
@@ -194,18 +195,18 @@ function forgottenLog(chatId: string, id: string): string | undefined {
   return forgotten.get(chatId)?.get(id.trim())
 }
 
-const logHint = (file: string): string =>
+const logHint = (file: string, reader: FileReader = 'read_file'): string =>
   file && existsSync(file)
-    ? ` O log completo continua em ${file} — leia com read_file/search_files.`
+    ? ` O log completo continua em ${file} — leia com ${reader}/search_files.`
     : ' O arquivo de log não existe mais.'
 
-function getProc(chatId: string, id: string): Proc {
+function getProc(chatId: string, id: string, reader?: FileReader): Proc {
   const p = registry.get(chatId)?.get(id.trim())
   if (!p) {
     const gone = forgottenLog(chatId, id)
     if (gone !== undefined)
       throw new ToolError(
-        `Erro: o processo "${id.trim()}" já encerrou e saiu da memória deste chat.${logHint(gone)}`
+        `Erro: o processo "${id.trim()}" já encerrou e saiu da memória deste chat.${logHint(gone, reader)}`
       )
     const ids = listProcesses(chatId).map((x) => x.id)
     throw new ToolError(
@@ -631,7 +632,7 @@ export async function processLogs(
 ): Promise<ToolResult> {
   const chatId = ctx.chatId
   if (!chatId) return fail('Erro: process_logs indisponível (sem chat).')
-  const p = getProc(chatId, requireString(args, 'id'))
+  const p = getProc(chatId, requireString(args, 'id'), ctx.reader)
   const pattern = optString(args, 'pattern')
   let re: RegExp | null = null
   if (pattern) {
@@ -659,7 +660,7 @@ export async function processLogs(
   const notes: string[] = []
   if (p.first > 1)
     notes.push(
-      `[a memória guarda as linhas ${fmtNum(p.first)}–${fmtNum(total)}; as ${fmtNum(p.first - 1)} primeiras só no arquivo de log${info.logFile ? ' (use search_files/read_file nele)' : ''}]`
+      `[a memória guarda as linhas ${fmtNum(p.first)}–${fmtNum(total)}; as ${fmtNum(p.first - 1)} primeiras só no arquivo de log${info.logFile ? ` (use search_files/${ctx.reader ?? 'read_file'} nele)` : ''}]`
     )
   // sem teto de caracteres além do de linhas: resultado grande vai para arquivo (runToolImpl)
   const budget = L.processLogsMaxLines * (L.processMaxLineChars + 64)
@@ -814,16 +815,16 @@ export async function processStop(
   const gone = registry.get(chatId)?.has(id.trim()) ? undefined : forgottenLog(chatId, id)
   if (gone !== undefined)
     return ok(
-      `O processo ${id.trim()} já tinha encerrado e não está mais na lista.${logHint(gone)}`
+      `O processo ${id.trim()} já tinha encerrado e não está mais na lista.${logHint(gone, ctx.reader)}`
     )
   const r = await stopProcess(chatId, id, sig as NodeJS.Signals)
-  const p = getProc(chatId, id)
+  const p = getProc(chatId, id, ctx.reader)
   const what = r.already
     ? `O processo ${label(r.info)} já tinha encerrado (${stateText(r.info)}) — ${r.removed ? 'removido da lista' : 'já estava fora da lista'}.`
     : `Processo ${label(r.info)} parado: ${stateText(r.info)}${r.forced ? ` (não saiu com ${sig} em ${STOP_GRACE_MS / 1000} s — SIGKILL)` : ''}${r.removed ? ' — removido da lista' : ''}.`
   const budget = Math.max(1000, maxOutputOf(ctx) - 600)
   const log = r.info.logFile
-    ? `log completo: ${r.info.logFile} (fica no disco; leia com process_logs id=${r.info.id} ou read_file)\n`
+    ? `log completo: ${r.info.logFile} (fica no disco; leia com process_logs id=${r.info.id} ou ${ctx.reader ?? 'read_file'})\n`
     : ''
   return ok(`${what}\n${log}--- fim do log ---\n${tailText(p, 20, budget)}`)
 }

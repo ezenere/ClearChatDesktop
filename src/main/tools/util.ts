@@ -6,6 +6,7 @@ import type { ContentPart, ModelInfo, PresentFilesRecord, StoredMessage } from '
 import type { MediaContext } from './media'
 import type { HistoryStore } from '../historyStore'
 import type { SkillInfo } from '@shared/skills'
+import type { FileReader } from '@shared/tools'
 import {
   isReadableToolOutput,
   isToolOutputTarget,
@@ -43,6 +44,11 @@ export interface ToolContext {
    * maiúsculas/minúsculas dentro do diretório raiz (o STT erra caixa — "SRC" para "src").
    */
   voicePaths?: boolean
+  /**
+   * Tool de leitura de arquivos que o modelo tem (padrão `read_file`; `Read` no motor Claude Code):
+   * os avisos dos resultados (saída longa, logs) mandam usar ela.
+   */
+  reader?: FileReader
   /** Saída parcial (ex.: bash) — o chamador faz throttle e emite `tool-running`. */
   onOutput?: (partial: string) => void
   /** shell / process_start: diretório do shell persistido entre chamadas (por sessão). */
@@ -471,7 +477,7 @@ export async function applySpill(r: ToolResult, ctx: ToolContext): Promise<ToolR
       500,
       Math.min(LIMITS.spillExcerptChars, spillCharsOf(ctx) - 900 - (parts.foot?.length ?? 0))
     )
-    return { ...base, content: renderSpilled(parts, path, excerpt) }
+    return { ...base, content: renderSpilled(parts, path, excerpt, ctx.reader) }
   } catch (e) {
     console.error('[clearchat] spill de saída de tool', e)
     return base

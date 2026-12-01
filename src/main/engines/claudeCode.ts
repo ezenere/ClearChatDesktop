@@ -156,10 +156,15 @@ const ruleAbs = (d: string): string => {
   return `/${p.startsWith('/') ? '' : '/'}${p}`
 }
 
-/** Regras de permissão da Read nativa (pastas do chat + resultados de tool salvos). */
+/**
+ * Regras de permissão da Read nativa (pastas do chat + resultados de tool salvos). Uma entrada com
+ * `*` é um padrão de arquivos (os logs de processo do chat) e vale como está.
+ */
 export function readRules(read: { projectsDir: string; dirs: string[] }): string[] {
   return [
-    ...read.dirs.filter(Boolean).map((d) => `Read(${ruleAbs(d)}/**)`),
+    ...read.dirs
+      .filter(Boolean)
+      .map((d) => (d.includes('*') ? `Read(${ruleAbs(d)})` : `Read(${ruleAbs(d)}/**)`)),
     `Read(${ruleAbs(read.projectsDir)}/*/tool-results/**)`
   ]
 }

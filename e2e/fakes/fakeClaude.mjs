@@ -59,7 +59,11 @@ async function callBridge(path) {
     _meta: { 'claudecode/toolUseId': 'toolu_A' }
   })
   await client.close()
-  return { tools: tools.tools.map((t) => t.name), result: r }
+  return {
+    tools: tools.tools.map((t) => t.name),
+    descs: Object.fromEntries(tools.tools.map((t) => [t.name, t.description])),
+    result: r
+  }
 }
 
 async function turn(msg) {
@@ -161,8 +165,8 @@ async function turn(msg) {
     const call = callBridge('a.txt')
     se({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } })
     se({ type: 'message_stop' })
-    const { tools, result } = await call
-    log({ bridgeTools: tools, bridgeResult: result })
+    const { tools, descs, result } = await call
+    log({ bridgeTools: tools, bridgeDescs: descs, bridgeResult: result })
     out({
       type: 'rate_limit_event',
       rate_limit_info: {

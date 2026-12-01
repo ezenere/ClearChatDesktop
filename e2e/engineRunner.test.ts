@@ -211,6 +211,36 @@ test('motor no runner: tool pela ponte roda no executeTool — chamada e resulta
   assert.ok(bridge.bridgeTools.includes('list_dir'))
 })
 
+test('motor no runner: com a Read nativa, descrições e avisos dos resultados falam da Read (nunca da read_file)', async () => {
+  scenario('tool', { toolName: 'shell', toolArgs: { command: 'seq 1 40000' } })
+  const sid = await newChat({
+    enabledTools: ['shell', 'read_file', 'browse_url', 'search_files'],
+    toolsCompact: false,
+    // a raiz do teste é a pasta de dados do app (protegida): o comando não conta como leitura
+    approvalModes: { commands: 'always' }
+  })
+  const msgs = await turn(sid, 'liste muitos números')
+  const t = msgs.find((m) => m.message.role === 'tool')
+  assert.ok(t, 'resultado da tool')
+  const out = String(t.message.content)
+  assert.match(out, /saída longa/, 'a saída grande foi para arquivo')
+  assert.match(out, /Leia em partes com Read \(esse path/)
+  assert.doesNotMatch(out, /read_file/)
+  const bridge = readFileSync(LOG, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+    .filter((l) => l.bridgeDescs)
+    .pop()
+  assert.ok(bridge, 'a ponte listou as tools')
+  for (const name of ['shell', 'browse_url']) {
+    const d = String(bridge.bridgeDescs[name] ?? '')
+    assert.ok(d, `${name}: descrição`)
+    assert.doesNotMatch(d, /read_file/, `${name}: sem read_file`)
+  }
+  assert.match(String(bridge.bridgeDescs.shell), /\bRead\b/)
+})
+
 test('motor no runner: a Read nativa devolve um PDF — ele entra no histórico como anexo (outros provedores o veem)', async () => {
   scenario('builtin')
   const sid = await newChat()

@@ -1,6 +1,6 @@
 // Textos e valores padrão. Ver SPEC.md → ChatConfig / Construção da request.
 import type { ChatConfig } from './types'
-import type { ToolDefinition } from './tools'
+import { withFileReader, type FileReader, type ToolDefinition } from './tools'
 import { APP_TOOL_NAMES } from './deviceTools'
 import { DEFAULT_APP_SIGNATURE } from './appSignatures'
 import { LIMITS } from './limits'
@@ -140,19 +140,26 @@ export function compactionMessageText(
 export function defaultToolsPrompt(
   tools: ToolDefinition[],
   nativeTools: boolean,
-  /** subagent: a sessão é um subagente (orientação de irmãos com message_subagent). */
-  opts: { subagent?: boolean } = {}
+  /**
+   * subagent: a sessão é um subagente (orientação de irmãos com message_subagent). reader: a tool
+   * de leitura de arquivos do modelo (`Read` = a nativa do motor Claude Code, no lugar da nossa).
+   */
+  opts: { subagent?: boolean; reader?: FileReader } = {}
 ): string {
   if (tools.length === 0) return ''
 
   const has = (name: string): boolean => tools.some((t) => t.function.name === name)
+  const reads = has('read_file') || opts.reader === 'Read'
   const guidelines = [
     '- Caminhos relativos são resolvidos a partir do diretório raiz da sessão.',
     has('edit_file') && '- Leia antes de editar; prefira edit_file a reescrever arquivos inteiros.',
-    (has('search_files') || has('read_file')) &&
+    (has('search_files') || reads) &&
       '- Proteja o contexto: localize trechos com search_files/find_files e leia arquivos grandes em partes (offset/limit) em vez de inteiros.',
-    has('read_file') &&
-      '- Saídas grandes de ferramentas (shell, browse_url, logs, buscas, listagens) vêm resumidas e ficam INTEIRAS num arquivo cujo caminho vem no resultado: leia o resto com read_file (offset/limit) ou search_files nesse arquivo, em vez de repetir o comando.',
+    reads &&
+      withFileReader(
+        '- Saídas grandes de ferramentas (shell, browse_url, logs, buscas, listagens) vêm resumidas e ficam INTEIRAS num arquivo cujo caminho vem no resultado: leia o resto com read_file (offset/limit) ou search_files nesse arquivo, em vez de repetir o comando.',
+        opts.reader
+      ),
     has('browse_url') &&
       '- Para ler páginas web use browse_url (já devolve o conteúdo principal em Markdown) em vez de curl/python no shell.',
     has('list_models') &&

@@ -10,6 +10,8 @@ import {
   SKILL_TOOL_NAMES,
   TOOL_NAMES,
   toolDefinitionFor,
+  withFileReader,
+  type FileReader,
   type ToolDefinition
 } from '@shared/tools'
 import { normalizeSkillsConfig, skillsActiveFor } from '@shared/skills'
@@ -42,7 +44,7 @@ import { adapterFor, buildHeaders, chatCompletionsUrl } from './adapters'
 import { buildAnthropicBody, dropAudioParts, messagesUrl } from './adapters/anthropic'
 import { CLAUDE_CODE_PREFIX, CLAUDE_TOOL_PREFIX } from '../engines/claudeCode'
 import { AGY_PROMPT_WRAP, AGY_TOOL_PREFIX } from '../engines/antigravity'
-import { chatToolOutputDir } from '../tools/toolOutputs'
+import { chatProcessLogGlob, chatToolOutputDir } from '../tools/toolOutputs'
 import type {
   ApiMessage,
   Chat,
@@ -483,6 +485,31 @@ export function toolDefinitions(
 }
 
 /**
+ * Tool de leitura de arquivos do modelo neste chat: no motor Claude Code, com a `read_file` ligada,
+ * a Read nativa dele (a nossa sai da lista — ver buildRequest); senão a nossa.
+ */
+export function fileReaderFor(chat: Pick<Chat, 'config'>, kind: ProviderKind): FileReader {
+  return kind === 'claude-code' && chat.config.enabledTools.includes('read_file')
+    ? 'Read'
+    : 'read_file'
+}
+
+/**
+ * Definições com a tool de leitura do modelo: com a Read nativa, a `read_file` sai e as descrições
+ * das tools do ClearChat falam da Read (as dos conectores MCP vão como vieram).
+ */
+export function definitionsForReader(defs: ToolDefinition[], reader: FileReader): ToolDefinition[] {
+  if (reader === 'read_file') return defs
+  return defs
+    .filter((d) => d.function.name !== 'read_file')
+    .map((d) =>
+      isMcpToolName(d.function.name)
+        ? d
+        : (JSON.parse(withFileReader(JSON.stringify(d), reader)) as ToolDefinition)
+    )
+}
+
+/**
  * As definições chegam ao modelo? (campo `tools`, ou o texto das tools GERADO pelo app no system
  * prompt — um `toolsPromptText` escrito pelo usuário vai como está e não leva definições).
  */
@@ -525,7 +552,9 @@ export function systemContent(
   history?: StoredMessage[],
   mode: ToolSearchMode = 'local',
   /** Prompt fixo no lugar do do plano (buildRequest: o nativo com as adiadas efetivas). */
-  promptOverride?: string | null
+  promptOverride?: string | null,
+  /** Tool de leitura do modelo (`fileReaderFor`): a orientação e as definições falam dela. */
+  reader: FileReader = 'read_file'
 ): string {
   const cfg = chat.config
   let s = session.depth === 0 ? (cfg.systemPrompt ?? '') : (cfg.subagentSystemPrompt ?? '')
@@ -546,7 +575,10 @@ export function systemContent(
   if (cfg.toolsInPrompt) {
     add(
       cfg.toolsPromptText ??
-        defaultToolsPrompt(plan.definitions, cfg.nativeTools, { subagent: session.depth > 0 })
+        defaultToolsPrompt(definitionsForReader(plan.definitions, reader), cfg.nativeTools, {
+          subagent: session.depth > 0,
+          reader
+        })
     )
   }
   return withCompactPrompt(s, promptOverride === undefined ? plan : { prompt: promptOverride })
@@ -782,7 +814,8 @@ export function buildRequest(
   // Motor Claude Code: a `read_file` do ClearChat dá lugar à Read nativa dele (só leitura, nas
   // pastas do chat). Com as duas, o modelo usava a nossa e não conseguia abrir o PDF que ela devolve
   // (o Claude Code salva o recurso em disco). Some também das orientações do prompt.
-  const nativeRead = kind === 'claude-code' && chat.config.enabledTools.includes('read_file')
+  const reader = fileReaderFor(chat, kind)
+  const nativeRead = reader === 'Read'
   if (nativeRead)
     chat = {
       ...chat,
@@ -818,7 +851,8 @@ export function buildRequest(
     env,
     history,
     mode,
-    native && isNativeMode(mode) ? nativeToolSearchPrompt(nd.deferred, mode) : undefined
+    native && isNativeMode(mode) ? nativeToolSearchPrompt(nd.deferred, mode) : undefined,
+    reader
   )
   const toolSearch: RequestToolSearch = {
     mode,
@@ -855,15 +889,19 @@ export function buildRequest(
     const body = buildAnthropicBody({
       model: session.model,
       messages: sent,
-      tools: cfg.nativeTools && tools.length ? tools : undefined,
+      // descrições falando da Read nativa (os avisos dos resultados também — ToolContext.reader)
+      tools: cfg.nativeTools && tools.length ? definitionsForReader(tools, reader) : undefined,
       params: support.send,
       cacheEnabled: false,
       extra: null
     })
     if (support.send.max_tokens == null) delete body.max_tokens
     delete body.stream
+    const chatId = (chat as { id?: string }).id
     const engineRead = nativeRead
-      ? [cfg.cwd, chatToolOutputDir((chat as { id?: string }).id)].filter(Boolean)
+      ? [cfg.cwd, chatToolOutputDir(chatId), chatProcessLogGlob(chatId)].filter(
+          (d): d is string => !!d
+        )
       : undefined
     const engineNotes = [
       `Motor Claude Code (assinatura): o \`claude\` deste computador roda o turno. Antes do system prompt ele acrescenta a linha fixa "${CLAUDE_CODE_PREFIX}" — o resto é só o que está aqui (sem CLAUDE.md nem lembretes de ambiente/data).`,

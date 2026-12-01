@@ -28,7 +28,8 @@ import {
 import { fail, ok, runToolImpl, spillCharsOf } from '../src/main/tools/util.ts'
 import { listDir, readFile, writeFile, editFile } from '../src/main/tools/files.ts'
 import { searchFiles } from '../src/main/tools/search.ts'
-import { shell } from '../src/main/tools/bash.ts'
+import { BASH_HINT, bashHint, shell } from '../src/main/tools/bash.ts'
+import { withFileReader } from '../src/shared/tools.ts'
 import { setProcessLogDir } from '../src/main/tools/processes.ts'
 import { extractPage, formatExtracted } from '../src/main/tools/pageExtract.ts'
 
@@ -245,6 +246,22 @@ test('renderSpilled: linhas longas avisam para usar shell; caminho e rodapé pre
   assert.match(out, /Há linhas com mais de 2\.000 caracteres/)
   assert.match(out, /\n\/tmp\/x\.txt\n/)
   assert.ok(out.endsWith('\n[exit code: 0]'))
+})
+
+test('renderSpilled e dicas: com a Read nativa (motor Claude Code) o aviso manda usar a Read', () => {
+  const body = `${'j'.repeat(5000)}\nfim`
+  const padrao = renderSpilled({ body }, '/tmp/x.txt', 1000)
+  assert.match(padrao, /Leia em partes com read_file/)
+  assert.match(padrao, /\(read_file as corta\)/)
+  const read = renderSpilled({ body }, '/tmp/x.txt', 1000, 'Read')
+  assert.match(read, /Leia em partes com Read \(esse path/)
+  assert.match(read, /\(Read as corta\)/)
+  assert.doesNotMatch(read, /read_file/)
+  assert.equal(bashHint(), BASH_HINT)
+  assert.match(bashHint('Read'), /grep\/head\/tail ou Read com offset\/limit/)
+  // texto do app troca; o padrão não mexe
+  assert.equal(withFileReader('use read_file ou read_files', 'Read'), 'use Read ou read_files')
+  assert.equal(withFileReader('use read_file'), 'use read_file')
 })
 
 test('limpeza: apagar o chat remove a pasta; poda por idade, chats inexistentes e orçamento', () => {

@@ -11,6 +11,7 @@ import { promises as fs } from 'fs'
 import { tmpdir } from 'os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
 import { LIMITS } from '@shared/limits'
+import type { FileReader } from '@shared/tools'
 
 let rootDir: string | null = null
 let processLogDir: string | null = null
@@ -23,6 +24,16 @@ export function setToolOutputDir(d: string | null): void {
 /** processes.ts: pasta dos logs de processos (read_file pode ler os logs do próprio chat). */
 export function setReadableProcessLogDir(d: string | null): void {
   processLogDir = d ? resolve(d) : null
+}
+
+/**
+ * Padrão (glob) dos logs de processo de um chat — a Read nativa do motor Claude Code é liberada
+ * neles, como a `read_file` (isReadableToolOutput). null = sem pasta de logs configurada.
+ */
+export function chatProcessLogGlob(chatId: string | undefined): string | null {
+  return processLogDir && chatId
+    ? join(processLogDir, `${chatId.replace(/[^\w-]/g, '_')}-*.log`)
+    : null
 }
 
 export function toolOutputDir(): string {
@@ -92,7 +103,12 @@ export function tailExcerpt(s: string, budget: number): { text: string; lines: n
 }
 
 /** Trecho do início (e do fim, se `tail`) + aviso com tamanho, caminho e como ler o resto. */
-export function renderSpilled(parts: SpillParts, path: string, excerptChars: number): string {
+export function renderSpilled(
+  parts: SpillParts,
+  path: string,
+  excerptChars: number,
+  reader: FileReader = 'read_file'
+): string {
   const body = parts.body
   const total = body.length
   const lines = countTextLines(body)
@@ -122,11 +138,11 @@ export function renderSpilled(parts: SpillParts, path: string, excerptChars: num
     next = h.partial ? Math.max(1, h.lines) : h.lines + 1
   }
   const long = hasLong
-    ? ` Há linhas com mais de ${fmt(LIMITS.readMaxLineChars)} caracteres (read_file as corta): para elas use a tool shell no arquivo (ex.: cut -c1-5000, jq, python).`
+    ? ` Há linhas com mais de ${fmt(LIMITS.readMaxLineChars)} caracteres (${reader} as corta): para elas use a tool shell no arquivo (ex.: cut -c1-5000, jq, python).`
     : ''
   const notice =
     `[saída longa: ${fmt(total)} caracteres em ${fmt(lines)} linhas — acima, ${shown}; o resto NÃO está neste resultado. Conteúdo completo salvo em:\n${path}\n` +
-    `Leia em partes com read_file (esse path, offset/limit em linhas — ex.: offset=${next}, limit=200) ou localize trechos com search_files (pattern + path = esse arquivo).${long}]`
+    `Leia em partes com ${reader} (esse path, offset/limit em linhas — ex.: offset=${next}, limit=200) ou localize trechos com search_files (pattern + path = esse arquivo).${long}]`
   return `${parts.head ?? ''}${excerpt.replace(/\n+$/, '')}\n${notice}${parts.foot ?? ''}`
 }
 

@@ -153,13 +153,17 @@ test('claude: argumentos — zero tools nativas, prompt por arquivo, ponte liber
     model: 'opus',
     systemPromptFile: '/s',
     mcp: { url: 'http://127.0.0.1:1/mcp', headers: {} },
-    read: { projectsDir: '/home/u/.claude/projects/-w', dirs: ['/raiz/do/chat', '/saidas'] }
+    read: {
+      projectsDir: '/home/u/.claude/projects/-w',
+      dirs: ['/raiz/do/chat', '/saidas', '/logs/chat_1-*.log']
+    }
   })
   assert.equal(withRead[withRead.indexOf('--tools') + 1], 'Read', 'só a Read nativa')
   const rulesAt = withRead.lastIndexOf('--allowedTools')
-  assert.deepEqual(withRead.slice(rulesAt + 1, rulesAt + 4), [
+  assert.deepEqual(withRead.slice(rulesAt + 1, rulesAt + 5), [
     'Read(//raiz/do/chat/**)',
     'Read(//saidas/**)',
+    'Read(//logs/chat_1-*.log)',
     'Read(//home/u/.claude/projects/-w/*/tool-results/**)'
   ])
   const side = claudeArgs({ model: 'haiku', systemPromptFile: '/s', persist: false })

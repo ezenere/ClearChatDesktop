@@ -163,6 +163,8 @@ import {
 import {
   availableTools,
   buildRequest,
+  definitionsForReader,
+  fileReaderFor,
   sentMessages,
   maskRequest,
   modelInfoFor,
@@ -263,6 +265,7 @@ import {
   MEMORY_TOOL_NAMES,
   SEARCH_TOOL,
   SKILL_TOOL_NAMES,
+  type FileReader,
   type ToolDefinition
 } from '@shared/tools'
 import { compactToolErrorText, runSearchTool, withFullDefinition } from '@shared/compactTools'
@@ -805,6 +808,12 @@ setSiblingsSource(({ id, parentSessionId }) =>
 
 function providerFor(chat: Chat, session: Session): Provider | null {
   return providersRepo.get(sessionProviderId(chat.config, session))
+}
+
+/** Tool de leitura de arquivos do modelo da sessão (`Read` no motor Claude Code — request.ts). */
+function readerFor(chat: Chat, session: Session): FileReader {
+  const provider = providerFor(chat, session)
+  return provider ? fileReaderFor(chat, providerKind(provider)) : 'read_file'
 }
 
 const windowCache = new Map<string, { at: number; models: ModelInfo[] | null }>()
@@ -2155,7 +2164,7 @@ async function executeTool(
       return done({ content: `Erro: ${errMsg(e)}`, status: 'error' })
     }
     const sent = toolsPlan(gateChat, session, messagesRepo.path(session.id), undefined, toolMode)
-    return done(runSearchTool(sargs, sent.full))
+    return done(runSearchTool(sargs, definitionsForReader(sent.full, readerFor(chat, session))))
   }
   if (!availableTools(gateChat, session).includes(name)) {
     return done({
@@ -2164,7 +2173,9 @@ async function executeTool(
     })
   }
   const compactDef = plan.compacted.includes(name)
-    ? plan.full.find((d) => d.function.name === name)
+    ? definitionsForReader(plan.full, readerFor(chat, session)).find(
+        (d) => d.function.name === name
+      )
     : undefined
   let args: Record<string, unknown>
   try {
@@ -2476,6 +2487,7 @@ async function executeTool(
           cwd: chat.config.cwd,
           maxOutput: toolOutputLimit(chat, session),
           spillChars: settingsRepo.get<number>(TOOL_SPILL_SETTING) ?? undefined,
+          reader: readerFor(chat, session),
           toolCallId,
           signal,
           onOutput: (partial) => {
@@ -2557,6 +2569,8 @@ async function localToolContext(
     maxOutput: toolOutputLimit(chat, session),
     // saída grande → userData/tool-outputs/<chat>/<toolCallId>.txt (setting global do dispositivo)
     spillChars: settingsRepo.get<number>(TOOL_SPILL_SETTING) ?? undefined,
+    // os avisos dos resultados falam da tool de leitura que o modelo tem
+    reader: readerFor(chat, session),
     toolCallId,
     sandbox,
     ...(roBinds?.length ? { roBinds } : {}),
@@ -3018,13 +3032,16 @@ function appendScheduleNotice(sessionId: string, text: string, meta: MessageMeta
 }
 
 /** Texto do resultado de uma tool (as partes de mídia não vão no disparo — só a menção). */
-function outcomeText(r: { content: string; parts?: ContentPart[] }): string {
+function outcomeText(
+  r: { content: string; parts?: ContentPart[] },
+  reader: FileReader = 'read_file'
+): string {
   if (!r.parts?.length) return r.content
   const text = r.parts
     .map((p) => (p.type === 'text' ? p.text : ''))
     .filter(Boolean)
     .join('\n')
-  return `${text || r.content}\n[mídia do resultado omitida no agendamento — leia com read_file se precisar]`
+  return `${text || r.content}\n[mídia do resultado omitida no agendamento — leia com ${reader} se precisar]`
 }
 
 /**
@@ -3057,7 +3074,7 @@ async function runScheduledTool(
     parts?: ContentPart[]
   }): ScheduledToolResult => ({
     status: r.status === 'ok' ? 'ok' : r.status === 'denied' ? 'denied' : 'error',
-    content: outcomeText(r),
+    content: outcomeText(r, readerFor(chat, session)),
     durationMs: Date.now() - t0
   })
   try {
@@ -3069,6 +3086,7 @@ async function runScheduledTool(
         cwd: chat.config.cwd,
         maxOutput: toolOutputLimit(chat, session),
         spillChars: settingsRepo.get<number>(TOOL_SPILL_SETTING) ?? undefined,
+        reader: readerFor(chat, session),
         toolCallId,
         signal
       })
