@@ -2,7 +2,7 @@
 // BuiltRequest.kind === 'anthropic' / api === 'messages' (Messages API do OpenRouter, busca nativa
 // de tools), POST {baseUrl}/messages (SSE nativo — adapters/anthropic.ts).
 import type { StreamDraft, Usage } from '@shared/types'
-import { isEngineKind } from '@shared/providerKinds'
+import { engineElsewhereText, isEngineKind } from '@shared/providerKinds'
 import type { BuiltRequest } from './request'
 import { applyAnthropicEvent, applyAnthropicMessage } from './adapters/anthropic'
 
@@ -237,7 +237,7 @@ export async function streamChat(
 ): Promise<StreamAccumulator> {
   // motor de assinatura (Claude Code…): a chamada avulsa vai pelo CLI, sem HTTP
   if (req.kind && isEngineKind(req.kind)) {
-    if (!engineStreamer) throw new Error('Motor de assinatura indisponível.')
+    if (!engineStreamer) throw new Error(engineElsewhereText(req.kind))
     return engineStreamer(req, signal, acc, onUpdate)
   }
   // Watchdog: sem nenhum byte por STALL_MS (headers ou corpo) → erro legível.

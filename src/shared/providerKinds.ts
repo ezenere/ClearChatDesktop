@@ -42,6 +42,10 @@ export const PROVIDER_KIND_LABEL: Record<ProviderKind, string> = {
   antigravity: 'Antigravity (assinatura Google)'
 }
 
+/** Num aparelho sem o CLI (o celular): o motor não roda aqui. */
+export const engineElsewhereText = (k: EngineKind): string =>
+  `${k === 'claude-code' ? 'O Claude Code (assinatura)' : 'O Antigravity (assinatura Google)'} roda só no computador onde o ${k === 'claude-code' ? '`claude`' : '`agy`'} está instalado e logado — envie por lá ou troque de modelo neste chat.`
+
 /** URL "simbólica" dos motores (não é chamada — aparece no "Ver request"). */
 export const ENGINE_URL: Record<EngineKind, string> = {
   'claude-code': 'claude-code://local',
