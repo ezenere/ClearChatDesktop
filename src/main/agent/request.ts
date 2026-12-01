@@ -42,6 +42,7 @@ import { adapterFor, buildHeaders, chatCompletionsUrl } from './adapters'
 import { buildAnthropicBody, dropAudioParts, messagesUrl } from './adapters/anthropic'
 import { CLAUDE_CODE_PREFIX, CLAUDE_TOOL_PREFIX } from '../engines/claudeCode'
 import { AGY_PROMPT_WRAP, AGY_TOOL_PREFIX } from '../engines/antigravity'
+import { chatToolOutputDir } from '../tools/toolOutputs'
 import type {
   ApiMessage,
   Chat,
@@ -79,6 +80,11 @@ export interface BuiltRequest {
   notes?: string[]
   /** Busca de ferramentas desta request (protocolo 1.12.0 — @shared/toolSearch). */
   toolSearch?: RequestToolSearch
+  /**
+   * Motor Claude Code: pastas que a tool Read NATIVA dele pode ler (ela substitui a `read_file` do
+   * ClearChat — imagens e PDFs chegam ao modelo do jeito dele). Ausente = sem Read.
+   */
+  engineRead?: string[]
 }
 
 /** Como as tools foram nesta request (modo, motivo, adiadas/carregadas, reenvio de blocos). */
@@ -772,8 +778,20 @@ export function buildRequest(
   env: EnvInfo = defaultEnvInfo(),
   opts: BuildOptions = {}
 ): BuiltRequest {
-  const cfg = chat.config
   const kind = providerKind(provider)
+  // Motor Claude Code: a `read_file` do ClearChat dá lugar à Read nativa dele (só leitura, nas
+  // pastas do chat). Com as duas, o modelo usava a nossa e não conseguia abrir o PDF que ela devolve
+  // (o Claude Code salva o recurso em disco). Some também das orientações do prompt.
+  const nativeRead = kind === 'claude-code' && chat.config.enabledTools.includes('read_file')
+  if (nativeRead)
+    chat = {
+      ...chat,
+      config: {
+        ...chat.config,
+        enabledTools: chat.config.enabledTools.filter((t) => t !== 'read_file')
+      }
+    }
+  const cfg = chat.config
   const openRouter = kind === 'openrouter'
 
   const resolved: ToolSearchModeResult = opts.modeOverride
@@ -844,18 +862,27 @@ export function buildRequest(
     })
     if (support.send.max_tokens == null) delete body.max_tokens
     delete body.stream
+    const engineRead = nativeRead
+      ? [cfg.cwd, chatToolOutputDir((chat as { id?: string }).id)].filter(Boolean)
+      : undefined
     const engineNotes = [
-      `Motor Claude Code (assinatura): o \`claude\` deste computador roda o turno. Antes do system prompt ele acrescenta a linha fixa "${CLAUDE_CODE_PREFIX}" — o resto é só o que está aqui (sem tools nativas, CLAUDE.md, lembretes de ambiente/data).`,
+      `Motor Claude Code (assinatura): o \`claude\` deste computador roda o turno. Antes do system prompt ele acrescenta a linha fixa "${CLAUDE_CODE_PREFIX}" — o resto é só o que está aqui (sem CLAUDE.md nem lembretes de ambiente/data).`,
       `Histórico: se desde o último turno do motor só chegaram mensagens suas, ele retoma a sessão dele (cache); senão as mensagens acima são importadas numa sessão nova. A última mensagem vai como entrada.`,
       ...(cfg.nativeTools && tools.length
         ? [
             `Tools pela ponte MCP local, com o nome ${CLAUDE_TOOL_PREFIX}<tool>; a aprovação de cada chamada é do ClearChat.`
           ]
         : []),
+      ...(engineRead
+        ? [
+            `read_file substituída pela tool Read nativa do Claude Code (só leitura; imagens e PDFs chegam ao modelo do jeito dele), liberada só em: ${engineRead.join(', ')} e nos arquivos que o Claude Code salva dos resultados das tools. Fora disso, a leitura é negada.`
+          ]
+        : []),
       ...(extra ? ['extraBody omitido: o motor não tem body HTTP.'] : [])
     ]
     return {
       url: ENGINE_URL['claude-code'],
+      ...(engineRead ? { engineRead } : {}),
       headers: {},
       body,
       kind,

@@ -18,6 +18,7 @@ import { applyAnthropicEvent } from '../agent/adapters/anthropic'
 import { markReasoning, newAccumulator, type StreamAccumulator } from '../agent/llm'
 import { mcpBridge, type BridgeTool, type McpBridge } from './bridge'
 import {
+  CLAUDE_TOOL_PREFIX,
   claudeArgs,
   claudeProjectsDir,
   claudeSessionLines,
@@ -43,6 +44,8 @@ export interface ClaudeTurnInput {
   resume: string | null
   /** Chamada avulsa (compactação, título, juiz…): a sessão é apagada no fim. */
   ephemeral?: boolean
+  /** Pastas da Read nativa (no lugar da `read_file`); ausente = sem tools nativas. */
+  readDirs?: string[]
 }
 
 export interface ClaudeTurnDeps {
@@ -58,6 +61,17 @@ export interface ClaudeTurnDeps {
     signal: AbortSignal
   ) => Promise<CallToolResult>
   onRateLimit?: (r: ClaudeRateLimit) => void
+  /**
+   * Resultado de uma tool que o próprio motor rodou (a Read nativa) — vai ao histórico. `blocks` =
+   * o conteúdo como veio (Messages API: texto, imagem, documento) para guardar a mídia como anexo.
+   */
+  onToolResult?: (
+    callId: string,
+    name: string,
+    text: string,
+    isError: boolean,
+    blocks?: Record<string, unknown>[]
+  ) => void
   bridge?: McpBridge
 }
 
@@ -179,6 +193,15 @@ export async function runClaudeTurn(
   let acc: StreamAccumulator | null = null
   let t0 = Date.now()
   let lastText = ''
+  /** Tool calls de tools NATIVAS do Claude Code (o Read): id → nome (registradas ao abrir o bloco). */
+  const builtin = new Map<string, string>()
+  /** Ids já gravados no histórico (mensagem do assistente commitada). */
+  const committed = new Set<string>()
+  /** Resultados de tools nativas que chegaram antes da mensagem que as chamou ser gravada. */
+  const early = new Map<
+    string,
+    { name: string; text: string; isError: boolean; blocks?: Record<string, unknown>[] }
+  >()
   try {
     const r = await runClaude(
       {
@@ -189,7 +212,10 @@ export async function runClaudeTurn(
           systemPromptFile: promptFile,
           resume,
           sessionId,
-          mcp: reg ? { url: reg.url, headers: reg.headers } : null
+          mcp: reg ? { url: reg.url, headers: reg.headers } : null,
+          read: i.readDirs?.length
+            ? { projectsDir: claudeProjectsDir(i.cwd, i.env), dirs: i.readDirs }
+            : null
         }),
         env: i.env,
         cwd: i.cwd
@@ -202,6 +228,11 @@ export async function runClaudeTurn(
             t0 = Date.now()
           }
           if (!acc) return
+          if (ev.type === 'content_block_start') {
+            const b = (ev.content_block ?? {}) as { type?: string; id?: string; name?: string }
+            if (b.type === 'tool_use' && b.id && b.name && !b.name.startsWith(CLAUDE_TOOL_PREFIX))
+              builtin.set(b.id, b.name)
+          }
           applyAnthropicEvent(acc, ev)
           markReasoning(acc, Date.now())
           if (ev.type === 'message_stop') {
@@ -211,10 +242,37 @@ export async function runClaudeTurn(
             for (const t of a.toolCalls) if (t) t.name = fromClaudeToolName(t.name)
             if (a.content) lastText = a.content
             d.onCommit(a, t0)
-            gate.commit(a.toolCalls.filter(Boolean).map((t) => t.id))
+            const ids = a.toolCalls.filter(Boolean).map((t) => t.id)
+            for (const id of ids) committed.add(id)
+            gate.commit(ids)
+            // resultados de tools nativas que chegaram antes (o Claude Code roda a tool no meio
+            // do stream): entram agora, depois da mensagem que as chamou
+            for (const id of ids) {
+              const r = early.get(id)
+              if (!r) continue
+              early.delete(id)
+              d.onToolResult?.(id, r.name, r.text, r.isError, r.blocks)
+            }
           } else d.onDraft(acc)
         },
-        onRateLimit: d.onRateLimit
+        onRateLimit: d.onRateLimit,
+        onUserMessage: (msg) => {
+          const blocks = Array.isArray(msg.content)
+            ? (msg.content as Record<string, unknown>[])
+            : []
+          for (const b of blocks) {
+            const id = typeof b.tool_use_id === 'string' ? b.tool_use_id : ''
+            const name = builtin.get(id)
+            if (b.type !== 'tool_result' || !name) continue
+            builtin.delete(id)
+            const text = builtinResultText(name, b)
+            const blocks = Array.isArray(b.content)
+              ? (b.content as Record<string, unknown>[])
+              : undefined
+            if (committed.has(id)) d.onToolResult?.(id, name, text, b.is_error === true, blocks)
+            else early.set(id, { name, text, isError: b.is_error === true, blocks })
+          }
+        }
       },
       d.signal
     )
@@ -234,6 +292,26 @@ export async function runClaudeTurn(
     if (i.ephemeral && id)
       rmSync(join(claudeProjectsDir(i.cwd, i.env), `${id}.jsonl`), { force: true })
   }
+}
+
+/**
+ * Resultado de uma tool nativa do Claude Code para o histórico do ClearChat: o texto como veio; um
+ * PDF/imagem lido pelo Read vira nota (o arquivo já está no resultado da tool do ClearChat que o
+ * devolveu — outros provedores o recebem por lá).
+ */
+export function builtinResultText(name: string, b: Record<string, unknown>): string {
+  const c = b.content
+  if (typeof c === 'string') return c.slice(0, 20_000)
+  const parts = Array.isArray(c) ? (c as Record<string, unknown>[]) : []
+  const out: string[] = []
+  for (const p of parts) {
+    if (p.type === 'text' && typeof p.text === 'string') out.push(p.text)
+    else if (p.type === 'document' || p.type === 'image')
+      out.push(
+        `[${p.type === 'document' ? 'documento' : 'imagem'} aberto pelo ${name} do Claude Code — o arquivo é o do resultado da ferramenta anterior]`
+      )
+  }
+  return out.join('\n').slice(0, 20_000) || `[${name} do Claude Code: sem saída de texto]`
 }
 
 /** Mensagens do Claude Code → texto para o chat. */

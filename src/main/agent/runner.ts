@@ -211,7 +211,7 @@ import { engineCursors } from '../engines/cursorRepo'
 import { canResume } from '../engines/cursor'
 import { outcomeToMcp } from '../engines/mcpResult'
 import { claudeProjectsDir } from '../engines/claudeCode'
-import { expandAttachments } from '../attachments'
+import { attachmentPart, expandAttachments, saveAttachment } from '../attachments'
 import { connectionErrorText, isConnectionFailure, retryAppClosedText } from '@shared/network'
 import {
   callWithNetworkRetry,
@@ -1693,13 +1693,24 @@ async function engineStep(
         : out.content
       return outcomeToMcp(content as string | ContentPart[], out.status !== 'ok')
     },
-    onToolError: (id: string, name: string, error: string): void => {
+    onToolResult: (
+      id: string,
+      name: string,
+      text: string,
+      isError: boolean,
+      blocks?: Record<string, unknown>[]
+    ): void => {
       const call = callsById.get(id) ?? {
         id,
         type: 'function' as const,
         function: { name, arguments: '{}' }
       }
-      appendToolOutcome(session, call, { content: error, status: 'error' } as ToolOutcome)
+      const parts = blocks ? engineResultParts(name, blocks) : null
+      appendToolOutcome(session, call, {
+        content: text,
+        ...(parts ? { parts } : {}),
+        status: isError ? 'error' : 'ok'
+      } as ToolOutcome)
     }
   }
   dbg('engine', kind, session.id.slice(0, 8), x.reqSession.model, resumable ? 'retoma' : 'importa')
@@ -1727,7 +1738,8 @@ async function engineStep(
         body: req.body,
         model: x.reqSession.model,
         effort: (req.body.output_config as { effort?: string } | undefined)?.effort ?? null,
-        resume: resumable ? cursor!.nativeSessionId : null
+        resume: resumable ? cursor!.nativeSessionId : null,
+        readDirs: req.engineRead
       },
       deps
     )
@@ -1771,6 +1783,38 @@ async function engineStep(
   }
   if (r.kind === 'aborted') return { kind: 'aborted', partial: r.partial }
   return { kind: 'error', error: r.error }
+}
+
+/**
+ * Resultado de uma tool NATIVA do motor (a Read do Claude Code) → parts do histórico: o texto como
+ * veio e a mídia (imagem/PDF) salva no store de anexos — outros provedores a recebem depois como
+ * se a `read_file` do ClearChat a tivesse devolvido. null = só texto.
+ */
+function engineResultParts(name: string, blocks: Record<string, unknown>[]): ContentPart[] | null {
+  const parts: ContentPart[] = []
+  let media = false
+  for (const b of blocks) {
+    if (b.type === 'text' && typeof b.text === 'string') {
+      parts.push({ type: 'text', text: b.text })
+      continue
+    }
+    const src = b.source as { type?: string; media_type?: string; data?: string } | undefined
+    if ((b.type === 'image' || b.type === 'document') && src?.type === 'base64' && src.data) {
+      try {
+        const ext = (src.media_type ?? '').split('/')[1] ?? 'bin'
+        const info = saveAttachment({
+          name: `${name.toLowerCase()}-${Date.now().toString(36)}.${ext === 'jpeg' ? 'jpg' : ext}`,
+          mime: src.media_type,
+          data: Buffer.from(src.data, 'base64')
+        })
+        parts.push(attachmentPart(info))
+        media = true
+      } catch (e) {
+        parts.push({ type: 'text', text: `[${b.type} não guardado: ${errMsg(e)}]` })
+      }
+    }
+  }
+  return media ? parts : null
 }
 
 /** Sessão nativa substituída (reimportada): o arquivo antigo do Claude Code sai. */

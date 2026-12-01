@@ -637,7 +637,7 @@ export interface AgyTurnDeps {
     signal: AbortSignal
   ) => Promise<CallToolResult>
   /** O agy recusou a chamada antes de chegar à ponte (validação): o resultado com o erro. */
-  onToolError?: (callId: string, name: string, error: string) => void
+  onToolResult?: (callId: string, name: string, text: string, isError: boolean) => void
   bridge?: McpBridge
 }
 
@@ -738,10 +738,11 @@ export async function runAgyTurn(i: AgyTurnInput, d: AgyTurnDeps): Promise<AgyTu
         if (!p) return
         p.matched = true
         commit()
-        d.onToolError?.(
+        d.onToolResult?.(
           id,
           p.name,
-          `Erro: ${failureText(u) || 'a chamada foi recusada antes de rodar.'}`
+          `Erro: ${failureText(u) || 'a chamada foi recusada antes de rodar.'}`,
+          true
         )
       } else if (k === 'tool_call') {
         const rawName = String(

@@ -16,13 +16,19 @@ function partToMcp(p: ContentPart): McpContent | null {
       : { type: 'text', text: `[imagem: ${p.image_url.url}]` }
   }
   if (p.type === 'file') {
-    // O Claude Code não entrega ao modelo um PDF que chega como recurso MCP: ele salva o arquivo
-    // numa pasta dele e passa só o caminho (verificado em 2026-12-01, claude 2.1.333). O modelo
-    // fica sabendo que o PDF não veio — anexado na conversa, ele vai inteiro.
-    return {
-      type: 'text',
-      text: `[${p.file.filename}: este motor não recebe PDF como resultado de ferramenta — para ver o conteúdo, peça ao usuário para anexar o arquivo na conversa (anexos vão inteiros)]`
-    }
+    // Antigravity: vai como recurso. Claude Code: salva o recurso em disco e passa só o caminho
+    // ao modelo, que o abre pela Read nativa (liberada só na pasta desses resultados — claudeArgs).
+    const m = DATA_URL.exec(p.file.file_data)
+    return m
+      ? {
+          type: 'resource',
+          resource: {
+            uri: `file:///${encodeURIComponent(p.file.filename)}`,
+            mimeType: m[1],
+            blob: m[2]
+          }
+        }
+      : { type: 'text', text: `[arquivo: ${p.file.filename}]` }
   }
   if (p.type === 'input_audio') return { type: 'text', text: '[áudio não suportado pelo motor]' }
   return null

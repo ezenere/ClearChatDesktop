@@ -454,8 +454,8 @@ test('agy: tool compacta aceita campos extras; chamada recusada pelo agy vira re
   assert.equal(tools[1].inputSchema.additionalProperties, false, 'completa: como veio')
 
   const s = setup('toolfail')
-  const errors: [string, string, string][] = []
-  const d = deps({ onToolError: (id, name, e) => errors.push([id, name, e]) })
+  const errors: [string, string, string, boolean][] = []
+  const d = deps({ onToolResult: (id, name, e, err) => errors.push([id, name, e, err]) })
   const r = await runAgyTurn(
     {
       spawn: { bin: FAKE, env: { HOME: s.home, PATH: process.env.PATH ?? '' }, cwd: s.ws },
@@ -474,6 +474,6 @@ test('agy: tool compacta aceita campos extras; chamada recusada pelo agy vira re
   )
   assert.equal(d.commits[1].content, 'Não consegui ler.')
   assert.deepEqual(errors, [
-    ['call_x', 'read_file', "Erro: additional properties 'path' not allowed"]
+    ['call_x', 'read_file', "Erro: additional properties 'path' not allowed", true]
   ])
 })

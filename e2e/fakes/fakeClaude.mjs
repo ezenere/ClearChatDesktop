@@ -54,8 +54,8 @@ async function callBridge(path) {
   )
   const tools = await client.listTools()
   const r = await client.callTool({
-    name: 'read_file',
-    arguments: { path },
+    name: fileCfg.toolName || 'read_file',
+    arguments: fileCfg.toolArgs || { path },
     _meta: { 'claudecode/toolUseId': 'toolu_A' }
   })
   await client.close()
@@ -76,6 +76,55 @@ async function turn(msg) {
     })
     return
   }
+  if (scenario === 'builtin') {
+    // o próprio Claude Code roda o Read (PDF salvo de um resultado de tool) e emite o resultado
+    se({
+      type: 'message_start',
+      message: { id: 'm1', model: `claude-${model}`, usage: { input_tokens: 10 } }
+    })
+    se({
+      type: 'content_block_start',
+      index: 0,
+      content_block: { type: 'tool_use', id: 'toolu_R', name: 'Read', input: {} }
+    })
+    se({
+      type: 'content_block_delta',
+      index: 0,
+      delta: { type: 'input_json_delta', partial_json: '{"file_path":"/x/tool-results/a.pdf"}' }
+    })
+    se({ type: 'content_block_stop', index: 0 })
+    // como o real: a tool nativa roda e o resultado sai ANTES do fim da mensagem
+    out({
+      type: 'user',
+      message: {
+        role: 'user',
+        content: [
+          {
+            type: 'tool_result',
+            tool_use_id: 'toolu_R',
+            content: [
+              {
+                type: 'document',
+                source: { type: 'base64', media_type: 'application/pdf', data: 'JVBERi0=' }
+              }
+            ]
+          }
+        ]
+      }
+    })
+    se({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } })
+    se({ type: 'message_stop' })
+    textMessage('o código é X', 'm2')
+    out({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'o código é X',
+      session_id: sessionId,
+      usage: {}
+    })
+    return
+  }
   if (scenario === 'tool') {
     se({
       type: 'message_start',
@@ -87,19 +136,25 @@ async function turn(msg) {
       content_block: {
         type: 'tool_use',
         id: 'toolu_A',
-        name: 'mcp__clearchat__read_file',
+        name: `mcp__clearchat__${fileCfg.toolName || 'read_file'}`,
         input: {}
       }
     })
     se({
       type: 'content_block_delta',
       index: 0,
-      delta: { type: 'input_json_delta', partial_json: '{"path":' }
+      delta: {
+        type: 'input_json_delta',
+        partial_json: JSON.stringify(fileCfg.toolArgs || { path: 'a.txt' }).slice(0, 8)
+      }
     })
     se({
       type: 'content_block_delta',
       index: 0,
-      delta: { type: 'input_json_delta', partial_json: '"a.txt"}' }
+      delta: {
+        type: 'input_json_delta',
+        partial_json: JSON.stringify(fileCfg.toolArgs || { path: 'a.txt' }).slice(8)
+      }
     })
     se({ type: 'content_block_stop', index: 0 })
     // como o real: a tool começa assim que o bloco fecha, antes do fim da mensagem

@@ -149,6 +149,19 @@ test('claude: argumentos — zero tools nativas, prompt por arquivo, ponte liber
     headers: { Authorization: 'Bearer t' }
   })
   assert.ok(a.includes('--strict-mcp-config') && a.includes('--include-partial-messages'))
+  const withRead = claudeArgs({
+    model: 'opus',
+    systemPromptFile: '/s',
+    mcp: { url: 'http://127.0.0.1:1/mcp', headers: {} },
+    read: { projectsDir: '/home/u/.claude/projects/-w', dirs: ['/raiz/do/chat', '/saidas'] }
+  })
+  assert.equal(withRead[withRead.indexOf('--tools') + 1], 'Read', 'só a Read nativa')
+  const rulesAt = withRead.lastIndexOf('--allowedTools')
+  assert.deepEqual(withRead.slice(rulesAt + 1, rulesAt + 4), [
+    'Read(//raiz/do/chat/**)',
+    'Read(//saidas/**)',
+    'Read(//home/u/.claude/projects/-w/*/tool-results/**)'
+  ])
   const side = claudeArgs({ model: 'haiku', systemPromptFile: '/s', persist: false })
   assert.ok(side.includes('--no-session-persistence'))
   assert.ok(
@@ -521,4 +534,30 @@ test('claude: initialize — modelos e conta sem chamar modelo (o e-mail não sa
     claudeInfo({ bin: pjoin(s.dir, 'nao-existe'), env: s.env, cwd: s.dir }),
     /não foi encontrado/
   )
+})
+
+test('turno: tool NATIVA do Claude Code (o Read de um PDF salvo) — o resultado entra no histórico como nota', async () => {
+  const s = setup('builtin')
+  const results: [string, string, string, boolean][] = []
+  const d = deps({ onToolResult: (id, name, text, err) => results.push([id, name, text, err]) })
+  const r = await runClaudeTurn(
+    {
+      bin: FAKE,
+      env: s.env,
+      cwd: pjoin(s.dir, 'work'),
+      version: '9',
+      model: 'haiku',
+      resume: null,
+      body: body([{ role: 'user', content: [{ type: 'text', text: 'leia o pdf' }] }])
+    },
+    d
+  )
+  assert.equal(r.kind, 'final')
+  assert.equal(d.commits[0].toolCalls[0].name, 'Read')
+  assert.equal(results.length, 1)
+  assert.equal(results[0][0], 'toolu_R')
+  assert.equal(results[0][1], 'Read')
+  assert.match(results[0][2], /documento aberto pelo Read do Claude Code/)
+  assert.equal(results[0][3], false)
+  assert.equal(d.tools.length, 0, 'não passou pela ponte')
 })

@@ -31,8 +31,8 @@ process.env.CLEARCHAT_TEST_USERDATA = TMP
 process.env.CLEARCHAT_SKIP_SHELL_ENV = '1'
 delete process.env.ANTHROPIC_API_KEY
 const LOG = join(TMP, 'claude.log')
-const scenario = (s: string): void =>
-  writeFileSync(join(TMP, '.fake-claude.json'), JSON.stringify({ log: LOG, scenario: s }))
+const scenario = (s: string, extra: Record<string, unknown> = {}): void =>
+  writeFileSync(join(TMP, '.fake-claude.json'), JSON.stringify({ log: LOG, scenario: s, ...extra }))
 const runs = (): any[] =>
   existsSync(LOG)
     ? readFileSync(LOG, 'utf8')
@@ -71,6 +71,7 @@ interface Mods {
 let mods: Mods | null = null
 async function load(): Promise<Mods> {
   if (mods) return mods
+  ;(await import('../src/main/attachments.ts')).setAttachmentsDir(join(TMP, 'attachments'))
   const llm = await import('../src/main/agent/llm.ts')
   const complete = await import('../src/main/engines/complete.ts')
   llm.setEngineStreamer(complete.engineComplete)
@@ -104,7 +105,7 @@ async function waitFor<T>(
   }
 }
 
-async function newChat(): Promise<string> {
+async function newChat(cfg: Record<string, unknown> = {}): Promise<string> {
   const { repo } = await load()
   const p = repo.providersRepo.create({
     name: 'Claude Code',
@@ -114,7 +115,13 @@ async function newChat(): Promise<string> {
     headers: {}
   } as any)
   const { session } = repo.chatsRepo.create({
-    config: { providerId: p.id, model: 'haiku', cwd: TMP, enabledTools: ['read_file'] } as any
+    config: {
+      providerId: p.id,
+      model: 'haiku',
+      cwd: TMP,
+      enabledTools: ['read_file'],
+      ...cfg
+    } as any
   })
   return session.id
 }
@@ -134,14 +141,24 @@ async function turn(sid: string, text: string): Promise<any[]> {
 test('motor no runner: 1º turno abre sessão nova e grava o cursor; o 2º retoma mandando só a mensagem nova', async () => {
   scenario('text')
   const { cursors } = await load()
-  const sid = await newChat()
+  const sid = await newChat({ enabledTools: ['read_file', 'list_dir'] })
   const n0 = runs().length
   const msgs = await turn(sid, 'oi')
   const r1 = runs()[n0]
   assert.ok(r1, 'o claude falso rodou')
   const native = arg(r1, '--session-id')
   assert.ok(native, '1º turno: --session-id')
-  assert.equal(arg(r1, '--tools'), '')
+  assert.equal(arg(r1, '--tools'), 'Read', 'read_file ligada → a Read nativa no lugar dela')
+  const rulesAt = r1.args.lastIndexOf('--allowedTools')
+  assert.equal(r1.args[rulesAt + 1], `Read(/${TMP}/**)`, 'a raiz do chat')
+  assert.ok(
+    r1.args.slice(rulesAt).some((a: string) => /tool-outputs\//.test(a)),
+    'as saídas grandes'
+  )
+  assert.ok(
+    r1.args.slice(rulesAt).some((a: string) => /\/\*\/tool-results\/\*\*\)$/.test(a)),
+    'os resultados salvos'
+  )
   assert.equal(arg(r1, '--model'), 'haiku')
   assert.ok(arg(r1, '--mcp-config'), 'tools pela ponte')
   assert.ok(!r1.env.includes('ANTHROPIC_API_KEY'))
@@ -164,22 +181,48 @@ test('motor no runner: 1º turno abre sessão nova e grava o cursor; o 2º retom
 })
 
 test('motor no runner: tool pela ponte roda no executeTool — chamada e resultado no histórico do ClearChat', async () => {
-  scenario('tool')
+  scenario('tool', { toolName: 'list_dir', toolArgs: { path: '.' } })
   writeFileSync(join(TMP, 'a.txt'), 'conteúdo do arquivo A')
-  const sid = await newChat()
-  const msgs = await turn(sid, 'leia a.txt')
+  const sid = await newChat({ enabledTools: ['list_dir', 'read_file'] })
+  const msgs = await turn(sid, 'liste a pasta')
   const a = msgs.find((m) => m.message.role === 'assistant' && m.message.tool_calls)
   assert.ok(a, 'assistente com a tool call')
   assert.equal(a.message.tool_calls[0].id, 'toolu_A')
-  assert.equal(a.message.tool_calls[0].function.name, 'read_file')
+  assert.equal(a.message.tool_calls[0].function.name, 'list_dir')
   const t = msgs.find((m) => m.message.role === 'tool')
   assert.equal(t.message.tool_call_id, 'toolu_A')
-  assert.match(String(t.message.content), /conteúdo do arquivo A/)
+  assert.match(String(t.message.content), /a\.txt/)
   const fin = msgs[msgs.length - 1]
   assert.equal(fin.message.role, 'assistant')
-  assert.match(fin.message.content, /^li: .*conteúdo do arquivo A/s)
+  assert.match(fin.message.content, /^li: .*a\.txt/s)
   const order = msgs.map((m) => m.message.role)
   assert.deepEqual(order.slice(-4), ['user', 'assistant', 'tool', 'assistant'])
+  const bridge = runs().length
+    ? readFileSync(LOG, 'utf8')
+        .trim()
+        .split('\n')
+        .map((l) => JSON.parse(l))
+        .find((l) => l.bridgeTools)
+    : null
+  assert.ok(
+    bridge && !bridge.bridgeTools.includes('read_file'),
+    'a read_file não vai pela ponte (a Read nativa a substitui)'
+  )
+  assert.ok(bridge.bridgeTools.includes('list_dir'))
+})
+
+test('motor no runner: a Read nativa devolve um PDF — ele entra no histórico como anexo (outros provedores o veem)', async () => {
+  scenario('builtin')
+  const sid = await newChat()
+  const msgs = await turn(sid, 'leia o pdf')
+  const t = msgs.find((m) => m.message.role === 'tool')
+  assert.ok(t, 'resultado da Read no histórico')
+  assert.equal(t.message.tool_call_id, 'toolu_R')
+  const parts = t.message.content as any[]
+  assert.ok(
+    Array.isArray(parts) && parts.some((p) => p.type === 'file' && p._attachment?.kind === 'pdf'),
+    'PDF guardado como anexo'
+  )
 })
 
 test('motor no runner: outro provedor respondeu no meio → o histórico é importado numa sessão nova', async () => {
@@ -333,4 +376,39 @@ test('Antigravity no runner: tool pela ponte no executeTool; o 2º turno retoma 
     agyLogs().some((l) => l.method === 'session/load' && l.params?.sessionId === c.nativeSessionId),
     'retomou a conversa nativa'
   )
+})
+
+test('Antigravity: o processo do agy (e o aquecimento) só sobe num turno com modelo do Antigravity', async () => {
+  agyScenario('tool')
+  onboarding('business')
+  const n0 = agyLogs().filter((l) => l.warmup).length
+  // chat com outro motor (Claude Code falso): o agy não roda
+  scenario('text')
+  const other = await newChat()
+  await turn(other, 'oi')
+  assert.equal(
+    agyLogs().filter((l) => l.warmup).length,
+    n0,
+    'nenhum aquecimento fora do Antigravity'
+  )
+  // chat com Antigravity: aquece uma vez e reaproveita no 2º turno
+  const sid = await newAgyChat()
+  await turn(sid, 'leia a.txt')
+  agyScenario('text')
+  await turn(sid, 'de novo')
+  assert.equal(
+    agyLogs().filter((l) => l.warmup).length,
+    n0 + 1,
+    'um aquecimento para os dois turnos'
+  )
+})
+
+test('motor no runner: só a read_file ligada → a Read nativa e nenhuma ponte MCP', async () => {
+  scenario('text')
+  const sid = await newChat({ enabledTools: ['read_file'] })
+  const n0 = runs().length
+  await turn(sid, 'oi')
+  const r = runs()[n0]
+  assert.equal(arg(r, '--tools'), 'Read')
+  assert.ok(!r.args.includes('--mcp-config'), 'sem tools do ClearChat: sem ponte')
 })

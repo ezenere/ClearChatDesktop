@@ -136,6 +136,28 @@ export interface ClaudeArgsInput {
   mcp?: ClaudeMcp | null
   /** false = `--no-session-persistence` (chamadas laterais: nada fica gravado). */
   persist?: boolean
+  /**
+   * Tool Read NATIVA (substitui a `read_file` do ClearChat): só leitura, liberada só em `dirs` (a
+   * raiz do chat, as saídas grandes das tools) e nos resultados de tool que o Claude Code salva em
+   * `<projectsDir>/<sessão>/tool-results/` (PDF devolvido por uma tool). Fora disso a leitura pede
+   * permissão e, sem ninguém para aprovar no modo headless, é negada. null = sem tools nativas.
+   */
+  read?: { projectsDir: string; dirs: string[] } | null
+}
+
+const slashPath = (d: string): string => d.replace(/\\/g, '/').replace(/\/+$/, '')
+/** Caminho absoluto numa regra de permissão do Claude Code: `//caminho`. */
+const ruleAbs = (d: string): string => {
+  const p = slashPath(d)
+  return `/${p.startsWith('/') ? '' : '/'}${p}`
+}
+
+/** Regras de permissão da Read nativa (pastas do chat + resultados de tool salvos). */
+export function readRules(read: { projectsDir: string; dirs: string[] }): string[] {
+  return [
+    ...read.dirs.filter(Boolean).map((d) => `Read(${ruleAbs(d)}/**)`),
+    `Read(${ruleAbs(read.projectsDir)}/*/tool-results/**)`
+  ]
 }
 
 export function claudeArgs(i: ClaudeArgsInput): string[] {
@@ -148,7 +170,7 @@ export function claudeArgs(i: ClaudeArgsInput): string[] {
     '--verbose',
     '--include-partial-messages',
     '--tools',
-    '',
+    i.read ? 'Read' : '',
     '--strict-mcp-config',
     '--setting-sources',
     '',
@@ -175,6 +197,7 @@ export function claudeArgs(i: ClaudeArgsInput): string[] {
       `mcp__${BRIDGE_SERVER}`
     )
   }
+  if (i.read) args.push('--allowedTools', ...readRules(i.read))
   if (i.resume) args.push('--resume', i.resume)
   else if (i.sessionId) args.push('--session-id', i.sessionId)
   if (i.persist === false) args.push('--no-session-persistence')
@@ -298,6 +321,8 @@ export interface ClaudeRunHandlers {
   onStreamEvent?: (ev: Record<string, unknown>) => void
   onRateLimit?: (r: ClaudeRateLimit) => void
   onInit?: (init: Record<string, unknown>) => void
+  /** Mensagem de usuário que o Claude Code emite (resultados das tools que ELE rodou — o Read). */
+  onUserMessage?: (msg: Record<string, unknown>) => void
 }
 
 export function parseRateLimit(e: Record<string, unknown>): ClaudeRateLimit | null {
@@ -380,6 +405,8 @@ export function runClaude(
       } else if (t === 'rate_limit_event') {
         const r = parseRateLimit(e)
         if (r) handlers.onRateLimit?.(r)
+      } else if (t === 'user' && e.message && typeof e.message === 'object') {
+        handlers.onUserMessage?.(e.message as Record<string, unknown>)
       } else if (t === 'system' && e.subtype === 'init') {
         handlers.onInit?.(e)
       } else if (t === 'result') {
