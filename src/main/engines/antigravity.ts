@@ -464,6 +464,7 @@ export class AgyHost {
         })
       : null
     mkdirSync(sp.cwd, { recursive: true })
+    flushTrash(sp)
     writeWorkspace(
       sp.cwd,
       systemPrompt,
@@ -516,7 +517,7 @@ export class AgyHost {
     })
     this.warmups++
     await client.request('session/close', { sessionId: w.sessionId }).catch(() => undefined)
-    removeConversation(sp, w.sessionId)
+    forgetAgyConversation(w.sessionId)
   }
 
   /** Um turno: o handler recebe os eventos e as chamadas da ponte desta sessão. */
@@ -563,9 +564,43 @@ export function closeAgyHosts(): void {
   hosts.clear()
 }
 
-/** Conversa do `agy` que o ClearChat não usa mais (reimportada) sai da lista dele. */
-export function forgetAgyConversation(sp: AgySpawn, id: string): void {
-  removeConversation(sp, id)
+/**
+ * Conversas que o ClearChat criou e descartou (aquecimento, chamadas avulsas, sessão substituída
+ * por reimportação): o `agy conversations clean` PULA conversas abertas num processo, então os ids
+ * vão para uma lista (guardada no dispositivo — `setAgyTrashStore`) e são apagados quando o
+ * próximo processo do motor sobe. Só entram aqui ids que o próprio ClearChat criou.
+ */
+export interface AgyTrashStore {
+  load: () => string[]
+  save: (ids: string[]) => void
+}
+let trash: AgyTrashStore = (() => {
+  let ids: string[] = []
+  return { load: () => ids, save: (v) => (ids = v) }
+})()
+export function setAgyTrashStore(t: AgyTrashStore): void {
+  trash = t
+}
+
+/** Conversa do `agy` que o ClearChat não usa mais: entra na lista para apagar. */
+export function forgetAgyConversation(id: string): void {
+  if (!/^[\w-]{8,}$/.test(id)) return
+  const ids = trash.load()
+  if (!ids.includes(id)) trash.save([...ids, id].slice(-500))
+}
+
+/** Apaga as conversas descartadas (antes de subir um processo novo). */
+function flushTrash(sp: AgySpawn): void {
+  const ids = trash.load()
+  if (!ids.length) return
+  trash.save([])
+  const c = spawn(sp.bin, ['conversations', 'clean', ...ids, '--yes'], {
+    cwd: sp.cwd,
+    env: sp.env,
+    stdio: 'ignore',
+    windowsHide: true
+  })
+  c.on('error', () => {})
 }
 
 /** Esforço do ClearChat → "thought_level" do agy (low/medium/high/xhigh). */
@@ -573,20 +608,6 @@ export function agyThoughtLevel(e: string): string {
   if (e === 'none' || e === 'minimal') return 'low'
   if (e === 'max') return 'xhigh'
   return ['low', 'medium', 'high', 'xhigh'].includes(e) ? e : 'high'
-}
-
-/** Conversa descartável (aquecimento, chamadas avulsas) sai da lista do `agy`. */
-function removeConversation(sp: AgySpawn, id: string): void {
-  if (!/^[\w-]{8,}$/.test(id)) return
-  setTimeout(() => {
-    const c = spawn(sp.bin, ['conversations', 'clean', id, '--yes'], {
-      cwd: sp.cwd,
-      env: sp.env,
-      stdio: 'ignore',
-      windowsHide: true
-    })
-    c.on('error', () => {})
-  }, 1500).unref?.()
 }
 
 // ---------------- turno ----------------
@@ -838,7 +859,7 @@ export async function runAgyTurn(i: AgyTurnInput, d: AgyTurnDeps): Promise<AgyTu
     host.end()
     if (i.ephemeral) {
       host.close()
-      if (sessionId) removeConversation(i.spawn, sessionId)
+      if (sessionId) forgetAgyConversation(sessionId)
     }
   }
 }

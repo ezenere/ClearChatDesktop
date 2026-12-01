@@ -11,6 +11,7 @@ import {
   agentMarkdown,
   agyHost,
   closeAgyHosts,
+  setAgyTrashStore,
   agyAccountKind,
   agyBridgeTools,
   agyEnv,
@@ -381,8 +382,10 @@ test('agy turno: erro legível; cancelar encerra; sem mensagem do usuário não 
   assert.equal(r3.kind, 'error')
 })
 
-test('agy host: aquece uma vez (conversa descartável apagada), reaproveita o processo e reinicia se o prompt mudar', async () => {
+test('agy host: aquece uma vez, reaproveita o processo e reinicia se o prompt mudar (a conversa do aquecimento é apagada na subida seguinte)', async () => {
   const s = setup('tool')
+  let trashed: string[] = []
+  setAgyTrashStore({ load: () => trashed, save: (v) => (trashed = v) })
   const run = (sys: string): ReturnType<typeof runAgyTurn> =>
     runAgyTurn(
       {
@@ -408,15 +411,13 @@ test('agy host: aquece uma vez (conversa descartável apagada), reaproveita o pr
   assert.equal(logs.filter((l) => l.method === 'initialize').length, 1)
   assert.equal(logs.filter((l) => l.warmup).length, 1)
   assert.ok(logs.some((l) => l.method === 'session/close'))
-  // a conversa do aquecimento sai da lista do agy (apagada em segundo plano)
-  await new Promise((r) => setTimeout(r, 2000))
-  assert.ok(
-    s
-      .logs()
-      .some((l) => Array.isArray(l.conversations) && (l.conversations as string[])[0] === 'clean')
-  )
+  assert.ok(!s.logs().some((l) => l.conversations), 'nada apagado com o processo aberto')
   assert.equal((await run('prompt B')).kind, 'final')
   assert.equal(host.warmups, 2, 'prompt mudou: processo novo')
+  // a conversa do 1º aquecimento sai da lista do agy quando o processo novo sobe
+  await new Promise((r) => setTimeout(r, 500))
+  const clean = s.logs().find((l) => Array.isArray(l.conversations)) as { conversations: string[] }
+  assert.deepEqual(clean.conversations, ['clean', 'agy-sessao-1', '--yes'])
   assert.equal(s.logs().filter((l) => l.method === 'initialize').length, 2)
 })
 

@@ -1736,7 +1736,7 @@ async function engineStep(
     if ('error' in rt) return { kind: 'error', error: rt.error }
     const problem = agyAccountProblem(rt.home)
     if (problem) return { kind: 'error', error: problem }
-    drop = (id) => forgetAgyConversation(rt.spawn, id)
+    drop = (id) => forgetAgyConversation(id)
     const effort = req.body.reasoning_effort
     r = await runAgyTurn(
       {

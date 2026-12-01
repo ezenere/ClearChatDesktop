@@ -19,6 +19,7 @@ import {
   findAgyBinary,
   parseAgyModels,
   parseAgyUsage,
+  setAgyTrashStore,
   type AgyModel,
   type AgyQuota,
   type AgySpawn
@@ -104,6 +105,16 @@ export { AGY_PERSONAL_SETTING }
 
 export const AGY_NOT_FOUND =
   'O Antigravity CLI não está instalado neste computador (não achei o `agy`). Instale pelo site oficial do Google e faça o login no terminal (`agy`).'
+
+// conversas descartadas do agy: lista local (sobrevive ao fechar o app)
+const AGY_TRASH_SETTING = 'engineAntigravityTrash'
+setAgyTrashStore({
+  load: () => {
+    const v = settingsRepo.get<string[]>(AGY_TRASH_SETTING)
+    return Array.isArray(v) ? v.filter((x) => typeof x === 'string') : []
+  },
+  save: (ids) => settingsRepo.set(AGY_TRASH_SETTING, ids.length ? ids : null)
+})
 
 export async function agyRuntime(
   sessionKey: string
