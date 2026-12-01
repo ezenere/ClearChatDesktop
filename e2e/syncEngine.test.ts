@@ -38,6 +38,8 @@ import {
   usesLocalTools
 } from '../src/main/sync/records'
 import { outdatedHosts, SyncEngine } from '../src/main/sync/engine'
+import { seedPersonas } from '../src/main/seedPersonas'
+import { SEED_DATA } from '../src/main/seedPersonas.data'
 import { EDIT_NEEDS_UPDATE, type RunnerAdapter } from '../src/main/sync/host'
 import { draftMatchesMessage } from '../src/main/sync/stream'
 import { activePath, resolveParents } from '../src/shared/branches'
@@ -3494,4 +3496,63 @@ test('1.14.0: conector de versão futura (transporte desconhecido) — guardado 
   const online = srv.records(srv.userIdOf(email)!).find((r: any) => r.id === id)
   assert.equal(online.deleted, false, 'nenhum tombstone')
   assert.equal(online.rev, 1, 'ninguém regravou')
+})
+
+test('instalação nova: personas semeadas (Diana/Vinci) não contam no primeiro login e seguem o online — nas duas prioridades, com tombstone', async () => {
+  const email = await newAccount()
+  const diana = SEED_DATA.defaultPresetId
+  const vinci = SEED_DATA.presets.find((p) => p.id !== diana)!.id
+  const prompt = (conn: Database.Database, id: string): string | undefined => {
+    const r = conn.prepare('SELECT config_json FROM presets WHERE id = ?').get(id) as any
+    return r ? JSON.parse(r.config_json).systemPrompt : undefined
+  }
+  const count = (conn: Database.Database, t: string): number =>
+    (conn.prepare(`SELECT COUNT(*) AS n FROM ${t}`).get() as any).n
+  // A: instalação de antes, com as mesmas personas (mesmos ids) e a Diana personalizada
+  const A = device('A')
+  seedPersonas(A.conn)
+  A.conn
+    .prepare(
+      "UPDATE presets SET config_json = json_set(config_json, '$.systemPrompt', 'Diana do A') WHERE id = ?"
+    )
+    .run(diana)
+  await login(A, email)
+  await settled(A)
+
+  // B: instalação nova com a semente intacta → sem pergunta de merge; fica com a versão online
+  const B = device('B')
+  seedPersonas(B.conn)
+  await login(B, email)
+  assert.notEqual(B.eng.phase(), 'merge', 'a semente não conta como dado local')
+  await settled(B)
+  assert.equal(prompt(B.conn, diana), 'Diana do A')
+  assert.equal(count(B.conn, 'presets'), SEED_DATA.presets.length, 'sem personas duplicadas')
+  assert.equal(count(B.conn, 'memory_collections'), SEED_DATA.collections.length)
+
+  // A apaga o Vinci; C: instalação nova COM um chat (há pergunta) → priorizar local
+  A.conn.prepare('DELETE FROM presets WHERE id = ?').run(vinci)
+  await synced(A)
+  const C = device('C')
+  seedPersonas(C.conn)
+  addChat(C.conn, 'Só no C')
+  await login(C, email)
+  assert.equal(C.eng.phase(), 'merge')
+  await C.eng.resolveMerge('local')
+  await synced(C)
+  assert.equal(prompt(C.conn, diana), 'Diana do A', 'semente intacta segue o online')
+  assert.equal(prompt(C.conn, vinci), undefined, 'o tombstone online apaga a semente')
+  // e nada da semente voltou por cima no servidor
+  await synced(A)
+  assert.equal(prompt(A.conn, diana), 'Diana do A')
+  assert.equal(prompt(A.conn, vinci), undefined)
+  // persona semeada que o usuário alterou conta como dado local
+  const D = device('D')
+  seedPersonas(D.conn)
+  D.conn.prepare("UPDATE presets SET name = 'Diana minha' WHERE id = ?").run(diana)
+  await login(D, email)
+  assert.equal(D.eng.phase(), 'merge', 'persona alterada é dado local')
+  A.eng.destroy()
+  B.eng.destroy()
+  C.eng.destroy()
+  D.eng.destroy()
 })

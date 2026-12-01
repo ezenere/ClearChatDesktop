@@ -71,6 +71,8 @@ import {
   copyName,
   sanitizePresetConfig
 } from '@shared/presets'
+import { seedPersonas } from './seedPersonas'
+import { SEED_DATA } from './seedPersonas.data'
 
 const parse = <T>(s: string | null | undefined, fallback: T): T => {
   if (s == null) return fallback
@@ -963,14 +965,21 @@ export const presetsRepo = {
     })
   },
   /**
-   * Primeira execução: cria a persona "Padrão" com config vazia (= segue os padrões de
-   * "Novos chats" nas Configurações) e a marca como padrão. Roda uma vez só (apagá-la não a recria).
+   * Primeira execução: cria as personas da instalação nova (Diana, a padrão, e Vinci — com as
+   * coleções de memória que usam; `seedPersonas.ts`). Os testes E2E da interface
+   * (`CLEARCHAT_E2E_SEED=plain`, posto pelo `e2e/launch.ts`) ficam com a antiga "Padrão" de config
+   * vazia (= segue os padrões de "Novos chats"). Roda uma vez só (apagá-las não as recria).
    */
   seed(): void {
     if (settingsRepo.get(PRESETS_SEEDED_SETTING)) return
     const db = getDb()
     db.transaction(() => {
       if ((db.prepare('SELECT COUNT(*) AS n FROM presets').get() as { n: number }).n === 0) {
+        if (process.env.CLEARCHAT_E2E_SEED !== 'plain' && SEED_DATA.presets.length) {
+          settingsRepo.set(DEFAULT_PRESET_SETTING, seedPersonas(db))
+          settingsRepo.set(PRESETS_SEEDED_SETTING, true)
+          return
+        }
         const p = presetsRepo.create({
           name: DEFAULT_PRESET_NAME,
           description: 'Configuração padrão do app (Configurações → Novos chats).',

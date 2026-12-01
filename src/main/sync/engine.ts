@@ -108,6 +108,7 @@ import { LiveViewer } from './liveViewer'
 import { PushNotifier, type Presence } from './push'
 import { buildBundle, extractBundle, folderContentHash, parseBundle } from './skillsBundle'
 import { attachmentsDir, saveStoreFile } from '../attachments'
+import { untouchedSeedCollection, untouchedSeedPreset } from '../seedPersonas'
 
 // ---------------- tipos ----------------
 
@@ -2798,13 +2799,51 @@ export class SyncEngine {
     if (n("SELECT COUNT(*) AS n FROM chats WHERE COALESCE(storage, 'online') = 'online'"))
       return true
     if (n('SELECT COUNT(*) AS n FROM memories')) return true
-    if (n('SELECT COUNT(*) AS n FROM memory_collections')) return true
-    const presets = this.conn.prepare('SELECT name, config_json FROM presets').all() as {
+    // o que a instalação semeou e ninguém alterou não conta: as personas e coleções do pacote (ids
+    // fixos, seedPersonas.ts) e a antiga persona "Padrão" (config vazia)
+    const seeds = this.untouchedSeeds()
+    const cols = this.conn.prepare('SELECT id FROM memory_collections').all() as { id: string }[]
+    if (cols.some((c) => !seeds.has(key('memory_collection', c.id)))) return true
+    const presets = this.conn.prepare('SELECT id, name, config_json FROM presets').all() as {
+      id: string
       name: string
       config_json: string
     }[]
-    // a persona "Padrão" semeada (config vazia) não conta
-    return presets.some((p) => !(p.name === 'Padrão' && (p.config_json === '{}' || !p.config_json)))
+    return presets.some(
+      (p) =>
+        !seeds.has(key('preset', p.id)) &&
+        !(p.name === 'Padrão' && (p.config_json === '{}' || !p.config_json))
+    )
+  }
+
+  /**
+   * Personas e coleções semeadas na instalação nova (`seedPersonas.ts`) ainda iguais à semente. No
+   * merge do primeiro login elas não contam como dados locais e seguem o online qualquer que seja a
+   * prioridade (§12) — a semente não sobrescreve a versão que a conta já tem.
+   */
+  private untouchedSeeds(): Set<string> {
+    const out = new Set<string>()
+    const presets = this.conn
+      .prepare('SELECT id, name, description, icon, config_json FROM presets')
+      .all() as {
+      id: string
+      name: string
+      description: string
+      icon: string
+      config_json: string
+    }[]
+    for (const p of presets) if (untouchedSeedPreset(p)) out.add(key('preset', p.id))
+    const cols = this.conn
+      .prepare('SELECT id, category, name, description, icon FROM memory_collections')
+      .all() as {
+      id: string
+      category: string
+      name: string
+      description: string
+      icon: string | null
+    }[]
+    for (const c of cols) if (untouchedSeedCollection(c)) out.add(key('memory_collection', c.id))
+    return out
   }
 
   private async afterUnlock(): Promise<void> {
@@ -2951,6 +2990,8 @@ export class SyncEngine {
     const acc: ApplyResult = { events: [], scopes: new Set(), redirty: [] }
     const conflicting = new Set(this.conflictingChats(snap))
     withApply(this.conn, () => {
+      // semente da instalação que ninguém alterou: segue o online (inclusive o tombstone)
+      const seeds = this.untouchedSeeds()
       // 1) deduplicação local → online (id canônico = o online)
       const remap = this.dedupe(snap)
       this.applyRemap(remap)
@@ -3022,9 +3063,11 @@ export class SyncEngine {
         }
         const exists = existsLocal(this.conn, c.type, c.id)
         const contentOfConflict = isContent(c.type) && c.scope && conflicting.has(c.scope)
+        const seed = seeds.has(key(c.type, c.id))
         if (c.deleted) {
           if (exists && c.type !== 'setting') {
-            if (priority === 'online') this.mergeResult(acc, deleteLocal(this.conn, c.type, c.id))
+            if (priority === 'online' || seed)
+              this.mergeResult(acc, deleteLocal(this.conn, c.type, c.id))
             else this.markDirty(c.type, c.id, c.scope)
           }
           this.putRecord({
@@ -3047,7 +3090,7 @@ export class SyncEngine {
           useOnline =
             priority === 'online' ||
             (buildLocal(this.conn, 'setting', c.id)?.plain.value ?? null) === null
-        else useOnline = priority === 'online'
+        else useOnline = priority === 'online' || seed
         if (useOnline) {
           try {
             this.mergeResult(acc, this.applyPlain(c.type, c.id, r.plain))

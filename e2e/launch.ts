@@ -98,6 +98,9 @@ export async function launchElectron(opts: LaunchOptions = {}): Promise<Electron
   for (const [k, v] of Object.entries(opts.env ?? process.env)) if (v !== undefined) env[k] = v
   delete env.ELECTRON_RUN_AS_NODE
   env.CLEARCHAT_E2E_MIC = mic
+  // instalação nova dos testes da interface: a persona "Padrão" vazia, não as personas do pacote
+  // (Diana/Vinci — presetsRepo.seed); um spec que queira as do pacote passa `personas`
+  env.CLEARCHAT_E2E_SEED ??= 'plain'
   const userArgs = opts.args ?? []
   if (opts.executablePath || userArgs.some((a) => resolve(a) === APP_ROOT))
     assertIsolatedUserData(env)
