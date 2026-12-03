@@ -268,13 +268,59 @@ app.on('window-all-closed', () => app.quit())
       await viewer().getByRole('button', { name: 'Aumentar zoom' }).click()
     const boxEl = viewer().getByTestId('viewer-image-box')
     const bb = (await boxEl.boundingBox())!
-    const before = await boxEl.evaluate((e) => e.scrollLeft)
-    await page.mouse.move(bb.x + bb.width / 2, bb.y + bb.height / 2)
+    // a imagem acompanha o ponteiro a cada passo (diagonal, até sair do painel), sem tremer nem
+    // selecionar nada; a rolagem do navegador (seleção arrastada até a borda) não briga com ela
+    for (let i = 0; i < 4; i++)
+      await viewer().getByRole('button', { name: 'Aumentar zoom' }).click()
+    const pos = (): Promise<[number, number]> =>
+      boxEl.evaluate((e) => [e.scrollLeft, e.scrollTop] as [number, number])
+    const max = await boxEl.evaluate((e) => [
+      e.scrollWidth - e.clientWidth,
+      e.scrollHeight - e.clientHeight
+    ])
+    assert.ok(max[0] > 400 && max[1] > 300, `ampliada nos dois sentidos: ${max}`)
+    // começa no meio do que dá para rolar: dá para arrastar para os dois lados
+    await boxEl.evaluate((e) => {
+      e.scrollLeft = (e.scrollWidth - e.clientWidth) / 2
+      e.scrollTop = (e.scrollHeight - e.clientHeight) / 2
+    })
+    const [l0, t0] = await pos()
+    const cx = bb.x + bb.width * 0.7
+    const cy = bb.y + bb.height * 0.7
+    await page.mouse.move(cx, cy)
     await page.mouse.down()
-    await page.mouse.move(bb.x + bb.width / 2 - 80, bb.y + bb.height / 2, { steps: 5 })
+    const off: string[] = []
+    const clamp = (v: number, hi: number): number => Math.max(0, Math.min(hi, v))
+    for (let i = 1; i <= 20; i++) {
+      // termina fora do painel (à esquerda e acima)
+      const dx = -((bb.width * 0.9) / 20) * i
+      const dy = -((bb.height * 0.9) / 20) * i
+      await page.mouse.move(cx + dx, cy + dy)
+      await page.waitForTimeout(25)
+      const [l, t] = await pos()
+      const el = clamp(l0 - dx, max[0])
+      const et = clamp(t0 - dy, max[1])
+      if (Math.abs(l - el) > 1.5 || Math.abs(t - et) > 1.5)
+        off.push(
+          `#${i}: (${Math.round(l)},${Math.round(t)}) ≠ (${Math.round(el)},${Math.round(et)})`
+        )
+    }
+    // parado fora do painel: nada continua rolando sozinho
+    const [ls, ts] = await pos()
+    await page.waitForTimeout(400)
+    const [lw, tw] = await pos()
+    if (Math.abs(lw - ls) > 1 || Math.abs(tw - ts) > 1)
+      off.push(`rolou sozinho parado: (${ls},${ts}) → (${lw},${tw})`)
     await page.mouse.up()
-    const after = await boxEl.evaluate((e) => e.scrollLeft)
-    assert.ok(after - before >= 60, `pan: scrollLeft ${before} → ${after}`)
+    const sel = await page.evaluate(() => String(window.getSelection() ?? ''))
+    // soltou: mover o mouse não arrasta mais
+    const [lu, tu] = await pos()
+    await page.mouse.move(cx, cy, { steps: 4 })
+    const [lm, tm] = await pos()
+    if (lm !== lu || tm !== tu)
+      off.push(`depois de soltar ainda arrasta: (${lu},${tu}) → (${lm},${tm})`)
+    assert.ok(!off.length, `pan fora do ponteiro: ${off.join(' ')}`)
+    assert.equal(sel, '', 'arrastar não seleciona texto')
     await viewer().getByRole('button', { name: 'Ajustar ao painel' }).click()
     assert.equal(await zoomAttr(), 'fit')
     assert.ok(Math.abs((await img.boundingBox())!.width - fitW) < 2)

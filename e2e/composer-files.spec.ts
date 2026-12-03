@@ -447,14 +447,14 @@ async function main(): Promise<void> {
       const mark = page.getByTestId('composer-mention')
       await mark.waitFor()
       assert.equal(await mark.getAttribute('data-path'), 'src/app.ts')
-      // chip por cima do texto cru: ícone + caminho em fonte menor, no lugar exato do texto
+      // chip por cima do texto cru: ícone + caminho em fonte menor, centralizado no lugar do texto
       const chip = page.getByTestId('composer-mention-chip')
       await chip.waitFor()
       assert.equal((await chip.textContent())?.trim(), 'src/app.ts')
       const [mb, cb] = [await mark.boundingBox(), await chip.boundingBox()]
       assert.ok(
-        mb && cb && Math.abs(cb.x - mb.x) < 1.5 && Math.abs(cb.width - mb.width) < 1.5,
-        `chip na largura do texto: ${JSON.stringify({ mb, cb })}`
+        mb && cb && Math.abs(cb.x + cb.width / 2 - (mb.x + mb.width / 2)) < 1.5,
+        `chip centralizado no texto: ${JSON.stringify({ mb, cb })}`
       )
       await shot('07-composer-caminho-destacado')
       // cursor encostando na menção → o chip some e o texto cru aparece para editar
@@ -494,6 +494,36 @@ async function main(): Promise<void> {
       await waitFor(async () => (await chip.count()) === 3, 3000, 'três chips')
       assert.equal((await chip.nth(2).textContent())?.trim(), 'docs com espaço/')
       await shot('07d-composer-pasta-fechada')
+      // o mesmo respiro lateral em todos os chips (com e sem aspas, curto ou longo)
+      const pads = await chip.evaluateAll((els) =>
+        els
+          .filter((e) => e.getClientRects().length > 0)
+          .map((e) => {
+            const r = e.getBoundingClientRect()
+            const icon = e.firstElementChild!.getBoundingClientRect()
+            const text = e.lastElementChild!.getBoundingClientRect()
+            return [icon.left - r.left, r.right - text.right].map((v) => Math.round(v * 10) / 10)
+          })
+      )
+      assert.ok(pads.length >= 2, `chips visíveis: ${pads.length}`)
+      for (const [l, r] of pads)
+        assert.ok(
+          Math.abs(l - 5) < 1 && Math.abs(r - 5) < 1.5,
+          `respiro lateral: ${JSON.stringify(pads)}`
+        )
+      // menção quebrada em duas linhas: o texto cru com cara de chip (fundo + borda) em cada linha
+      const wrapped = await page
+        .getByTestId('composer-mention')
+        .evaluateAll((els) =>
+          els
+            .filter((e) => e.hasAttribute('data-wrapped'))
+            .map((e) => ({ lines: e.getClientRects().length, ring: getComputedStyle(e).boxShadow }))
+        )
+      for (const w of wrapped)
+        assert.ok(
+          w.lines > 1 && w.ring !== 'none',
+          `quebrada com cara de chip: ${JSON.stringify(w)}`
+        )
       await composer().pressSequentially('@READ')
       await popup.waitFor()
       await composer().press('Escape')
@@ -531,6 +561,79 @@ async function main(): Promise<void> {
     assert.equal(await page.getByTestId('file-viewer').count(), 0, 'nada foi aberto')
     await shot('09-caminho-ausente')
   })
+
+  await step(
+    'imagem colada sem nome → colado-HHMMSS.png; ampliar: roda, arrastar, duplo clique',
+    async () => {
+      // "/.png": nome sem base, como entregam alguns programas (o "image.png" do Chromium está no
+      // teste unitário)
+      await composer().evaluate(async (el) => {
+        const c = document.createElement('canvas')
+        c.width = c.height = 64
+        const g = c.getContext('2d')!
+        g.fillStyle = '#1478dc'
+        g.fillRect(0, 0, 64, 64)
+        const blob = await new Promise<Blob>((r) => c.toBlob((b) => r(b!), 'image/png'))
+        const dt = new DataTransfer()
+        dt.items.add(new File([blob], '/.png', { type: 'image/png' }))
+        el.dispatchEvent(
+          new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })
+        )
+      })
+      const chip = page.locator('[data-attachment-chip]').last()
+      await chip.waitFor({ timeout: 10_000 })
+      const name = (await chip.getAttribute('data-attachment-chip')) ?? ''
+      assert.match(name, /^colado-\d{6}\.png$/)
+      await page
+        .getByRole('button', { name: `Ver ${name}`, exact: true })
+        .waitFor({ timeout: 10_000 })
+      await page.getByRole('button', { name: `Ver ${name}`, exact: true }).click()
+      const img = page.getByTestId('lightbox-image')
+      await img.waitFor()
+      await sleep(250)
+      assert.equal(await img.getAttribute('draggable'), 'false', 'sem arrastar nativo')
+      const b0 = (await img.boundingBox())!
+      await page.getByTestId('lightbox').evaluate(
+        (el, at) => {
+          for (let i = 0; i < 4; i++)
+            el.dispatchEvent(
+              new WheelEvent('wheel', {
+                deltaY: -100,
+                clientX: at.x,
+                clientY: at.y,
+                bubbles: true,
+                cancelable: true
+              })
+            )
+        },
+        { x: b0.x + b0.width / 2, y: b0.y + b0.height / 2 }
+      )
+      await sleep(250)
+      const scale = Number(await img.getAttribute('data-scale'))
+      assert.ok(scale > 2, `a roda ampliou: ${scale}`)
+      await page.getByTestId('lightbox-zoom').waitFor()
+      const b1 = (await img.boundingBox())!
+      await page.mouse.move(b1.x + b1.width / 2, b1.y + b1.height / 2)
+      await page.mouse.down()
+      await page.mouse.move(b1.x + b1.width / 2 + 60, b1.y + b1.height / 2 + 40, { steps: 6 })
+      await page.mouse.up()
+      await sleep(200)
+      const b2 = (await img.boundingBox())!
+      assert.ok(
+        Math.abs(b2.x - b1.x - 60) < 2 && Math.abs(b2.y - b1.y - 40) < 2,
+        `arrastar moveu a imagem: ${JSON.stringify({ b1, b2 })}`
+      )
+      assert.ok(await img.isVisible(), 'arrastar não fechou o lightbox')
+      await shot('10-lightbox-ampliado')
+      await img.dblclick()
+      await sleep(250)
+      assert.equal(await img.getAttribute('data-scale'), '1', 'duplo clique volta à imagem inteira')
+      await page.keyboard.press('Escape')
+      await img.waitFor({ state: 'detached', timeout: 3000 })
+      await page.getByRole('button', { name: `Remover ${name}` }).click()
+      return `${name}; roda → ${Math.round(scale * 100)}%`
+    }
+  )
 
   await app.close()
   server?.close()

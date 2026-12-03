@@ -30,6 +30,7 @@ import {
   modalitySupport,
   modalityWarning,
   parseAttachmentUrl,
+  pastedFileName,
   textFileBody
 } from '../src/shared/attachments.ts'
 import { withText } from '../src/renderer/src/lib/format.ts'
@@ -405,4 +406,21 @@ test('GC: apaga só órfãos antigos do store; poupa referenciados, recentes e a
   assert.ok(existsSync(join(dir, 'd'.repeat(64))))
   // pasta inexistente → no-op
   assert.deepEqual(gcAttachments(join(TMP, 'nao-existe'), new Set()), { deleted: [], kept: 0 })
+})
+
+test('pastedFileName: sem nome de verdade → colado-HHMMSS.ext; nome real (e arquivo de ponto) fica', () => {
+  const at = new Date(2026, 11, 3, 9, 5, 7)
+  // o "image.png" fixo do Chromium e só a extensão (com ou sem pasta) → nome gerado
+  assert.equal(pastedFileName('image.png', 'image/png', at, 0), 'colado-090507.png')
+  assert.equal(pastedFileName('/.png', 'image/png', at, 0), 'colado-090507.png')
+  assert.equal(pastedFileName('.png', 'image/png', at, 1), 'colado-090507-2.png')
+  assert.equal(pastedFileName('/tmp/.jpeg', 'image/jpeg', at, 0), 'colado-090507.jpg')
+  assert.equal(pastedFileName('', 'image/webp', at, 0), 'colado-090507.webp')
+  assert.equal(pastedFileName('', '', at, 0), 'colado-090507.png')
+  // nome real: mantém (com pasta → só o nome)
+  assert.equal(pastedFileName('foto.png', 'image/png', at, 0), null)
+  assert.equal(pastedFileName('/home/u/Imagens/captura 1.png', 'image/png', at, 0), 'captura 1.png')
+  assert.equal(pastedFileName('.env', 'text/plain', at, 0), null)
+  assert.equal(pastedFileName('.png', 'text/plain', at, 0), null)
+  assert.equal(pastedFileName('notas.txt', 'text/plain', at, 0), null)
 })

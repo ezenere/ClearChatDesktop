@@ -32,6 +32,24 @@ export const AUDIO_MIMES: Record<string, string> = {
   mp3: 'audio/mpeg'
 }
 
+/**
+ * Nome de um arquivo colado da área de transferência. O que chega sem nome de verdade ganha
+ * `colado-HHMMSS[-n].ext`: vazio, o "image.png" fixo do Chromium para imagem copiada, ou só a
+ * extensão da própria imagem (como "/.png", que alguns programas entregam). Nome com pastas fica só
+ * com o nome; arquivo de ponto (".env") é nome de verdade. `null` = mantém como veio.
+ */
+export function pastedFileName(name: string, mime: string, at: Date, index: number): string | null {
+  const base = name.split(/[\\/]/).pop() ?? ''
+  const jpg = (e: string): string => (e === 'jpeg' ? 'jpg' : e)
+  const ext = /\.([a-z0-9]{1,10})$/i.exec(base)?.[1]?.toLowerCase()
+  const imageExt = /^image\/([a-z0-9]+)/i.exec(mime)?.[1]?.toLowerCase()
+  const onlyExt = !!ext && !!imageExt && base === `.${ext}` && jpg(ext) === jpg(imageExt)
+  if (base && base !== 'image.png' && !onlyExt) return base === name ? null : base
+  const p = (n: number): string => String(n).padStart(2, '0')
+  const time = `${p(at.getHours())}${p(at.getMinutes())}${p(at.getSeconds())}`
+  return `colado-${time}${index ? `-${index + 1}` : ''}.${jpg(imageExt || ext || 'png')}`
+}
+
 /** Extensões tratadas como texto (o conteúdo ainda passa por uma checagem de UTF-8 no main). */
 const TEXT_EXTS = new Set(
   (

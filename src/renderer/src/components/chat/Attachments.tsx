@@ -9,7 +9,7 @@ import {
   TriangleAlert,
   X
 } from 'lucide-react'
-import { useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import {
   attachmentUrl,
@@ -46,7 +46,14 @@ const KIND_TINT: Record<AttachmentKind, string> = {
   text: 'text-muted bg-white/[0.05]'
 }
 
-/** Lightbox simples (Esc / clique fora fecha). */
+/** Escala máxima do lightbox (a mínima é a imagem inteira na tela). */
+const LIGHTBOX_MAX = 8
+
+/**
+ * Lightbox: a imagem inteira na tela; roda amplia/reduz no ponto do cursor, arrastar move a imagem
+ * ampliada (sem o arrastar nativo do navegador, que levava uma "cópia fantasma" da imagem), duplo
+ * clique alterna inteira ↔ 2,5×. Esc ou clique fora (sem ter arrastado) fecha.
+ */
 export function Lightbox({
   src,
   name,
@@ -57,20 +64,111 @@ export function Lightbox({
   onClose: () => void
 }): React.JSX.Element {
   useEscapeLayer(true, onClose)
+  const [view, setView] = useState({ s: 1, x: 0, y: 0 })
+  const img = useRef<HTMLImageElement>(null)
+  const backdrop = useRef<HTMLDivElement>(null)
+  const pan = useRef<{ px: number; py: number; x: number; y: number } | null>(null)
+  const [panning, setPanning] = useState(false)
+  /**
+   * Deslocamento máximo: maior que a tela, as bordas da imagem não entram nela; menor, ela anda
+   * dentro da tela sem sair (por eixo: |tamanho − tela| / 2).
+   */
+  const clampView = useCallback((s: number, x: number, y: number) => {
+    const el = img.current
+    if (!el || s <= 1) return { s: 1, x: 0, y: 0 }
+    const mx = Math.abs(el.offsetWidth * s - window.innerWidth) / 2
+    const my = Math.abs(el.offsetHeight * s - window.innerHeight) / 2
+    return { s, x: Math.max(-mx, Math.min(mx, x)), y: Math.max(-my, Math.min(my, y)) }
+  }, [])
+  /** Nova escala (a partir da atual) mantendo parado o ponto da imagem sob (cx, cy). */
+  const zoomAt = useCallback(
+    (next: (s: number) => number, cx: number, cy: number): void =>
+      setView((v) => {
+        const el = img.current
+        if (!el) return v
+        const s = Math.max(1, Math.min(LIGHTBOX_MAX, next(v.s)))
+        const r = el.getBoundingClientRect()
+        // centro da imagem sem a transformação
+        const dx = cx - (r.left + r.width / 2 - v.x)
+        const dy = cy - (r.top + r.height / 2 - v.y)
+        return clampView(s, dx - (s / v.s) * (dx - v.x), dy - (s / v.s) * (dy - v.y))
+      }),
+    [clampView]
+  )
+  // roda: listener nativo não passivo (o do React é passivo e não impede a rolagem por trás)
+  useEffect(() => {
+    const el = backdrop.current
+    if (!el) return
+    const wheel = (e: WheelEvent): void => {
+      e.preventDefault()
+      const step = Math.exp(-Math.max(-120, Math.min(120, e.deltaY)) * 0.0025)
+      zoomAt((s) => s * step, e.clientX, e.clientY)
+    }
+    el.addEventListener('wheel', wheel, { passive: false })
+    return () => el.removeEventListener('wheel', wheel)
+  }, [zoomAt])
+  const zoomed = view.s > 1
+  const endPan = (): void => {
+    pan.current = null
+    setPanning(false)
+  }
   return createPortal(
     <div
+      ref={backdrop}
       role="dialog"
       aria-label={name}
-      className="no-drag fixed inset-0 z-[60] flex animate-fade-in flex-col items-center justify-center gap-3 bg-black/80 p-8 backdrop-blur-sm"
+      data-testid="lightbox"
+      className="no-drag fixed inset-0 z-[60] flex animate-fade-in items-center justify-center overflow-hidden bg-black/80 px-8 pt-8 pb-12 backdrop-blur-sm"
       onMouseDown={onClose}
     >
-      <img
-        src={src}
-        alt={name}
-        className="max-h-[86vh] max-w-full animate-pop-in rounded-xl border border-white/10 object-contain shadow-modal"
-        onMouseDown={(e) => e.stopPropagation()}
-      />
-      <span className="max-w-[80vw] truncate text-xs text-muted">{name}</span>
+      <div className="animate-pop-in">
+        <img
+          ref={img}
+          src={src}
+          alt={name}
+          draggable={false}
+          data-testid="lightbox-image"
+          data-scale={view.s}
+          className={cn(
+            'max-h-[86vh] max-w-full touch-none rounded-xl border border-white/10 object-contain shadow-modal select-none',
+            zoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
+          )}
+          style={{
+            transform: `translate(${view.x}px, ${view.y}px) scale(${view.s})`,
+            transition: panning ? 'none' : 'transform 90ms ease-out'
+          }}
+          onMouseDown={(e) => e.stopPropagation()}
+          onDoubleClick={(e) => {
+            if (zoomed) setView({ s: 1, x: 0, y: 0 })
+            else zoomAt(() => 2.5, e.clientX, e.clientY)
+          }}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || !zoomed) return
+            e.preventDefault()
+            pan.current = { px: e.clientX, py: e.clientY, x: view.x, y: view.y }
+            setPanning(true)
+            e.currentTarget.setPointerCapture(e.pointerId)
+          }}
+          onPointerMove={(e) => {
+            const p = pan.current
+            if (!p) return
+            setView((v) => clampView(v.s, p.x + e.clientX - p.px, p.y + e.clientY - p.py))
+          }}
+          onPointerUp={endPan}
+          onPointerCancel={endPan}
+          onLostPointerCapture={endPan}
+        />
+      </div>
+      {/* no rodapé: a imagem ampliada não cobre o nome */}
+      <span className="absolute bottom-3 left-1/2 z-10 max-w-[80vw] -translate-x-1/2 truncate rounded-md bg-black/55 px-2 py-0.5 text-xs text-muted">
+        {name}
+        {zoomed && (
+          <span data-testid="lightbox-zoom" className="tabular-nums">
+            {' '}
+            · {Math.round(view.s * 100)}%
+          </span>
+        )}
+      </span>
     </div>,
     document.body
   )
@@ -105,7 +203,12 @@ export function ComposerAttachmentChip({
           className="size-9 shrink-0 overflow-hidden rounded-lg border border-white/5 bg-bg"
           aria-label={`Ver ${item.name}`}
         >
-          <img src={attachmentUrl(info.file)} alt="" className="size-full object-cover" />
+          <img
+            src={attachmentUrl(info.file)}
+            alt=""
+            draggable={false}
+            className="size-full object-cover"
+          />
         </button>
       ) : (
         <span
@@ -175,6 +278,7 @@ function ImageThumb({ meta }: { meta: AttachmentMeta }): React.JSX.Element {
           <img
             src={attachmentUrl(meta.file)}
             alt={meta.name}
+            draggable={false}
             onError={() => setBroken(true)}
             className="max-h-44 max-w-[260px] min-w-16 object-contain"
           />

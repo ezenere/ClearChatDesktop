@@ -1329,7 +1329,10 @@ export const useStore = create<Store>()((set, get) => ({
         const info = viewer
           ? await api.sync.liveAttach(chatId!, file.name, file.type || undefined, data)
           : await api.attachments.add({ name: file.name, mime: file.type, data })
-        setList((l) => l.map((a) => (a.id === id ? { ...a, status: 'ready', info } : a)))
+        setList((l) =>
+          // o nome que vale é o gravado (o main tira pastas e caracteres de controle)
+          l.map((a) => (a.id === id ? { ...a, name: info.name, status: 'ready', info } : a))
+        )
       } catch (err) {
         setList((l) => l.filter((a) => a.id !== id))
         get().toast(errorMessage(err), 'error')

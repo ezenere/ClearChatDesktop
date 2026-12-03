@@ -11,7 +11,7 @@ import {
   Zap
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { modalityWarning } from '@shared/attachments'
+import { modalityWarning, pastedFileName } from '@shared/attachments'
 import type { Chat, QueuedMessage, Session } from '@shared/types'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/format'
@@ -215,14 +215,10 @@ function takeCallDraft(sessionId: string): string {
   return t
 }
 
-/** Nome para imagens coladas da área de transferência (o navegador entrega sempre "image.png"). */
+/** Arquivo colado com o nome de `pastedFileName` (sem nome de verdade → `colado-HHMMSS.ext`). */
 function pastedName(file: File, i: number): File {
-  if (file.name && file.name !== 'image.png') return file
-  const d = new Date()
-  const p = (n: number): string => String(n).padStart(2, '0')
-  const ext = (file.type.split('/')[1] || 'png').replace('jpeg', 'jpg')
-  const name = `colado-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}${i ? `-${i + 1}` : ''}.${ext}`
-  return new File([file], name, { type: file.type })
+  const name = pastedFileName(file.name, file.type, new Date(), i)
+  return name ? new File([file], name, { type: file.type }) : file
 }
 
 /** Origem de um item da fila que não foi digitado pelo usuário (outro chat, pai, subagente). */

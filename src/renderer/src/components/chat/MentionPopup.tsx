@@ -108,11 +108,13 @@ export function MentionPopup({ m }: { m: MentionControls }): React.JSX.Element |
 /**
  * Chips dos `@caminho` completos (seguidos de espaço) no campo: uma camada POR CIMA da textarea, com
  * o mesmo texto transparente (mesma caixa/fonte, largura e rolagem sincronizadas) — cada menção
- * ocupa exatamente o lugar do texto cru e o cobre com um chip opaco (ícone + caminho em fonte menor;
- * a sobra de largura vira o padding). O texto continua sendo o da textarea (cursor, desfazer e o que
- * vai ao modelo não mudam). Cursor ou seleção encostando na menção → o chip some e o texto cru
- * aparece (só um fundo de destaque) para editar; menção quebrada em duas linhas idem. Sem menções,
- * nada é renderizado. `className` = as mesmas classes de caixa/fonte da textarea.
+ * tem o texto cru coberto (capa da cor do composer) e um chip centralizado no lugar dele (ícone +
+ * caminho em fonte menor, respiro lateral fixo — ver MentionChip). O texto continua sendo o da
+ * textarea (cursor, desfazer e o que vai ao modelo não mudam). Cursor ou seleção encostando na
+ * menção → o chip some e o texto cru aparece (só um fundo de destaque) para editar. Menção quebrada
+ * em duas linhas (nome com espaço perto do fim da linha): um retângulo não cabe — o texto cru ganha a
+ * cara do chip (fundo + borda) em cada linha. Sem menções, nada é renderizado. `className` = as
+ * mesmas classes de caixa/fonte da textarea.
  */
 export function MentionHighlight({
   text,
@@ -174,7 +176,7 @@ export function MentionHighlight({
             data-testid="composer-mention"
             data-path={p.mention.path}
             data-editing={editing || undefined}
-            className="group/m relative rounded-[3px] [box-decoration-break:clone] data-editing:bg-accent/20 data-wrapped:bg-accent/20"
+            className="group/m relative rounded-[3px] [box-decoration-break:clone] data-editing:bg-accent/20 data-wrapped:rounded-md data-wrapped:bg-accent/16 data-wrapped:ring-1 data-wrapped:ring-accent/30 data-wrapped:ring-inset"
           >
             {p.text}
             {!editing && <MentionChip path={p.mention.path} />}
@@ -187,8 +189,34 @@ export function MentionHighlight({
   )
 }
 
-/** O chip por cima do texto cru da menção (mesma largura; o conteúdo centralizado). */
+/** Respiro lateral do chip (igual em todos) e o máximo de espaçamento entre letras que absorve sobra. */
+const CHIP_PAD = 5
+const CHIP_TRACK_MAX = 0.5
+
+/**
+ * O chip por cima do texto cru da menção: centralizado no lugar dele, com o MESMO respiro lateral em
+ * todos (o texto cru, em fonte maior e com `@`/aspas, sobra em largura — sobra que vira um pouco de
+ * espaçamento entre letras, até CHIP_TRACK_MAX, e o resto fica dos dois lados, fora do chip).
+ */
 function MentionChip({ path }: { path: string }): React.JSX.Element {
+  const cover = useRef<HTMLSpanElement>(null)
+  const chip = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    const c = cover.current
+    const k = chip.current
+    if (!c || !k) return
+    const fit = (): void => {
+      k.style.letterSpacing = ''
+      const chars = (k.textContent ?? '').length
+      const room = c.clientWidth - k.offsetWidth
+      const track = chars && room > 0 ? Math.min(CHIP_TRACK_MAX, room / chars) : 0
+      if (track >= 0.05) k.style.letterSpacing = `${track.toFixed(2)}px`
+    }
+    fit()
+    const ro = new ResizeObserver(fit)
+    ro.observe(c)
+    return () => ro.disconnect()
+  }, [path])
   const dir = path.endsWith('/')
   const bare = dir ? path.slice(0, -1) : path
   const cut = bare.lastIndexOf('/') + 1
@@ -198,10 +226,16 @@ function MentionChip({ path }: { path: string }): React.JSX.Element {
   // a capa (cor do composer: a linha e um pouco abaixo) esconde o texto cru e o sublinhado do
   // corretor ortográfico da textarea
   return (
-    <span className="absolute inset-x-0 top-[calc(50%-12px)] flex h-[26px] items-start bg-surface pt-[3px] group-data-wrapped/m:hidden">
+    <span
+      ref={cover}
+      className="absolute inset-x-0 top-[calc(50%-12px)] flex h-[26px] items-start justify-center bg-surface pt-[3px] group-data-wrapped/m:hidden"
+    >
+      {/* nome curto: o chip pode passar um pouco do texto cru (sobre os espaços vizinhos) */}
       <span
+        ref={chip}
         data-testid="composer-mention-chip"
-        className="flex h-5 w-full items-center justify-center overflow-hidden rounded-md bg-accent/16 text-[12px] leading-none whitespace-nowrap ring-1 ring-accent/30 ring-inset"
+        style={{ paddingInline: CHIP_PAD }}
+        className="flex h-5 w-max max-w-[calc(100%+8px)] shrink-0 items-center overflow-hidden rounded-md bg-accent/16 text-[12px] leading-none whitespace-nowrap ring-1 ring-accent/30 ring-inset"
       >
         {dir ? (
           <Folder

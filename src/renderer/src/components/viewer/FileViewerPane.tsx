@@ -234,7 +234,7 @@ function ImageView({
       data-testid="viewer-image-box"
       className={cn(
         'h-full w-full overflow-auto bg-[repeating-conic-gradient(#15151b_0_25%,#101015_0_50%)] bg-[length:20px_20px]',
-        zoom != null && 'cursor-grab active:cursor-grabbing'
+        zoom != null && 'cursor-grab touch-none active:cursor-grabbing'
       )}
       onWheel={(e) => {
         if (!(e.ctrlKey || e.metaKey)) return
@@ -247,6 +247,9 @@ function ImageView({
       onPointerDown={(e) => {
         const el = box.current
         if (zoom == null || !el || e.button !== 0) return
+        // sem seleção de texto nem arrastar nativo brigando com o arrasto (a rolagem automática da
+        // seleção perto da borda puxava para o outro lado)
+        e.preventDefault()
         pan.current = { x: e.clientX, y: e.clientY, l: el.scrollLeft, t: el.scrollTop }
         e.currentTarget.setPointerCapture(e.pointerId)
       }}
@@ -257,11 +260,13 @@ function ImageView({
         el.scrollTop = pan.current.t - (e.clientY - pan.current.y)
       }}
       onPointerUp={() => (pan.current = null)}
+      onPointerCancel={() => (pan.current = null)}
+      onLostPointerCapture={() => (pan.current = null)}
     >
       <div
         className={cn(
           'flex min-h-full min-w-full',
-          zoom == null ? 'h-full items-center justify-center' : 'w-max items-start'
+          zoom == null ? 'h-full items-center justify-center' : 'w-max'
         )}
       >
         <img
@@ -275,7 +280,11 @@ function ImageView({
             if (zoom == null && img.naturalWidth) onFitScale(img.clientWidth / img.naturalWidth)
           }}
           onError={() => setFailed(true)}
-          className={cn('select-none', zoom == null && 'max-h-full max-w-full object-contain')}
+          // ampliada menor que o painel: centralizada (margem automática; maior, começa do canto)
+          className={cn(
+            'select-none',
+            zoom == null ? 'max-h-full max-w-full object-contain' : 'm-auto shrink-0'
+          )}
           style={
             zoom != null && natural
               ? { width: natural.w * zoom, height: natural.h * zoom, maxWidth: 'none' }
