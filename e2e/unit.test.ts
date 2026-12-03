@@ -2323,13 +2323,7 @@ test('trackFailure: só a transição para error vira falha; error na primeira a
 
 // ---------------- painel: seções recolhíveis (resumos + estado lembrado) ----------------
 import * as cfgSummary from '../src/renderer/src/lib/configSummary.ts'
-import {
-  COLLAPSE_KEY_PREFIX,
-  readCollapse,
-  resetCollapseCache,
-  subscribeCollapse,
-  writeCollapse
-} from '../src/renderer/src/lib/collapse.ts'
+import { COLLAPSE_KEY_PREFIX, forgetSavedCollapse } from '../src/renderer/src/lib/collapse.ts'
 import { normalizeMemoryConfig } from '../src/shared/memory.ts'
 import { normalizeSkillsConfig } from '../src/shared/skills.ts'
 
@@ -2455,8 +2449,12 @@ test('painel: resumos das seções recolhíveis mostram o que difere do padrão'
   assert.ok(cfgSummary.validateJson('{'))
 })
 
-test('painel: aberto/fechado lembrado em localStorage (clearchat.collapse.<id>), com try/catch', () => {
-  const store = new Map<string, string>()
+test('painel: seções sempre começam recolhidas — o aberto/fechado antigo (clearchat.collapse.<id>) é apagado, com try/catch', () => {
+  const store = new Map<string, string>([
+    [`${COLLAPSE_KEY_PREFIX}params`, '1'],
+    [`${COLLAPSE_KEY_PREFIX}system-prompt`, '0'],
+    ['outra.chave', 'x']
+  ])
   // sem ler o getter nativo do Node (avisaria "localStorage is not available")
   const prev = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   const setLs = (v: unknown): void => {
@@ -2467,42 +2465,26 @@ test('painel: aberto/fechado lembrado em localStorage (clearchat.collapse.<id>),
     })
   }
   setLs({
-    getItem: (k: string) => store.get(k) ?? null,
-    setItem: (k: string, v: string) => void store.set(k, v)
+    get length() {
+      return store.size
+    },
+    key: (i: number) => [...store.keys()][i] ?? null,
+    removeItem: (k: string) => void store.delete(k)
   })
   try {
-    resetCollapseCache()
-    assert.equal(readCollapse('params'), null, 'nunca mexida → padrão da seção')
-    let calls = 0
-    const off = subscribeCollapse(() => calls++)
-    writeCollapse('params', true)
-    assert.equal(store.get(`${COLLAPSE_KEY_PREFIX}params`), '1')
-    assert.equal(readCollapse('params'), true)
-    writeCollapse('params', false)
-    assert.equal(store.get('clearchat.collapse.params'), '0')
-    off()
-    writeCollapse('params', true)
-    assert.equal(calls, 2, 'avisa as instâncias montadas até desinscrever')
-    // "recarregar": cache zerado, lê do storage
-    resetCollapseCache()
-    assert.equal(readCollapse('params'), true)
-    // storage que lança (janela privada): não quebra, vale só na sessão
+    assert.equal(forgetSavedCollapse(), 2)
+    assert.deepEqual([...store.keys()], ['outra.chave'], 'só as do aberto/fechado saem')
+    assert.equal(forgetSavedCollapse(), 0)
+    // storage que lança (janela privada): não quebra
     setLs({
-      getItem: () => {
-        throw new Error('blocked')
-      },
-      setItem: () => {
+      get length(): number {
         throw new Error('blocked')
       }
     })
-    resetCollapseCache()
-    assert.equal(readCollapse('x'), null)
-    writeCollapse('x', true)
-    assert.equal(readCollapse('x'), true)
+    assert.equal(forgetSavedCollapse(), 0)
   } finally {
     if (prev) Object.defineProperty(globalThis, 'localStorage', prev)
     else delete (globalThis as { localStorage?: unknown }).localStorage
-    resetCollapseCache()
   }
 })
 

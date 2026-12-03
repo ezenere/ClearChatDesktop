@@ -168,16 +168,17 @@ export function RightPanel({
             </Note>
           </div>
         )}
+        {/* key por chat: trocar de chat remonta a aba e as seções voltam recolhidas */}
         {tab === 'model' ? (
-          <ModelTab chat={chat} />
+          <ModelTab key={chat.id} chat={chat} />
         ) : tab === 'chat' ? (
-          <ChatTab chat={chat} />
+          <ChatTab key={chat.id} chat={chat} />
         ) : tab === 'tools' ? (
-          <ToolsTab chat={chat} />
+          <ToolsTab key={chat.id} chat={chat} />
         ) : tab === 'memory' ? (
-          <MemoryTab chat={chat} />
+          <MemoryTab key={chat.id} chat={chat} />
         ) : tab === 'voice' ? (
-          <VoiceTab chat={chat} />
+          <VoiceTab key={chat.id} chat={chat} />
         ) : (
           <FilesTab key={chat.id} chat={chat} />
         )}

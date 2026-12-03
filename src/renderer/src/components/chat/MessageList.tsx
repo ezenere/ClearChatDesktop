@@ -42,7 +42,6 @@ import { isContextLengthError, isDisplayOnly, latestBoundaryIndex } from '@share
 import { isBranchEditable, selectionToReach, selEquals, type BranchSel } from '@shared/branches'
 import { messageAttachments, messageSkills } from '@shared/attachments'
 import {
-  Fragment,
   memo,
   useCallback,
   useEffect,
@@ -67,10 +66,19 @@ import {
   isBusy,
   selectMessages,
   selectRuns,
+  takeFresh,
   useStore,
   type CompactionState,
   type ToolRun
 } from '../../store'
+import {
+  initialWindow,
+  newerWindow,
+  olderWindow,
+  resolveWindow,
+  trimToEnd,
+  type MsgWindow
+} from '../../lib/messageWindow'
 import { CompactionMessageInfo, MessageInfo } from '../apiDocs'
 import { ApiInfo } from '../ui/Tooltip'
 import { AutoTextarea, Button, Spinner } from '../ui/controls'
@@ -672,6 +680,7 @@ function UserMessage({
   canEdit: boolean
   ctx: Ctx
 }): React.JSX.Element {
+  const enter = useEnter(msg.id)
   const run = useStore((s) => s.run)
   const editBranch = useStore((s) => s.editBranch)
   const [editing, setEditing] = useState(false)
@@ -685,7 +694,7 @@ function UserMessage({
   const openFile = storedOpenFile(msg.meta)
   return (
     <div
-      className="group/msg flex animate-slide-up flex-col items-end gap-1 py-2"
+      className={cn('group/msg flex flex-col items-end gap-1 py-2', enter)}
       onContextMenu={(e) =>
         // botão direito: as mesmas ações da barra do hover (SPEC → "Menu de contexto")
         !editing &&
@@ -914,6 +923,7 @@ function CompactionCard({
   /** Fronteira antiga (antes da mais recente): também não é mais enviada. */
   stale?: boolean
 }): React.JSX.Element {
+  const enter = useEnter(msg.id)
   const run = useStore((s) => s.run)
   const [open, setOpen] = useState(false)
   const [confirm, setConfirm] = useState(false)
@@ -925,7 +935,10 @@ function CompactionCard({
   return (
     <div
       data-testid="compaction-card"
-      className="group/msg my-3 animate-slide-up overflow-hidden rounded-xl border border-accent/25 bg-accent-soft/25"
+      className={cn(
+        'group/msg my-3 overflow-hidden rounded-xl border border-accent/25 bg-accent-soft/25',
+        enter
+      )}
     >
       <div className="flex items-center gap-2 px-3.5 pt-2.5 pb-1.5">
         <Layers className="size-3.5 shrink-0 text-accent-strong" />
@@ -1064,6 +1077,7 @@ function InterChatMessage({
   /** ‹ i/n › (versões desta mensagem), se houver. */
   branch?: ReactNode
 }): React.JSX.Element {
+  const enter = useEnter(msg.id)
   const run = useStore((s) => s.run)
   const openChat = useStore((s) => s.openChat)
   const source = useStore((s) => s.chats.find((c) => c.id === msg.meta.fromChatId))
@@ -1074,7 +1088,7 @@ function InterChatMessage({
   return (
     <div
       data-testid="inter-chat-message"
-      className="group/msg flex animate-slide-up flex-col items-end gap-1 py-2"
+      className={cn('group/msg flex flex-col items-end gap-1 py-2', enter)}
       onContextMenu={(e) =>
         !editing &&
         contributeCtx(e, {
@@ -1144,6 +1158,7 @@ function SubsessionUserMessage({
   canEdit: boolean
   from: 'you' | 'parent' | 'sibling'
 }): React.JSX.Element {
+  const enter = useEnter(msg.id)
   const sibling = useStore((s) =>
     from === 'sibling' && msg.meta.fromSessionId ? s.sessions[msg.meta.fromSessionId] : undefined
   )
@@ -1168,7 +1183,7 @@ function SubsessionUserMessage({
             ? 'sibling-message'
             : 'user-in-sub'
       }
-      className="group/msg flex animate-slide-up flex-col items-end gap-1 py-2"
+      className={cn('group/msg flex flex-col items-end gap-1 py-2', enter)}
       onContextMenu={(e) => contributeCtx(e, { copy: { copyMessage: text } })}
     >
       <OriginLabel>
@@ -1448,6 +1463,8 @@ interface Ctx {
 }
 
 function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React.JSX.Element {
+  // resposta que substituiu o rascunho do stream: entra sem animação (só ganha o rodapé)
+  const enter = useEnter(msg.id)
   const run = useStore((s) => s.run)
   const [editing, setEditing] = useState(false)
   if (msg.message.role !== 'assistant') return <></>
@@ -1458,7 +1475,7 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
   const canRegen = canEdit && ctx.depth === 0 && ctx.regenTargets.has(msg.id)
   return (
     <div
-      className="group/msg animate-slide-up py-2"
+      className={cn('group/msg py-2', enter)}
       onContextMenu={(e) =>
         !editing &&
         contributeCtx(e, {
@@ -1657,9 +1674,31 @@ const DraftView = memo(function DraftView({
   )
 })
 
-function Thinking(): React.JSX.Element {
+/**
+ * Classe de entrada da mensagem: só a que chegou ao vivo (não a que substituiu o rascunho do stream),
+ * e só na 1ª montagem — abrir a conversa ou remontar ao rolar (janela de mensagens) não anima.
+ */
+function useEnter(id: string): string {
+  const [cls] = useState(() => (takeFresh(id) ? 'animate-slide-up' : ''))
+  return cls
+}
+
+/**
+ * "Pensando" (3 pontos): o espaço fica SEMPRE reservado no fim da lista e os pontos só aparecem e
+ * somem por opacidade — o texto não pula quando o estado troca rápido (stream → tool → stream).
+ * Aparecem com um pequeno atraso, para não piscar nas trocas instantâneas.
+ */
+function Thinking({ visible }: { visible: boolean }): React.JSX.Element {
   return (
-    <div className="flex items-center gap-1 py-3 pl-0.5">
+    <div
+      aria-hidden={!visible}
+      data-testid="thinking-dots"
+      data-visible={visible || undefined}
+      className={cn(
+        'flex items-center gap-1 py-3 pl-0.5 transition-opacity',
+        visible ? 'opacity-100 delay-150 duration-200' : 'opacity-0 duration-100'
+      )}
+    >
       {[0, 1, 2].map((i) => (
         <span
           key={i}
@@ -1908,6 +1947,38 @@ export function MessageList({
     return set
   }, [messages])
 
+  // ---- janela de mensagens (lib/messageWindow): só parte do caminho fica montada ----
+  const oldMsgs = boundary > 0 ? messages.slice(0, boundary) : []
+  const activeMsgs = boundary > 0 ? messages.slice(boundary) : messages
+  // compactadas ocultas não entram na lista de linhas
+  const hidden = showOld ? 0 : oldMsgs.length
+  const rows = hidden ? activeMsgs : messages
+  const [winState, setWinState] = useState<{
+    sid: string
+    w: MsgWindow
+    /** Última mensagem do caminho quando a janela foi feita. */
+    tail?: string
+  } | null>(null)
+  const lastRow = rows[rows.length - 1]
+  // mensagem nova DIGITADA por você com a janela lá atrás: volta para o fim (janela inicial)
+  const lastIsTyped =
+    !!lastRow && lastRow.message.role === 'user' && !lastRow.meta.synthetic && !lastRow.meta.kind
+  const sentAway =
+    !!winState &&
+    winState.w.end !== null &&
+    lastIsTyped &&
+    winState.tail !== undefined &&
+    winState.tail !== lastRow.id
+  // grava a troca já (ajuste de estado no render): a resposta que vem depois não desfaz
+  if (sentAway)
+    setWinState({ sid: sessionId, w: initialWindow(rows.length, hidden), tail: lastRow.id })
+  const win =
+    winState?.sid === sessionId && !sentAway ? winState.w : initialWindow(rows.length, hidden)
+  const view = resolveWindow(win, rows.length, hidden)
+  const setWin = (w: MsgWindow): void => setWinState({ sid: sessionId, w, tail: lastRow?.id })
+  /** Mensagem do topo da tela antes de trocar a janela: depois da troca ela fica no mesmo lugar. */
+  const winAnchor = useRef<{ id: string; top: number } | null>(null)
+
   // ---- auto-scroll ----
   const inner = useRef<HTMLDivElement>(null)
   const [atBottom, setAtBottom] = useState(true)
@@ -2010,19 +2081,96 @@ export function MessageList({
   }, [sessionId])
 
   const lastTop = useRef(0)
+  /** Mensagem montada mais acima que ainda aparece (âncora da troca de janela). */
+  const captureAnchor = (): void => {
+    const el = scroller.current
+    if (!el) return
+    for (const r of el.querySelectorAll<HTMLElement>('[data-row]')) {
+      const y = offsetIn(r, el)
+      if (y + r.offsetHeight > el.scrollTop) {
+        winAnchor.current = { id: r.dataset.row ?? '', top: y - el.scrollTop }
+        return
+      }
+    }
+  }
+  /** Perto do topo/fim do que está montado: monta mais (e desmonta do outro lado). */
+  const WINDOW_EDGE_PX = 900
+  const extendWindow = (): void => {
+    const el = scroller.current
+    if (!el || winAnchor.current) return
+    const fromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    if (el.scrollTop < WINDOW_EDGE_PX && view.start > 0) {
+      captureAnchor()
+      setWin(olderWindow(win, rows.length, hidden))
+    } else if (!view.attached && fromBottom < WINDOW_EDGE_PX) {
+      captureAnchor()
+      setWin(newerWindow(win, rows.length, hidden))
+    } else if (view.attached && pinned.current && fromBottom < 60) {
+      // lá embaixo: volta a ter só a última página montada
+      const t = trimToEnd(win, rows.length, hidden)
+      if (t !== win) setWin(t)
+    }
+  }
   const onScroll = (): void => {
     const el = scroller.current
     if (!el) return
     const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60
     // Só desfixa do fim quando o usuário rola para CIMA: o scroll-anchoring do navegador também
     // dispara `scroll` (descendo um pouco) quando o conteúdo cresce, antes do ResizeObserver.
+    // Janela solta do fim (lendo lá atrás): nunca fixa — o "fim" do que está montado não é o fim.
     const up = el.scrollTop < lastTop.current - 1
     lastTop.current = el.scrollTop
-    if (bottom) pinned.current = true
+    if (!view.attached) pinned.current = false
+    else if (bottom) pinned.current = true
     else if (up) pinned.current = false
-    if (bottom !== atBottom) setAtBottom(bottom)
+    const reallyBottom = bottom && view.attached
+    if (reallyBottom !== atBottom) setAtBottom(reallyBottom)
     trimSpacer()
     updateSticky()
+    extendWindow()
+  }
+  // troca de janela: a mensagem que estava no topo da tela volta ao mesmo lugar
+  useLayoutEffect(() => {
+    const a = winAnchor.current
+    const el = scroller.current
+    winAnchor.current = null
+    if (!a || !el) return
+    const node = el.querySelector<HTMLElement>(`[data-row="${CSS.escape(a.id)}"]`)
+    if (!node) return
+    el.scrollTop = offsetIn(node, el) - a.top
+    lastTop.current = el.scrollTop
+  }, [winState])
+  // pouco conteúdo montado (não chega a rolar): monta mais acima até encher a tela
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!el || view.start === 0 || winAnchor.current) return
+    if (el.scrollHeight <= el.clientHeight + WINDOW_EDGE_PX) {
+      captureAnchor()
+      setWin(olderWindow(win, rows.length, hidden))
+    }
+  })
+  // você mandou mensagem com a janela lá atrás (sentAway → janela inicial): cola no fim
+  const [jumpTail, setJumpTail] = useState<string | null>(null)
+  if (sentAway && jumpTail !== lastRow.id) setJumpTail(lastRow.id)
+  useLayoutEffect(() => {
+    const el = scroller.current
+    if (!jumpTail || !el) return
+    pinned.current = true
+    el.scrollTop = el.scrollHeight
+  }, [jumpTail])
+  const goToEnd = (): void => {
+    const el = scroller.current
+    if (!el) return
+    if (view.attached) {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+      return
+    }
+    // janela lá atrás: remonta a última página e cola no fim
+    pinned.current = true
+    setWin(initialWindow(rows.length, hidden))
+    requestAnimationFrame(() => {
+      el.scrollTop = el.scrollHeight
+    })
   }
 
   // O erro do evento `error` também é persistido como mensagem (meta.kind 'error'): não duplica.
@@ -2097,9 +2245,13 @@ export function MessageList({
       </div>
     )
   }
-  const oldMsgs = boundary > 0 ? messages.slice(0, boundary) : []
-  const activeMsgs = boundary > 0 ? messages.slice(boundary) : messages
   const oldCount = oldMsgs.filter((m) => !isDisplayOnly(m.meta)).length
+  // o que está montado: as linhas da janela (as compactadas visíveis vêm antes das ativas)
+  const oldInRows = showOld ? oldMsgs.length : 0
+  const winOld = rows.slice(view.start, Math.max(view.start, Math.min(view.end, oldInRows)))
+  const winActive = rows.slice(Math.max(view.start, oldInRows), view.end)
+  // o divisor fica entre as compactadas e as ativas: montado quando essa posição está na janela
+  const showDivider = oldMsgs.length > 0 && view.start <= oldInRows && view.end >= oldInRows
 
   // ---- separadores de dia (sobre as mensagens que de fato aparecem) ----
   const now = useToday()
@@ -2116,11 +2268,11 @@ export function MessageList({
     // grupo de hover da mensagem: fica sempre visível)
     const row = siblings.has(m.id) && !nativeSwitcher(m) ? ctx.switcher(m, false) : null
     return (
-      <Fragment key={m.id}>
+      <div key={m.id} data-row={m.id}>
         {starts.has(m.id) && <DaySeparator ts={m.createdAt} now={now} />}
         {row && <div className="flex justify-start pt-1">{row}</div>}
         {el}
-      </Fragment>
+      </div>
     )
   }
 
@@ -2140,15 +2292,23 @@ export function MessageList({
           className="mx-auto w-full max-w-[1920px] px-8 pt-6 pb-[calc(var(--chat-bottom-inset,140px)+24px)] @max-[560px]:px-3"
         >
           {loaded && allMessages.length === 0 && !draft && !busy && empty}
-          {oldMsgs.length > 0 && showOld && (
+          {view.start > 0 && (
+            <div
+              data-testid="older-messages"
+              className="py-2 text-center text-[11.5px] text-faint select-none"
+            >
+              {view.start} {view.start === 1 ? 'mensagem anterior' : 'mensagens anteriores'} ↑
+            </div>
+          )}
+          {winOld.length > 0 && (
             <div
               data-testid="compacted-old"
               className="opacity-[0.55] transition-opacity duration-200 hover:opacity-80"
             >
-              {oldMsgs.map((m) => renderItem(m, true))}
+              {winOld.map((m) => renderItem(m, true))}
             </div>
           )}
-          {oldMsgs.length > 0 && (
+          {showDivider && (
             <div data-testid="compaction-divider" className="my-4 flex items-center gap-3">
               <span className="h-px flex-1 bg-gradient-to-r from-transparent to-border-strong" />
               <span className="flex items-center gap-1.5 text-[11.5px] text-subtle">
@@ -2169,16 +2329,28 @@ export function MessageList({
               <span className="h-px flex-1 bg-gradient-to-l from-transparent to-border-strong" />
             </div>
           )}
-          {activeMsgs.map((m) => renderItem(m, false))}
-          {compaction && <LiveCompaction state={compaction} />}
-          {draft && <DraftView draft={draft} ctx={ctx} />}
-          {ctx.approvals
-            .filter((a) => !knownCalls.has(a.toolCallId))
-            .map((a) => (
-              <OrphanApproval key={a.id} request={a} anchor={anchorId(sessionId, a.toolCallId)} />
-            ))}
-          {showThinking && <Thinking />}
-          {error && !persistedError && (
+          {winActive.map((m) => renderItem(m, false))}
+          {!view.attached && (
+            <div
+              data-testid="newer-messages"
+              className="py-2 text-center text-[11.5px] text-faint select-none"
+            >
+              {rows.length - view.end}{' '}
+              {rows.length - view.end === 1 ? 'mensagem mais nova' : 'mensagens mais novas'} ↓
+            </div>
+          )}
+          {view.attached && compaction && <LiveCompaction state={compaction} />}
+          {view.attached && draft && <DraftView draft={draft} ctx={ctx} />}
+          {view.attached &&
+            ctx.approvals
+              .filter((a) => !knownCalls.has(a.toolCallId))
+              .map((a) => (
+                <OrphanApproval key={a.id} request={a} anchor={anchorId(sessionId, a.toolCallId)} />
+              ))}
+          {view.attached && loaded && (messages.length > 0 || busy) && (
+            <Thinking visible={showThinking} />
+          )}
+          {view.attached && error && !persistedError && (
             <ErrorRow
               text={error}
               onDismiss={() => dismissError(sessionId)}
@@ -2208,13 +2380,10 @@ export function MessageList({
           />
         )}
       </div>
-      {!atBottom && (
+      {(!atBottom || !view.attached) && (
         <button
           type="button"
-          onClick={() => {
-            const el = scroller.current
-            if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-          }}
+          onClick={goToEnd}
           className="absolute bottom-[calc(var(--chat-bottom-inset,0px)+10px)] left-1/2 z-30 flex size-8 -translate-x-1/2 animate-pop-in items-center justify-center rounded-full border border-border-strong bg-elevated text-muted shadow-popover hover:text-fg"
           aria-label="Ir para o fim"
           data-testid="scroll-to-bottom"

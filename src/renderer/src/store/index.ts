@@ -1648,6 +1648,33 @@ function markFailures(
   return next ?? list
 }
 
+/**
+ * Fim do stream: o main avisa "sem rascunho" ANTES de gravar a mensagem. Apagar o rascunho na hora
+ * deixava um instante sem nada (o texto sumia, o scroll pulava) e a mensagem gravada entrava com a
+ * animação de mensagem nova. Agora o rascunho fica até a mensagem do assistente chegar — e os dois
+ * trocam no mesmo render — ou até a sessão parar / dar erro / passar o tempo (nada foi gravado).
+ */
+const DRAFT_HOLD_MS = 1500
+const heldDrafts = new Map<string, ReturnType<typeof setTimeout>>()
+/**
+ * Mensagens que CHEGARAM ao vivo (evento, não a carga da conversa) e não substituíram um rascunho:
+ * só elas entram com animação, e só na 1ª montagem (`takeFresh`) — abrir a conversa, rolar e
+ * remontar mensagens antigas (janela de mensagens) não anima nada.
+ */
+const freshMessages = new Set<string>()
+const FRESH_MAX = 500
+export function takeFresh(id: string): boolean {
+  return freshMessages.delete(id)
+}
+
+function releaseHeldDraft(sessionId: string): boolean {
+  const t = heldDrafts.get(sessionId)
+  if (t === undefined) return false
+  clearTimeout(t)
+  heldDrafts.delete(sessionId)
+  return true
+}
+
 function applyEvent(e: AgentEvent): void {
   const set = useStore.setState
   switch (e.type) {
@@ -1658,7 +1685,13 @@ function applyEvent(e: AgentEvent): void {
         // troca de versão pendente: a seleção otimista da mais recente fica (lib/branchSelects)
         const session = branchSelects.incoming(e.session)
         const subFailures = trackFailure(s.subFailures, prev, session, s.view, s.errors[session.id])
-        return { sessions: { ...s.sessions, [session.id]: session }, subFailures }
+        // parou sem gravar resposta: o rascunho segurado sai junto
+        const drop = !isBusy(session.status) && releaseHeldDraft(session.id)
+        return {
+          sessions: { ...s.sessions, [session.id]: session },
+          subFailures,
+          ...(drop ? { drafts: { ...s.drafts, [session.id]: null } } : {})
+        }
       })
       break
     case 'session-deleted':
@@ -1740,11 +1773,27 @@ function applyEvent(e: AgentEvent): void {
             }
           }
         }
-        if (!list) return fsTick === s.fsTick && viewer === s.viewer ? {} : { fsTick, viewer }
+        // a resposta gravada substitui o rascunho segurado no MESMO render (sem piscar)
+        const fromDraft =
+          e.type === 'message-added' && m.role === 'assistant' && releaseHeldDraft(sid)
+        if (e.type === 'message-added' && !fromDraft) {
+          freshMessages.add(e.message.id)
+          // mensagens de sessões que não estão na tela nunca são consumidas: guarda só as recentes
+          for (const old of freshMessages) {
+            if (freshMessages.size <= FRESH_MAX) break
+            freshMessages.delete(old)
+          }
+        }
+        const drafts = fromDraft ? { drafts: { ...s.drafts, [sid]: null } } : {}
+        if (!list)
+          return fsTick === s.fsTick && viewer === s.viewer && !fromDraft
+            ? {}
+            : { fsTick, viewer, ...drafts }
         return {
           messages: { ...s.messages, [sid]: upsertMessage(list, e.message) },
           fsTick,
-          viewer
+          viewer,
+          ...drafts
         }
       })
       break
@@ -1773,6 +1822,20 @@ function applyEvent(e: AgentEvent): void {
       })
       break
     case 'draft':
+      if (e.draft === null && useStore.getState().drafts[e.sessionId]) {
+        // fim do stream: segura o rascunho até a mensagem gravada chegar (ver DRAFT_HOLD_MS)
+        const sid = e.sessionId
+        releaseHeldDraft(sid)
+        heldDrafts.set(
+          sid,
+          setTimeout(() => {
+            heldDrafts.delete(sid)
+            set((s) => ({ drafts: { ...s.drafts, [sid]: null } }))
+          }, DRAFT_HOLD_MS)
+        )
+        break
+      }
+      releaseHeldDraft(e.sessionId)
       set((s) => {
         const prev = s.reasoningClocks[e.sessionId]
         const clock = nextReasoningClock(prev, e.draft, Date.now())
@@ -1839,7 +1902,9 @@ function applyEvent(e: AgentEvent): void {
     case 'error':
       set((s) => {
         const f = s.subFailures[e.sessionId]
+        const drop = releaseHeldDraft(e.sessionId)
         return {
+          ...(drop ? { drafts: { ...s.drafts, [e.sessionId]: null } } : {}),
           errors: { ...s.errors, [e.sessionId]: e.error },
           ...(f
             ? { subFailures: { ...s.subFailures, [e.sessionId]: { ...f, error: e.error } } }

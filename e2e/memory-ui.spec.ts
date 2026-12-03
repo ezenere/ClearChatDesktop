@@ -223,7 +223,7 @@ app.on('window-all-closed', () => app.quit())
     return `${seen.length} seções fechadas`
   })
 
-  await step('painel: seções recolhíveis (abrir/fechar, lembrar, resumo, erro)', async () => {
+  await step('painel: seções recolhíveis (abrir/fechar, não lembra, resumo, erro)', async () => {
     await resetCollapse()
     await openPanelTab('Planejamento do TCC', 'Modelo')
     const p = panel()
@@ -273,18 +273,24 @@ app.on('window-all-closed', () => app.quit())
     await err.waitFor({ state: 'detached' })
     await head('request').click()
     assert.equal(await head('request').getAttribute('aria-expanded'), 'false')
-    // lembrado após recarregar: abre o system prompt, recarrega → continua aberto
+    // sempre começa recolhida: abrir vale só na aba montada — trocar de aba ou recarregar recolhe
+    await expand(p, 'system-prompt')
+    await p.getByLabel('System prompt', { exact: true }).waitFor()
+    await panel().getByRole('tab', { name: 'Chat' }).click()
+    await panel().getByRole('tab', { name: 'Modelo' }).click()
+    assert.equal(await head('system-prompt').getAttribute('aria-expanded'), 'false', 'aba de novo')
     await expand(p, 'system-prompt')
     await page.reload()
     await page.waitForLoadState('domcontentloaded')
     await openPanelTab('Planejamento do TCC', 'Modelo')
-    assert.equal(await head('system-prompt').getAttribute('aria-expanded'), 'true')
+    assert.equal(await head('system-prompt').getAttribute('aria-expanded'), 'false', 'recarregou')
     assert.equal(
-      await page.evaluate(() => localStorage.getItem('clearchat.collapse.system-prompt')),
-      '1'
+      await page.evaluate(() =>
+        Object.keys(localStorage).some((k) => k.startsWith('clearchat.collapse.'))
+      ),
+      false,
+      'nada lembrado'
     )
-    await p.getByLabel('System prompt', { exact: true }).waitFor()
-    await head('system-prompt').click()
     // link que foca uma seção a abre (Aprovações → "escolha um modelo na seção Smart-Approve")
     await panel().getByRole('tab', { name: 'Tools' }).click()
     assert.equal(await head('smart-approve').getAttribute('aria-expanded'), 'false')

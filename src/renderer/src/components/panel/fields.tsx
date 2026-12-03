@@ -1,14 +1,6 @@
 // Peças visuais compartilhadas pelas abas do painel e pelo editor de personas.
 import { AlertCircle, AlertTriangle, ChevronRight, RotateCcw } from 'lucide-react'
-import {
-  useCallback,
-  useEffect,
-  useId,
-  useState,
-  useSyncExternalStore,
-  type ReactNode
-} from 'react'
-import { readCollapse, subscribeCollapse, writeCollapse } from '../../lib/collapse'
+import { useCallback, useId, useState, type ReactNode } from 'react'
 import { validateJson, type SectionSummary } from '../../lib/configSummary'
 import {
   SectionErrorContext,
@@ -23,19 +15,8 @@ import { InheritMark } from './inherit'
 
 // ---------------- seção recolhível ----------------
 
-/** [aberta, definir] — aberta = preferência salva (localStorage) ?? `defaultOpen`. */
-function useCollapse(id: string, defaultOpen: boolean): [boolean, (open: boolean) => void] {
-  const saved = useSyncExternalStore(
-    subscribeCollapse,
-    () => readCollapse(id),
-    () => null
-  )
-  const set = useCallback((open: boolean) => writeCollapse(id, open), [id])
-  return [saved ?? defaultOpen, set]
-}
-
 export interface CollapsibleSectionProps {
-  /** Id estável: o aberto/fechado fica em localStorage `clearchat.collapse.<id>`. */
+  /** Id estável da seção (testes: `collapse-<id>`; `data-collapse-id`). */
   id: string
   title: string
   children: ReactNode
@@ -53,7 +34,7 @@ export interface CollapsibleSectionProps {
   error?: string | null
   /** Aviso (não abre): ícone âmbar no cabeçalho com o texto no tooltip. */
   warning?: string | null
-  /** Aberta quando o usuário nunca mexeu nela (padrão: fechada). */
+  /** Aberta ao montar (padrão e regra do painel: fechada — lib/collapse). */
   defaultOpen?: boolean
   /** `section` = seção do painel; `sub` = disclosure menor dentro de uma seção. */
   level?: 'section' | 'sub'
@@ -67,8 +48,9 @@ export interface CollapsibleSectionProps {
 
 /**
  * Seção recolhível do painel direito e do editor de personas. Cabeçalho = botão com chevron
- * (`aria-expanded`, Enter/Espaço), resumo quando fechada, estado lembrado por id. O conteúdo só é
- * montado aberto; um erro (prop `error` ou `useSectionError` de um campo dentro) a mantém aberta.
+ * (`aria-expanded`, Enter/Espaço), resumo quando fechada. Começa SEMPRE recolhida e o aberto não é
+ * lembrado (trocar de aba ou de chat recolhe — lib/collapse). O conteúdo só é montado aberto; um
+ * erro (prop `error` ou `useSectionError` de um campo dentro) a mantém aberta.
  */
 export function CollapsibleSection({
   id,
@@ -86,7 +68,7 @@ export function CollapsibleSection({
   inherit,
   inheritClosed = false
 }: CollapsibleSectionProps): React.JSX.Element {
-  const [saved, setSaved] = useCollapse(id, defaultOpen)
+  const [saved, setSaved] = useState(defaultOpen)
   const focus = useStore((s) => s.configFocus)
   const focusMatch = !!focus && (focus === section || !!focusIds?.includes(focus))
   const [childErrors, setChildErrors] = useState<Record<string, string>>({})
@@ -105,10 +87,8 @@ export function CollapsibleSection({
   const open = saved || focusMatch || !!err
   // propaga o erro para a seção de fora (sub dentro de seção)
   useSectionError(err)
-  // focusConfig abriu a seção: fica aberta depois que o foco passa
-  useEffect(() => {
-    if (focusMatch && !saved) setSaved(true)
-  }, [focusMatch, saved, setSaved])
+  // focusConfig abriu a seção: fica aberta depois que o foco passa (ajuste no render)
+  if (focusMatch && !saved) setSaved(true)
 
   const uid = useId()
   const btnId = `${uid}-btn`

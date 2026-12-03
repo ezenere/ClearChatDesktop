@@ -6,6 +6,7 @@ import App from './App'
 import { installApi } from './lib/api'
 import { setupRemoteSources } from './lib/remoteSourcesSetup'
 import { installContextMenuBridge } from './lib/contextMenu'
+import { forgetSavedCollapse } from './lib/collapse'
 
 async function start(): Promise<void> {
   // Mock de desenvolvimento (apenas para screenshots/design sem backend). A condição é
@@ -25,6 +26,8 @@ async function start(): Promise<void> {
       window as unknown as { __clearVoiceRuntime?: typeof useVoiceCallRuntime }
     ).__clearVoiceRuntime = useVoiceCallRuntime
   }
+  // seções recolhíveis: sempre começam recolhidas — apaga o aberto/fechado lembrado de antes
+  forgetSavedCollapse()
   // fonte remota de arquivos (chat em controle remoto: busca do host pelo sync)
   setupRemoteSources()
   // botão direito: ações do app (mensagem, código, arquivo) no menu nativo do main
