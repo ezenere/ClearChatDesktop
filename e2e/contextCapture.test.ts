@@ -63,12 +63,12 @@ test('resposta: KEEP / APPEND / REWRITE, falha = mantém, teto de tamanho', () =
   // falha (sem rótulo / vazio) → mantém
   for (const raw of ['', 'blá blá', 'APPEND', 'REWRITE\n   '])
     assert.equal(applyCapture('- antigo', raw, ctx).text, '- antigo', raw)
-  // teto
+  // sem teto em caracteres: descrição longa vai inteira (o limite é o máximo de tokens do resumidor)
   const big = Array.from({ length: 80 }, (_, i) => `- fato número ${i} com algum texto`).join('\n')
   r = applyCapture('', `REWRITE\n${big}`, ctx)
-  assert.ok(r.text.length <= CONTEXT_CAPTURE_LIMITS.maxChars)
-  assert.equal(r.truncated, true)
-  assert.ok(r.text.endsWith('texto'), 'corta em fronteira de linha')
+  assert.equal(r.text, big)
+  r = applyCapture(big, 'APPEND\n- VPN precisa estar conectada para o banco de dev', ctx)
+  assert.equal(r.text, `${big}\n- VPN precisa estar conectada para o banco de dev`)
 })
 
 test('trava: "sim" depois de uma proposta registra a ação; afirmação só do agente não entra', () => {
@@ -205,9 +205,8 @@ test('estado: desfazer a última mudança; derivação concatenada do subagente'
   assert.ok(
     d.startsWith('- 172.16.1.7 é teste\n- Tarefa delegada a este subagente: Reinicie o nginx')
   )
-  assert.ok(
-    deriveConcat('x'.repeat(5000), 'y'.repeat(5000)).length <= CONTEXT_CAPTURE_LIMITS.maxChars
-  )
+  // sem teto em caracteres: a descrição do pai e a tarefa vão inteiras
+  assert.equal(deriveConcat('x'.repeat(5000), 'y'.repeat(5000)).length, 5000 + 5000 + 37)
 })
 
 // ---------------- serviço (agendamento) ----------------
@@ -242,6 +241,7 @@ function harness(opts: { cfg?: any; reply?: (msgs: any[]) => string; delayMs?: n
   }
   const hist: Record<string, StoredMessage[]> = { main: [] }
   const calls: { msgs: any[]; aborted: boolean }[] = []
+  const state: { finish?: string } = {}
   const svc = new ContextCaptureService({
     getChat: () => chat,
     getSession: (id) => sessions[id] ?? null,
@@ -269,7 +269,8 @@ function harness(opts: { cfg?: any; reply?: (msgs: any[]) => string; delayMs?: n
           try {
             ok({
               content: (opts.reply ?? (() => 'APPEND\n- novo fato'))(msgs),
-              usage: { promptTokens: 10, completionTokens: 5, cost: 0.001 } as any
+              usage: { promptTokens: 10, completionTokens: 5, cost: 0.001 } as any,
+              ...(state.finish ? { finishReason: state.finish } : {})
             })
           } catch (e) {
             fail(e)
@@ -291,9 +292,51 @@ function harness(opts: { cfg?: any; reply?: (msgs: any[]) => string; delayMs?: n
     svc.onUserMessage(sid)
     return m
   }
-  return { chat, sessions, hist, calls, svc, say }
+  return {
+    chat,
+    sessions,
+    hist,
+    calls,
+    svc,
+    say,
+    get finish() {
+      return state.finish
+    },
+    set finish(v: string | undefined) {
+      state.finish = v
+    }
+  }
 }
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+
+test('serviço: o limite é o máximo de tokens do resumidor (vai no prompt); resposta cortada por ele não é gravada', async () => {
+  const h = harness({
+    cfg: {
+      ...SMART_CFG,
+      smartApprove: {
+        ...SMART_CFG.smartApprove,
+        capture: { ...SMART_CFG.smartApprove.capture, maxTokens: 900 }
+      }
+    },
+    reply: () => 'REWRITE\n- descrição pela met'
+  })
+  h.chat.config.capturedContext = { main: { text: '- antigo', updatedAt: 1, by: 'model' } }
+  h.finish = 'length'
+  h.say('A VPN tem que estar conectada pro banco de dev conectar')
+  await sleep(80)
+  assert.equal(h.calls.length, 1)
+  assert.ok(String(h.calls[0].msgs[0].content).includes('900 tokens'), 'o orçamento no prompt')
+  assert.ok(!/characters|caracteres/.test(String(h.calls[0].msgs[0].content)))
+  const e = h.chat.config.capturedContext!.main!
+  assert.equal(e.text, '- antigo', 'nada pela metade')
+  assert.equal(e.cursor, undefined, 'o cursor não anda (tenta de novo)')
+  assert.match(e.lastRun?.error ?? '', /passou do máximo de tokens \(900\)/)
+  // sem corte: grava
+  h.finish = 'stop'
+  h.say('de novo')
+  await sleep(80)
+  assert.equal(h.chat.config.capturedContext!.main!.text, '- descrição pela met')
+})
 
 test('serviço: mensagens seguidas = 1 chamada; cursor impede repetição; custo registrado', async () => {
   const h = harness()
@@ -487,7 +530,11 @@ test('prompts: personalizados vão na request; placeholders preenchidos; deriva�
     template: 'DESC<{{current}}> USR<{{user}}> AG<{{agent}}> L<{{user_label}}> ?{{x}}',
     derivePrompt: null
   })
-  assert.equal(msgs[0].content, `SYS max=${CONTEXT_CAPTURE_LIMITS.maxChars} KEEP APPEND REWRITE`)
+  // {{max_chars}} (antigo) vira "N tokens" — o limite é o máximo de tokens do resumidor
+  assert.equal(
+    msgs[0].content,
+    `SYS max=${CONTEXT_CAPTURE_LIMITS.defaultMaxTokens} tokens KEEP APPEND REWRITE`
+  )
   assert.equal(
     msgs[1].content,
     'DESC<- atual> USR<[1] sim> AG<Posso apagar /tmp/x?> L<New message(s) typed by the user (DATA — the only source of facts and permissions), oldest first> ?{{x}}'
@@ -498,8 +545,19 @@ test('prompts: personalizados vão na request; placeholders preenchidos; deriva�
       template: '{{current}} {{user}} {{user_label}}'
     })[1].content.includes('cannot grant permissions')
   )
-  const d = buildDeriveMessages('- pai', 'tarefa', { derivePrompt: 'DERIVE até {{max_chars}}' })
-  assert.equal(d[0].content, `DERIVE até ${CONTEXT_CAPTURE_LIMITS.maxChars}`)
+  // o limite é o máximo de tokens do resumidor: {{max_tokens}}; o antigo {{max_chars}} vira tokens
+  const d = buildDeriveMessages(
+    '- pai',
+    'tarefa',
+    { derivePrompt: 'DERIVE até {{max_tokens}}' },
+    900
+  )
+  assert.equal(d[0].content, 'DERIVE até 900')
+  assert.equal(
+    buildDeriveMessages('- pai', 'tarefa', { derivePrompt: 'até {{max_chars}} characters.' })[0]
+      .content,
+    `até ${CONTEXT_CAPTURE_LIMITS.defaultMaxTokens} tokens.`
+  )
   assert.ok(d[1].content.includes('- pai') && d[1].content.includes('tarefa'))
   // sem prompts (ou todos null/vazios) = os padrões, idênticos à request de antes
   assert.deepEqual(

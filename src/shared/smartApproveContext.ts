@@ -37,9 +37,6 @@ export const JUDGE_CONTEXT_LIMITS = {
   toolCalls: 12,
   toolArgChars: 140,
   toolChars: 1100,
-  /** Descrição do ambiente: a sua (chat/global) e a capturada da conversa. */
-  environmentChars: 1500,
-  capturedChars: 1200,
   /** Arquivos criados/editados (sessão + cadeia de pais). */
   files: 30,
   filesChars: 1000,
@@ -529,19 +526,15 @@ export interface JudgeEnvironment {
  * ser feito; a capturada resume só o que você disse na conversa.
  */
 export function environmentBlock(env: JudgeEnvironment | undefined): string {
-  const L = JUDGE_CONTEXT_LIMITS
-  const clip = (t: string, max: number): string => {
-    const s = t.replace(/\r/g, '').trim()
-    return s.length > max ? `${s.slice(0, max)}… [+${s.length - max} chars]` : s
-  }
+  // inteiras: a sua descrição e a capturada (o tamanho desta é o máximo de tokens do resumidor)
   const parts: string[] = []
   if (env?.user?.trim())
     parts.push(
-      `Descrição do ambiente (usuário) — written by the user about their machines and what may be done there:\n"""\n${clip(env.user, L.environmentChars)}\n"""`
+      `Descrição do ambiente (usuário) — written by the user about their machines and what may be done there:\n"""\n${env.user.replace(/\r/g, '').trim()}\n"""`
     )
   if (env?.captured?.trim())
     parts.push(
-      `Contexto capturado da conversa — summarized by the app from what the user typed (goals, constraints, permissions they gave):\n"""\n${clip(env.captured, L.capturedChars)}\n"""`
+      `Contexto capturado da conversa — summarized by the app from what the user typed (goals, constraints, permissions they gave):\n"""\n${env.captured.replace(/\r/g, '').trim()}\n"""`
     )
   return parts.length ? `${parts.join('\n')}\n` : ''
 }

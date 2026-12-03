@@ -61,8 +61,11 @@ export interface CaptureDeps {
   defaults(): SmartApproveDefaults
   /** Lê-modifica-grava o estado (síncrono) e avisa a UI. */
   save(chatId: string, fn: (st: CapturedContextState | undefined) => CapturedContextState): void
-  /** Chamada ao modelo (padrão: streaming acumulado). */
-  call?(req: BuiltRequest, signal: AbortSignal): Promise<{ content: string; usage?: Usage }>
+  /** Chamada ao modelo (padrão: streaming acumulado). `finishReason` 'length' = cortada pelo máximo. */
+  call?(
+    req: BuiltRequest,
+    signal: AbortSignal
+  ): Promise<{ content: string; usage?: Usage; finishReason?: string }>
   now?(): number
   debounceMs?: number
   judgeWaitMs?: number
@@ -73,11 +76,19 @@ export interface CaptureDeps {
 async function defaultCall(
   req: BuiltRequest,
   signal: AbortSignal
-): Promise<{ content: string; usage?: Usage }> {
+): Promise<{ content: string; usage?: Usage; finishReason?: string }> {
   const acc = newAccumulator()
   await streamChat(req, signal, acc, () => {})
-  return { content: acc.content, ...(acc.usage ? { usage: acc.usage } : {}) }
+  return {
+    content: acc.content,
+    ...(acc.usage ? { usage: acc.usage } : {}),
+    ...(acc.finishReason ? { finishReason: acc.finishReason } : {})
+  }
 }
+
+/** Resposta cortada pelo máximo de tokens (Chat Completions `length`, Messages `max_tokens`). */
+const cutByMaxTokens = (finish: string | undefined): boolean =>
+  finish === 'length' || finish === 'max_tokens'
 
 export class ContextCaptureService {
   private timers = new Map<string, ReturnType<typeof setTimeout>>()
@@ -193,7 +204,7 @@ export class ContextCaptureService {
   /** Edição sua da descrição (principal: sessionId null). */
   setText(chatId: string, sessionId: string | null, text: string): void {
     const now = this.now()
-    const t = text.replace(/\r/g, '').slice(0, CONTEXT_CAPTURE_LIMITS.maxChars * 2)
+    const t = text.replace(/\r/g, '')
     this.d.save(chatId, (st) =>
       withEntry(st, sessionId, nextEntry(entryFor(st, sessionId), t, 'user', now))
     )
@@ -267,6 +278,7 @@ export class ContextCaptureService {
     | null
   > {
     const cfg = effectiveCapture(chat.config.smartApprove, this.d.defaults())
+    const maxTokens = cfg.maxTokens ?? CONTEXT_CAPTURE_LIMITS.defaultMaxTokens
     const providerId = cfg.providerId ?? ''
     const model = cfg.model ?? ''
     const t0 = this.now()
@@ -278,7 +290,7 @@ export class ContextCaptureService {
       model,
       messages,
       cache: cfg.cache !== false,
-      maxTokens: cfg.maxTokens ?? CONTEXT_CAPTURE_LIMITS.defaultMaxTokens,
+      maxTokens,
       temperature: 0,
       thinkingTokens: cfg.thinkingTokens,
       defaultThinkingTokens: SIDE_THINKING.capture,
@@ -292,7 +304,23 @@ export class ContextCaptureService {
     try {
       const r = await (this.d.call ?? defaultCall)(req, AbortSignal.any([signal, timeout.signal]))
       if (signal.aborted) return null
-      return { ok: true, ...r, providerId, model, ms: this.now() - t0 }
+      // cortada pelo máximo de tokens: a descrição viria pela metade → falha (nada é gravado)
+      if (cutByMaxTokens(r.finishReason))
+        return {
+          ok: false,
+          error: `a resposta do resumo passou do máximo de tokens (${maxTokens}) — aumente "Máx. de tokens da resposta" na coleta de contexto ou encurte a descrição`,
+          providerId,
+          model,
+          ms: this.now() - t0
+        }
+      return {
+        ok: true,
+        content: r.content,
+        usage: r.usage,
+        providerId,
+        model,
+        ms: this.now() - t0
+      }
     } catch (e) {
       if (signal.aborted) return null
       return {
@@ -324,7 +352,13 @@ export class ContextCaptureService {
     const current = entry ? entry.text : sub ? capturedTextFor(st, s.id, this.chain(s)) : ''
     const r = await this.callModel(
       chat,
-      buildCaptureMessages(current, texts, sub, this.prompts(chat)),
+      buildCaptureMessages(
+        current,
+        texts,
+        sub,
+        this.prompts(chat),
+        cfg.maxTokens ?? CONTEXT_CAPTURE_LIMITS.defaultMaxTokens
+      ),
       signal
     )
     if (!r || signal.aborted) return // cancelado: nada muda (nem o cursor)
@@ -390,7 +424,13 @@ export class ContextCaptureService {
     if (!chat) return
     const r = await this.callModel(
       chat,
-      buildDeriveMessages(parentText, task, this.prompts(chat)),
+      buildDeriveMessages(
+        parentText,
+        task,
+        this.prompts(chat),
+        effectiveCapture(chat.config.smartApprove, this.d.defaults()).maxTokens ??
+          CONTEXT_CAPTURE_LIMITS.defaultMaxTokens
+      ),
       signal
     )
     if (!r || signal.aborted) return

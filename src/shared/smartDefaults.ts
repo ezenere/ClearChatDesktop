@@ -7,8 +7,6 @@ import type { CapturePrompts, ContextCaptureConfig, SmartApproveDefaults } from 
 export const SMART_DEFAULTS_SETTING = 'smartApproveDefaults'
 
 export const CONTEXT_CAPTURE_LIMITS = {
-  /** Tamanho máximo da descrição capturada. */
-  maxChars: 1200,
   /** Texto do agente (contexto) no total / por mensagem. */
   agentChars: 1500,
   agentPerMessage: 900,
@@ -30,8 +28,6 @@ export const CONTEXT_CAPTURE_LIMITS = {
   timeoutMs: 60_000,
   /** Descrições de subagentes guardadas por chat (as mais antigas saem). */
   maxSessions: 30,
-  /** Tarefa do subagente na derivação sem modelo. */
-  taskChars: 400,
   /** Trava: trecho mínimo (normalizado) copiado do texto do agente para descartar a linha. */
   copyRun: 24
 } as const

@@ -175,6 +175,14 @@ export function CaptureFields({
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1 text-[12px] text-fg/90">
           Máx. de tokens da resposta{' '}
+          <HelpTip label="Máx. de tokens da resposta">
+            <p>
+              É o único limite da descrição capturada: num REWRITE o resumidor devolve a descrição
+              inteira, então ela precisa caber nesse número de tokens. O prompt recebe esse valor (
+              <C>{'{{max_tokens}}'}</C>). Resposta cortada por ele não é gravada (aparece como
+              falha) — aumente o valor ou encurte a descrição.
+            </p>
+          </HelpTip>{' '}
           {!inherited && <span className="text-faint">(vazio = {L.defaultMaxTokens})</span>}
         </span>
         <NumberInput
