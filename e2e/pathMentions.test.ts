@@ -7,6 +7,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  closeQuotedOnSpace,
   activeMentionQuery,
   applyMention,
   codeRanges,
@@ -212,4 +213,27 @@ test('filtro sem `/`: raiz inteira — nome começa > nome contém > caminho > f
   )
   assert.equal(filterMentionIndex(INDEX, 'zzz').length, 0)
   assert.equal(filterMentionIndex(INDEX, 's', 2).length, 2)
+})
+
+test('espaço logo depois da / de uma pasta com aspas abertas fecha a menção; dentro do nome, não', () => {
+  // pasta escolhida no popup: `@"Minha pasta/` com o cursor no fim → o espaço vira `" `
+  const t = 'veja @"Minha pasta/'
+  assert.deepEqual(closeQuotedOnSpace(t, t.length), { insert: '" ', caret: t.length + 2 })
+  // com texto depois (o cursor continua logo depois da barra)
+  const t2 = 'veja @"Minha pasta/ e o resto'
+  assert.deepEqual(closeQuotedOnSpace(t2, 'veja @"Minha pasta/'.length), {
+    insert: '" ',
+    caret: 'veja @"Minha pasta/'.length + 2
+  })
+  // escrevendo o nome com espaço: o espaço é parte dele
+  assert.equal(closeQuotedOnSpace('veja @"meu arq', 'veja @"meu arq'.length), null)
+  assert.equal(closeQuotedOnSpace('@"Minha pasta/arq', '@"Minha pasta/arq'.length), null)
+  // dentro de aspas já fechadas (editando o nome por dentro)
+  const t3 = '@"Minha pasta/" depois'
+  assert.equal(closeQuotedOnSpace(t3, '@"Minha pasta/'.length), null)
+  // sem aspas (o espaço já encerra) ou fora de menção
+  assert.equal(closeQuotedOnSpace('@src/', 5), null)
+  assert.equal(closeQuotedOnSpace('texto qualquer/', 15), null)
+  // dentro de código não é menção
+  assert.equal(closeQuotedOnSpace('`@"a b/', 7), null)
 })

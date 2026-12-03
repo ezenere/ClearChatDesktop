@@ -478,6 +478,22 @@ async function main(): Promise<void> {
       await waitFor(async () => (await chip.count()) === 2, 3000, 'dois chips')
       assert.equal((await chip.nth(1).textContent())?.trim(), 'docs com espaço/guia.md')
       await shot('07c-composer-dois-chips')
+      // pasta com espaço + Espaço logo depois da barra: fecha as aspas e a menção termina
+      await composer().pressSequentially('e @docs')
+      await composer().press('Tab')
+      assert.ok(
+        (await composer().inputValue()).endsWith(' e @"docs com espaço/'),
+        await composer().inputValue()
+      )
+      await composer().press('Space')
+      assert.ok(
+        (await composer().inputValue()).endsWith(' e @"docs com espaço/" '),
+        `espaço devia fechar as aspas: ${JSON.stringify(await composer().inputValue())}`
+      )
+      await popup.waitFor({ state: 'detached' })
+      await waitFor(async () => (await chip.count()) === 3, 3000, 'três chips')
+      assert.equal((await chip.nth(2).textContent())?.trim(), 'docs com espaço/')
+      await shot('07d-composer-pasta-fechada')
       await composer().pressSequentially('@READ')
       await popup.waitFor()
       await composer().press('Escape')

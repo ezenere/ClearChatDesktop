@@ -218,6 +218,25 @@ export function activeMentionQuery(text: string, caret: number): MentionQuery | 
 }
 
 /**
+ * Espaço digitado numa menção com aspas AINDA ABERTAS logo depois da `/` de uma pasta
+ * (`@"Minha pasta/|`): fecha as aspas antes do espaço — `@"Minha pasta/" `. Nome começando com
+ * espaço é raro demais para valer o espaço ali (quem precisar usa o seletor de arquivos). Escrevendo
+ * DENTRO do nome (`@"meu arq|`, ou entre aspas já fechadas) o espaço é parte do nome → null.
+ * Devolve o trecho a inserir no cursor (no lugar do espaço) e o cursor depois dele.
+ */
+export function closeQuotedOnSpace(
+  text: string,
+  caret: number
+): { insert: string; caret: number } | null {
+  const q = activeMentionQuery(text, caret)
+  if (!q || !q.quoted) return null
+  // aspas já fechadas depois do cursor: está editando o nome por dentro
+  if (q.end !== caret || text[caret] === '"') return null
+  if (!q.query.endsWith('/')) return null
+  return { insert: '" ', caret: caret + 2 }
+}
+
+/**
  * Aceita um item do popup: troca o token em digitação por `@caminho` (aspas quando preciso).
  * Pasta → `@pasta/` sem espaço (o popup continua, listando a pasta; com aspas, elas ficam abertas
  * para continuar digitando); arquivo → token completo + um espaço. Devolve o texto e o cursor.

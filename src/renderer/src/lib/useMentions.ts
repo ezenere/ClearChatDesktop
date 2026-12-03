@@ -9,6 +9,7 @@ import type { ChatHostInfo } from '@shared/sync'
 import {
   activeMentionQuery,
   applyMention,
+  closeQuotedOnSpace,
   filterMentionIndex,
   type MentionCandidate,
   type MentionQuery
@@ -171,6 +172,25 @@ export function useMentions(opts: {
   )
 
   const onKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): boolean => {
+    // espaço logo depois da `/` de uma pasta com aspas abertas: fecha a menção (com o popup aberto
+    // ou dispensado pelo Esc)
+    if (
+      e.key === ' ' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      !e.nativeEvent.isComposing &&
+      enabled &&
+      caret !== null
+    ) {
+      const r = closeQuotedOnSpace(text, caret)
+      if (r) {
+        e.preventDefault()
+        applyRef.current({ start: caret, end: caret, insert: r.insert, caret: r.caret })
+        setCaret(r.caret)
+        return true
+      }
+    }
     if (!open || e.nativeEvent.isComposing) return false
     if (e.key === 'Escape') {
       e.preventDefault()
