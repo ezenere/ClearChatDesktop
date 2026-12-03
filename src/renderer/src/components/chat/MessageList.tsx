@@ -1796,8 +1796,26 @@ export function MessageList({
    * que falta e encolhe conforme a rolagem/o conteúdo voltam a cobrir a tela (trimSpacer).
    */
   const spacer = useRef<HTMLDivElement>(null)
+  /**
+   * Espaço reservado para a resposta ao que você mandou: preso à MENSAGEM (até uma tela abaixo do
+   * topo dela), não à sua posição — encolhe só conforme a resposta o ocupa. Rolar para cima não o
+   * apara, e o conteúdo encolhendo (raciocínio recolhendo) não faz o navegador puxar a tela.
+   */
+  const sendReserve = useRef<{ id: string; delta: number } | null>(null)
   const trimSpacer = useCallback((): void => {
     const el = scroller.current
+    const r = sendReserve.current
+    const row = r && el ? el.querySelector<HTMLElement>(`[data-row="${CSS.escape(r.id)}"]`) : null
+    if (r && el && row && spacer.current) {
+      const sp = spacer.current
+      const contentEnd = el.scrollHeight - sp.offsetHeight
+      const want = Math.max(
+        0,
+        Math.ceil(offsetIn(row, el) + r.delta + el.clientHeight - contentEnd)
+      )
+      if (want !== sp.offsetHeight) sp.style.height = want ? `${want}px` : ''
+      return
+    }
     const sp = spacer.current
     if (!el || !sp) return
     const h = sp.offsetHeight
@@ -1807,6 +1825,7 @@ export function MessageList({
   }, [])
   const onSelectBranch = useCallback(
     (id: string): void => {
+      sendReserve.current = null
       const group = branchGroup(tree, id)
       const el = scroller.current?.querySelector<HTMLElement>(
         `[data-branch-group="${CSS.escape(group)}"]`
@@ -1851,6 +1870,7 @@ export function MessageList({
   }, [messages])
   // outra sessão: sem espaço extra
   useLayoutEffect(() => {
+    sendReserve.current = null
     if (spacer.current) spacer.current.style.height = ''
   }, [sessionId])
 
@@ -2006,8 +2026,17 @@ export function MessageList({
   const inner = useRef<HTMLDivElement>(null)
   const [atBottom, setAtBottom] = useState(true)
   const lastTop = useRef(0)
-  /** Envio feito nesta tela: a mensagem e o deslocamento do topo dela onde a tela ficou. */
+  /**
+   * Envio feito nesta tela: a mensagem e o deslocamento do topo dela onde a tela ficou. Vale até a
+   * 1ª rolagem SUA (qualquer direção): daí em diante a tela é sua.
+   */
   const sendAnchor = useRef<{ id: string; delta: number } | null>(null)
+  /** Animação da tela subindo até a mensagem enviada (o acompanhamento espera ela acabar). */
+  const sendAnim = useRef<number | null>(null)
+  const stopSendAnim = useCallback((): void => {
+    if (sendAnim.current !== null) cancelAnimationFrame(sendAnim.current)
+    sendAnim.current = null
+  }, [])
   /** O que o acompanhamento precisa do render atual (o ResizeObserver lê). */
   const live = useRef<{ rows: StoredMessage[]; draft: StreamDraft | null; attached: boolean }>({
     rows: [],
@@ -2017,12 +2046,17 @@ export function MessageList({
   useLayoutEffect(() => {
     live.current = { rows, draft, attached: view.attached }
   })
+  /** No fim de verdade do conteúdo (sem o espaço reservado para a resposta). */
+  const atRealBottom = useCallback((el: HTMLElement): boolean => {
+    const sp = spacer.current?.offsetHeight ?? 0
+    return el.scrollHeight - sp - el.scrollTop - el.clientHeight < 60
+  }, [])
   const syncBottom = useCallback((): void => {
     const el = scroller.current
     if (!el) return
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60 && live.current.attached
+    const bottom = atRealBottom(el) && live.current.attached
     setAtBottom((b) => (b === bottom ? b : bottom))
-  }, [])
+  }, [atRealBottom])
   /**
    * Até onde o acompanhamento pode descer com o último bloco sendo texto (null = sem limite).
    * `send` = a referência é a mensagem que você mandou (a tela fica exatamente ali).
@@ -2072,16 +2106,17 @@ export function MessageList({
   }, [])
   const follow = useCallback((): void => {
     const el = scroller.current
-    if (!el || !pinned.current) return
+    // a animação do envio está levando a tela (ela recalcula o alvo a cada quadro)
+    if (!el || !pinned.current || sendAnim.current !== null) return
     const sp = spacer.current
     const hold = holdTop(el)
     if (hold?.send) {
       // a mensagem enviada fica onde foi posta: se o fim encolheu (o composer diminuiu depois do
-      // Enter), o espaço reservado cresce de volta — antes da pintura, sem tremer
+      // Enter), o espaço reservado cresce de volta — antes da pintura, sem tremer. Só desce.
       const maxTop = el.scrollHeight - el.clientHeight
       if (sp && hold.top > maxTop + 0.5)
         sp.style.height = `${sp.offsetHeight + Math.ceil(hold.top - maxTop)}px`
-      if (Math.abs(el.scrollTop - hold.top) > 0.5) {
+      if (hold.top > el.scrollTop + 0.5) {
         el.scrollTop = hold.top
         lastTop.current = el.scrollTop
       }
@@ -2134,12 +2169,44 @@ export function MessageList({
     stickyState.sid === sessionId ? stickyState : { label: '', show: false, sid: sessionId }
   const userScrollAt = useRef(0)
   const dragging = useRef(false)
+  const touching = useRef(false)
+  /** Último gesto seu com direção (roda/teclas) — prende de novo só descendo até o fim. */
+  const lastGesture = useRef<{ dir: 'up' | 'down'; at: number } | null>(null)
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(() => {
     const el = scroller.current
     if (!el) return
     const mark = (): void => {
       userScrollAt.current = Date.now()
+    }
+    /**
+     * Gesto SEU com direção (roda, teclas): a âncora do envio acaba (a tela é sua) e, para cima,
+     * o acompanhamento solta na hora — antes da rolagem acontecer.
+     */
+    const gesture = (dir: 'up' | 'down' | null): void => {
+      mark()
+      if (!dir) return
+      lastGesture.current = { dir, at: Date.now() }
+      sendAnchor.current = null
+      stopSendAnim()
+      if (dir === 'up') pinned.current = false
+    }
+    const wheel = (e: WheelEvent): void =>
+      gesture(e.deltaY < 0 ? 'up' : e.deltaY > 0 ? 'down' : null)
+    const key = (e: KeyboardEvent): void =>
+      gesture(
+        ['PageUp', 'ArrowUp', 'Home'].includes(e.key)
+          ? 'up'
+          : ['PageDown', 'ArrowDown', 'End', ' '].includes(e.key)
+            ? 'down'
+            : null
+      )
+    const touchStart = (): void => {
+      touching.current = true
+      mark()
+    }
+    const touchEnd = (): void => {
+      touching.current = false
     }
     const down = (): void => {
       dragging.current = true
@@ -2148,20 +2215,29 @@ export function MessageList({
     const up = (): void => {
       dragging.current = false
     }
-    el.addEventListener('wheel', mark, { passive: true })
+    el.addEventListener('wheel', wheel, { passive: true })
+    el.addEventListener('touchstart', touchStart, { passive: true })
     el.addEventListener('touchmove', mark, { passive: true })
-    el.addEventListener('keydown', mark)
+    window.addEventListener('touchend', touchEnd)
+    el.addEventListener('keydown', key)
     el.addEventListener('pointerdown', down)
     window.addEventListener('pointerup', up)
     return () => {
-      el.removeEventListener('wheel', mark)
+      el.removeEventListener('wheel', wheel)
+      el.removeEventListener('touchstart', touchStart)
       el.removeEventListener('touchmove', mark)
-      el.removeEventListener('keydown', mark)
+      window.removeEventListener('touchend', touchEnd)
+      el.removeEventListener('keydown', key)
       el.removeEventListener('pointerdown', down)
       window.removeEventListener('pointerup', up)
       if (hideTimer.current) clearTimeout(hideTimer.current)
     }
-  }, [])
+  }, [stopSendAnim])
+  /** Houve um gesto seu PARA BAIXO há pouco (roda/teclas) — a rolagem que chegou ao fim é sua. */
+  const recentDown = useCallback(
+    (): boolean => lastGesture.current?.dir === 'down' && Date.now() - lastGesture.current.at < 500,
+    []
+  )
   const STICKY_BAND = 40
   const updateSticky = useCallback((): void => {
     const el = scroller.current
@@ -2227,15 +2303,24 @@ export function MessageList({
   const onScroll = (): void => {
     const el = scroller.current
     if (!el) return
-    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60
-    // Só desfixa do fim quando o usuário rola para CIMA: o scroll-anchoring do navegador também
-    // dispara `scroll` (descendo um pouco) quando o conteúdo cresce, antes do ResizeObserver.
-    // Janela solta do fim (lendo lá atrás): nunca fixa — o "fim" do que está montado não é o fim.
-    const up = el.scrollTop < lastTop.current - 1
+    // "fim" = o fim do conteúdo, sem o espaço reservado para a resposta (com ele, rolar um pouco
+    // para cima já parecia "no fim" e o acompanhamento puxava a tela de volta)
+    const bottom = atRealBottom(el)
+    const delta = el.scrollTop - lastTop.current
     lastTop.current = el.scrollTop
+    // Só gesto SEU solta ou prende o acompanhamento: roda/teclas pela direção do próprio gesto
+    // (soltar para cima já aconteceu no gesto), barra e toque pela direção da rolagem. As rolagens
+    // que o navegador faz sozinho (conteúdo mudando, o composer encolhendo) não contam.
+    const hand = dragging.current || touching.current
+    if (hand && Math.abs(delta) > 1) {
+      // você mexeu: a âncora do envio (e a animação dele) acaba — a tela é sua
+      sendAnchor.current = null
+      stopSendAnim()
+    }
+    // Janela solta do fim (lendo lá atrás): nunca fixa — o "fim" do que está montado não é o fim.
     if (!view.attached) pinned.current = false
-    else if (bottom) pinned.current = true
-    else if (up) pinned.current = false
+    else if (hand && delta < -1) pinned.current = false
+    else if (bottom && delta > 1 && (hand || recentDown())) pinned.current = true
     const reallyBottom = bottom && view.attached
     if (reallyBottom !== atBottom) setAtBottom(reallyBottom)
     trimSpacer()
@@ -2274,22 +2359,56 @@ export function MessageList({
     const h = row.offsetHeight
     const delta = h > el.clientHeight * 0.5 ? h - el.clientHeight * 0.5 : -HOLD_MARGIN
     sendAnchor.current = { id: sendJump.id, delta }
-    const target = Math.max(0, offsetIn(row, el) + delta)
+    sendReserve.current = { id: sendJump.id, delta }
     const sp = spacer.current
-    if (sp) {
-      const contentEnd = el.scrollHeight - sp.offsetHeight
-      const need = Math.ceil(target + el.clientHeight - contentEnd)
-      sp.style.height = need > 0 ? `${need}px` : ''
+    /** Alvo agora (o topo da mensagem muda se o conteúdo muda) e o espaço que o garante. */
+    const targetNow = (): number => {
+      const target = Math.max(0, offsetIn(row, el) + delta)
+      if (sp) {
+        const contentEnd = el.scrollHeight - sp.offsetHeight
+        const need = Math.ceil(target + el.clientHeight - contentEnd)
+        if (need > sp.offsetHeight) sp.style.height = `${need}px`
+      }
+      return target
     }
-    el.scrollTop = target
-    lastTop.current = el.scrollTop
-    syncBottom()
-  }, [sendJump, sessionId, syncBottom])
+    // a mensagem SOBE até o topo (animação curta, desacelerando) em vez de um salto seco
+    stopSendAnim()
+    const from = el.scrollTop
+    const first = targetNow()
+    if (Math.abs(first - from) < 4) {
+      el.scrollTop = first
+      lastTop.current = el.scrollTop
+      syncBottom()
+      return
+    }
+    const t0 = performance.now()
+    const MS = 360
+    const frame = (now: number): void => {
+      const p = Math.min(1, (now - t0) / MS)
+      const ease = 1 - Math.pow(1 - p, 3)
+      const to = targetNow()
+      el.scrollTop = from + (to - from) * ease
+      lastTop.current = el.scrollTop
+      if (p < 1 && sendAnim.current !== null) {
+        sendAnim.current = requestAnimationFrame(frame)
+        return
+      }
+      sendAnim.current = null
+      follow()
+      syncBottom()
+    }
+    sendAnim.current = requestAnimationFrame(frame)
+    return stopSendAnim
+  }, [sendJump, sessionId, syncBottom, follow, stopSendAnim])
   const goToEnd = (): void => {
     const el = scroller.current
     if (!el) return
+    sendAnchor.current = null
+    stopSendAnim()
     if (view.attached) {
-      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+      pinned.current = true
+      const sp = spacer.current?.offsetHeight ?? 0
+      el.scrollTo({ top: el.scrollHeight - sp - el.clientHeight, behavior: 'smooth' })
       return
     }
     // janela lá atrás: remonta a última página e cola no fim

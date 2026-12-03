@@ -81,9 +81,16 @@ async function chatTurn(res: ServerResponse, body: any): Promise<void> {
     return
   }
   await sleep(pause * 2)
-  // "longo"/"toollongo": ~50 parágrafos (bem mais que a tela), em pedaços
+  // "pensa": raciocínio aberto (várias linhas) antes do texto — ao começar a resposta ele recolhe
+  // e o conteúdo ENCOLHE (era aí que a tela era puxada de volta depois de você rolar para cima)
+  if (cmd === 'pensa')
+    for (let i = 1; i <= 14; i++) {
+      await sleep(pause)
+      res.write(chunk({ role: 'assistant', reasoning: `Linha ${i} do raciocínio sobre ${id}.\n` }))
+    }
+  // "longo"/"toollongo"/"pensa": ~50 parágrafos (bem mais que a tela), em pedaços
   const words =
-    cmd === 'longo' || cmd === 'toollongo'
+    cmd === 'longo' || cmd === 'toollongo' || cmd === 'pensa'
       ? [
           `inicio${id}`,
           ...Array.from(
@@ -356,23 +363,39 @@ async function main(): Promise<void> {
       return w.__tops as number[]
     })
 
-  await step('enviar: a mensagem vai para o topo (mesmo com a tela rolada para cima)', async () => {
-    pause = 40
-    await page.evaluate(() => {
-      const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
-      sc.scrollTop = 0
-    })
-    await sleep(200)
-    await composer().click()
-    await composer().fill('longo t3')
-    await composer().press('Enter')
-    const atSend = await rowTopOf('longo t3')
-    await page.getByText('iniciot3').first().waitFor({ timeout: 8000 })
-    const top = await rowTopOf('longo t3')
-    console.log('   (logo após o Enter:', atSend, '· com o 1º texto:', top, ')')
-    assert(top !== null && top >= 0 && top < 60, `a mensagem enviada não foi para o topo (${top})`)
-    return `topo da mensagem: ${top?.toFixed(0)}px`
-  })
+  await step(
+    'enviar: a mensagem SOBE até o topo (animação, não salto), mesmo com a tela rolada para cima',
+    async () => {
+      pause = 40
+      await page.evaluate(() => {
+        const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+        // rolagem SUA (a lista só solta o acompanhamento com roda/toque/teclado/barra)
+        sc.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))
+        sc.scrollTop = 0
+      })
+      await sleep(200)
+      await composer().click()
+      await composer().fill('longo t3')
+      await recordScroll()
+      await composer().press('Enter')
+      await sleep(600)
+      const tops = await stopScroll()
+      // quadros com posições intermediárias entre o início e o fim da subida
+      const first = tops[0]
+      const last = tops[tops.length - 1]
+      const between = new Set(
+        tops.filter((t) => t > Math.min(first, last) + 2 && t < Math.max(first, last) - 2)
+      ).size
+      assert(between >= 3, `subida sem animação (${between} posições intermediárias)`)
+      await page.getByText('iniciot3').first().waitFor({ timeout: 8000 })
+      const top = await rowTopOf('longo t3')
+      assert(
+        top !== null && top >= 0 && top < 60,
+        `a mensagem enviada não foi para o topo (${top})`
+      )
+      return `topo da mensagem: ${top?.toFixed(0)}px; ${between} posições intermediárias na subida`
+    }
+  )
 
   await step(
     'resposta longa só em texto: a tela não se mexe (a mensagem fica no topo)',
@@ -432,6 +455,72 @@ async function main(): Promise<void> {
     }
   )
 
+  await step(
+    'depois de enviar, rolar para cima: nada puxa a tela de volta até o fim da resposta',
+    async () => {
+      pause = 60
+      await composer().click()
+      await composer().fill('pensa t5')
+      await composer().press('Enter')
+      await sleep(550) // a subida termina; o raciocínio está chegando
+      // você rola 400px para cima (a roda do Playwright não rola nesta janela sem foco: evento de
+      // roda + rolagem, como a roda de verdade)
+      const moveUp = await page.evaluate(() => {
+        const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+        const from = sc.scrollTop
+        sc.dispatchEvent(new WheelEvent('wheel', { deltaY: -400, bubbles: true }))
+        sc.scrollTop = from - 400
+        return from - sc.scrollTop
+      })
+      assert(moveUp > 300, `não rolou para cima (${moveUp}px)`)
+      await recordScroll()
+      await waitFor(() => sessionIdle(chats.a), 'fim do turno t5')
+      await sleep(300)
+      const tops = await stopScroll()
+      const moved = Math.max(...tops) - Math.min(...tops)
+      const changes = tops
+        .map((t, i) => (i && t !== tops[i - 1] ? `#${i}:${tops[i - 1]}→${t}` : ''))
+        .filter(Boolean)
+      assert(
+        moved <= 2,
+        `a tela foi puxada ${moved}px depois de você rolar para cima (${changes.join(' ')})`
+      )
+      return `variação do scroll durante a resposta: ${moved}px (${tops.length} quadros)`
+    }
+  )
+
+  await step(
+    'rolar para cima e voltar até o fim: o acompanhamento volta (segue a tool, para no texto)',
+    async () => {
+      pause = 60
+      await composer().click()
+      await composer().fill('toollongo t6')
+      await composer().press('Enter')
+      await sleep(450) // a subida termina; a tool ainda não chegou
+      const roll = (dy: number): Promise<number> =>
+        page.evaluate((d) => {
+          const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+          const from = sc.scrollTop
+          sc.dispatchEvent(new WheelEvent('wheel', { deltaY: d, bubbles: true }))
+          sc.scrollTop = from + d
+          return sc.scrollTop - from
+        }, dy)
+      const up = await roll(-400)
+      assert(up < -300, `não rolou para cima (${up}px)`)
+      await sleep(80)
+      const down = await roll(400)
+      assert(down > 300, `não voltou para baixo (${down}px)`)
+      await waitFor(() => sessionIdle(chats.a), 'fim do turno t6')
+      await sleep(300)
+      const text = await rowTopOf('iniciot6')
+      assert(
+        text !== null && Math.abs(text - 20) <= 6,
+        `de volta ao fim, o texto devia parar no topo (~20px), está em ${text}`
+      )
+      return `topo do texto: ${text?.toFixed(0)}px`
+    }
+  )
+
   await step(`janela: ${SEED_TURNS} turnos → abrir monta só as últimas 40`, async () => {
     pause = 0
     const c = await api<any>('chats.get', chats.b)
@@ -456,6 +545,8 @@ async function main(): Promise<void> {
       // a mensagem do topo da tela antes de rolar
       const before = await page.evaluate(() => {
         const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+        // rolagem SUA (a lista só solta o acompanhamento com roda/toque/teclado/barra)
+        sc.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }))
         sc.scrollTop = 0
         const top = sc.getBoundingClientRect().top
         const row = [...sc.querySelectorAll<HTMLElement>('[data-row]')].find(
