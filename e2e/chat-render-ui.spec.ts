@@ -57,8 +57,10 @@ async function chatTurn(res: ServerResponse, body: any): Promise<void> {
   res.writeHead(200, { 'Content-Type': 'text/event-stream' })
   const chunk = (delta: any, finish?: string): string =>
     `data: ${JSON.stringify({ id: 'gen', object: 'chat.completion.chunk', model: body.model, choices: [{ index: 0, delta, ...(finish ? { finish_reason: finish } : {}) }] })}\n\n`
-  // "tool <id>": primeiro uma chamada de list_dir (depois de uma pausa: os pontos aparecem)
-  if (textOf(lastUser?.content).startsWith('tool ') && last?.role === 'user') {
+  const cmd = textOf(lastUser?.content).trim().split(/\s+/)[0]
+  // "tool <id>" / "toollongo <id>": primeiro uma chamada de list_dir (depois de uma pausa: os pontos
+  // aparecem); depois o texto
+  if ((cmd === 'tool' || cmd === 'toollongo') && last?.role === 'user') {
     await sleep(pause * 3)
     res.write(
       chunk({
@@ -79,7 +81,18 @@ async function chatTurn(res: ServerResponse, body: any): Promise<void> {
     return
   }
   await sleep(pause * 2)
-  const words = [`resposta`, `${id}`, `com`, `vários`, `pedaços`, `fim${id}`]
+  // "longo"/"toollongo": ~50 parágrafos (bem mais que a tela), em pedaços
+  const words =
+    cmd === 'longo' || cmd === 'toollongo'
+      ? [
+          `inicio${id}`,
+          ...Array.from(
+            { length: 50 },
+            (_, i) => `\n\nParágrafo ${i + 1} da resposta ${id}, com algumas palavras.`
+          ),
+          `\n\nfim${id}`
+        ]
+      : [`resposta`, `${id}`, `com`, `vários`, `pedaços`, `fim${id}`]
   for (let i = 0; i < words.length; i++) {
     if (pause) await sleep(pause)
     res.write(chunk({ role: 'assistant', content: `${i ? ' ' : ''}${words[i]}` }))
@@ -314,6 +327,110 @@ async function main(): Promise<void> {
     await shot('pensando-fim')
     return `checagens: ${st.checks}`
   })
+
+  /** Posição do topo da linha da mensagem `text` relativa ao topo da área de rolagem. */
+  const rowTopOf = (text: string): Promise<number | null> =>
+    page.evaluate((t) => {
+      const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+      const row = [...sc.querySelectorAll<HTMLElement>('[data-row]')].find((r) =>
+        r.innerText.includes(t)
+      )
+      return row ? row.getBoundingClientRect().top - sc.getBoundingClientRect().top : null
+    }, text)
+  /** Registra o scrollTop a cada quadro até `stopScroll()`. */
+  const recordScroll = (): Promise<void> =>
+    page.evaluate(() => {
+      const w = window as any
+      const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+      w.__tops = [] as number[]
+      const f = (): void => {
+        w.__tops.push(Math.round(sc.scrollTop))
+        w.__sraf = requestAnimationFrame(f)
+      }
+      f()
+    })
+  const stopScroll = (): Promise<number[]> =>
+    page.evaluate(() => {
+      const w = window as any
+      cancelAnimationFrame(w.__sraf)
+      return w.__tops as number[]
+    })
+
+  await step('enviar: a mensagem vai para o topo (mesmo com a tela rolada para cima)', async () => {
+    pause = 40
+    await page.evaluate(() => {
+      const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+      sc.scrollTop = 0
+    })
+    await sleep(200)
+    await composer().click()
+    await composer().fill('longo t3')
+    await composer().press('Enter')
+    const atSend = await rowTopOf('longo t3')
+    await page.getByText('iniciot3').first().waitFor({ timeout: 8000 })
+    const top = await rowTopOf('longo t3')
+    console.log('   (logo após o Enter:', atSend, '· com o 1º texto:', top, ')')
+    assert(top !== null && top >= 0 && top < 60, `a mensagem enviada não foi para o topo (${top})`)
+    return `topo da mensagem: ${top?.toFixed(0)}px`
+  })
+
+  await step(
+    'resposta longa só em texto: a tela não se mexe (a mensagem fica no topo)',
+    async () => {
+      await recordScroll()
+      await waitFor(() => sessionIdle(chats.a), 'fim do turno longo')
+      await sleep(300)
+      const tops = await stopScroll()
+      const moved = Math.max(...tops) - Math.min(...tops)
+      const changes = tops
+        .map((t, i) => (i && t !== tops[i - 1] ? `#${i}:${tops[i - 1]}→${t}` : ''))
+        .filter(Boolean)
+      assert(
+        moved <= 2,
+        `a tela andou ${moved}px durante a resposta em texto (${tops.length} quadros; ${changes.join(' ')})`
+      )
+      const top = await rowTopOf('longo t3')
+      assert(top !== null && top < 60, `a mensagem saiu do topo (${top})`)
+      const below = await page.evaluate(() => {
+        const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+        return sc.scrollHeight - sc.scrollTop - sc.clientHeight
+      })
+      assert(below > 200, `a resposta longa devia continuar abaixo da tela (${below}px)`)
+      await shot('texto-longo-parado')
+      return `variação do scroll: ${moved}px; resposta abaixo da tela: ${below}px`
+    }
+  )
+
+  await step(
+    'tool e depois texto longo: segue a tool e para quando o texto chega ao topo',
+    async () => {
+      await send(chats.a, 'toollongo t4')
+      await sleep(300)
+      const pos = await page.evaluate(() => {
+        const sc = document.querySelector('[data-testid="chat-scroller"]') as HTMLElement
+        const row = [...sc.querySelectorAll<HTMLElement>('[data-row]')].find((r) =>
+          r.innerText.includes('iniciot4')
+        )
+        const tool = [...sc.querySelectorAll<HTMLElement>('[data-row]')].find((r) =>
+          r.innerText.includes('Listar pasta')
+        )
+        const base = sc.getBoundingClientRect().top
+        return {
+          text: row ? row.getBoundingClientRect().top - base : null,
+          tool: tool ? tool.getBoundingClientRect().top - base : null,
+          below: sc.scrollHeight - sc.scrollTop - sc.clientHeight
+        }
+      })
+      assert(pos.text !== null, 'o texto da resposta está montado')
+      assert(
+        Math.abs(pos.text - 20) <= 6,
+        `o texto devia parar no topo (~20px), está em ${pos.text}`
+      )
+      assert(pos.below > 200, `o resto do texto continua abaixo (${pos.below}px)`)
+      await shot('tool-texto-topo')
+      return `topo do texto: ${pos.text?.toFixed(0)}px; card da tool: ${pos.tool?.toFixed(0)}px`
+    }
+  )
 
   await step(`janela: ${SEED_TURNS} turnos → abrir monta só as últimas 40`, async () => {
     pause = 0

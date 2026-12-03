@@ -1666,6 +1666,11 @@ const FRESH_MAX = 500
 export function takeFresh(id: string): boolean {
   return freshMessages.delete(id)
 }
+/** Mensagens que chegaram por evento (não pela carga da conversa): "você acabou de mandar". */
+const arrivedMessages = new Set<string>()
+export function arrivedLive(id: string): boolean {
+  return arrivedMessages.has(id)
+}
 
 function releaseHeldDraft(sessionId: string): boolean {
   const t = heldDrafts.get(sessionId)
@@ -1776,6 +1781,13 @@ function applyEvent(e: AgentEvent): void {
         // a resposta gravada substitui o rascunho segurado no MESMO render (sem piscar)
         const fromDraft =
           e.type === 'message-added' && m.role === 'assistant' && releaseHeldDraft(sid)
+        if (e.type === 'message-added') {
+          arrivedMessages.add(e.message.id)
+          for (const old of arrivedMessages) {
+            if (arrivedMessages.size <= FRESH_MAX) break
+            arrivedMessages.delete(old)
+          }
+        }
         if (e.type === 'message-added' && !fromDraft) {
           freshMessages.add(e.message.id)
           // mensagens de sessões que não estão na tela nunca são consumidas: guarda só as recentes

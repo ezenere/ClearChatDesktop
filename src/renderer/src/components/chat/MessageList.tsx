@@ -52,6 +52,7 @@ import {
   type ReactNode
 } from 'react'
 import type { ApprovalRequest, Session, StoredMessage, StreamDraft } from '@shared/types'
+import { isTypedUserMessage } from '@shared/smartApproveContext'
 import { api } from '../../lib/api'
 import {
   cn,
@@ -66,6 +67,7 @@ import {
   isBusy,
   selectMessages,
   selectRuns,
+  arrivedLive,
   takeFresh,
   useStore,
   type CompactionState,
@@ -1633,7 +1635,7 @@ const DraftView = memo(function DraftView({
   const thinking = !!draft.reasoning || draft.reasoningStartedAt != null
   const live = !draft.content && !draft.toolCalls.length && draft.reasoningEndedAt == null
   return (
-    <div className="py-2">
+    <div className="py-2" data-draft>
       {thinking && (
         <Reasoning
           text={draft.reasoning}
@@ -1711,6 +1713,15 @@ function Thinking({ visible }: { visible: boolean }): React.JSX.Element {
 }
 
 // ---------- Lista ----------
+
+/** Margem do topo quando o acompanhamento para num bloco de texto / na mensagem enviada. */
+const HOLD_MARGIN = 20
+
+/** Índice da última mensagem que você digitou no caminho (-1 = nenhuma). */
+function lastTypedIndex(rows: StoredMessage[]): number {
+  for (let i = rows.length - 1; i >= 0; i--) if (isTypedUserMessage(rows[i])) return i
+  return -1
+}
 
 /**
  * Posição de `node` no conteúdo do `scroller` (soma de offsetTop; não depende da rolagem nem de
@@ -1953,35 +1964,137 @@ export function MessageList({
   // compactadas ocultas não entram na lista de linhas
   const hidden = showOld ? 0 : oldMsgs.length
   const rows = hidden ? activeMsgs : messages
-  const [winState, setWinState] = useState<{
-    sid: string
-    w: MsgWindow
-    /** Última mensagem do caminho quando a janela foi feita. */
-    tail?: string
-  } | null>(null)
-  const lastRow = rows[rows.length - 1]
-  // mensagem nova DIGITADA por você com a janela lá atrás: volta para o fim (janela inicial)
-  const lastIsTyped =
-    !!lastRow && lastRow.message.role === 'user' && !lastRow.meta.synthetic && !lastRow.meta.kind
-  const sentAway =
-    !!winState &&
-    winState.w.end !== null &&
-    lastIsTyped &&
-    winState.tail !== undefined &&
-    winState.tail !== lastRow.id
-  // grava a troca já (ajuste de estado no render): a resposta que vem depois não desfaz
-  if (sentAway)
-    setWinState({ sid: sessionId, w: initialWindow(rows.length, hidden), tail: lastRow.id })
+  const [winState, setWinState] = useState<{ sid: string; w: MsgWindow } | null>(null)
+  // ---- você mandou uma mensagem: ela vai para o topo da tela com espaço para a resposta ----
+  // (a mensagem digitada mais recente do caminho mudou para uma que CHEGOU agora — trocar de versão
+  // ou abrir a conversa não conta)
+  const lastTypedIdx = lastTypedIndex(rows)
+  const lastTyped = lastTypedIdx >= 0 ? rows[lastTypedIdx] : undefined
+  const [seenTyped, setSeenTyped] = useState<{ sid: string; id: string | null } | null>(null)
+  const [sendJump, setSendJump] = useState<{ sid: string; id: string } | null>(null)
+  if (loaded && seenTyped?.sid !== sessionId)
+    setSeenTyped({ sid: sessionId, id: lastTyped?.id ?? null })
+  const justSent =
+    loaded &&
+    seenTyped?.sid === sessionId &&
+    !!lastTyped &&
+    lastTyped.id !== seenTyped.id &&
+    lastTypedIdx >= rows.length - 3 &&
+    arrivedLive(lastTyped.id)
+  // ajuste de estado no render: registra o envio e, com a janela lá atrás, volta à última página
+  if (justSent) {
+    setSeenTyped({ sid: sessionId, id: lastTyped.id })
+    setSendJump({ sid: sessionId, id: lastTyped.id })
+    if (winState?.sid === sessionId && winState.w.end !== null)
+      setWinState({ sid: sessionId, w: initialWindow(rows.length, hidden) })
+  }
   const win =
-    winState?.sid === sessionId && !sentAway ? winState.w : initialWindow(rows.length, hidden)
+    winState?.sid === sessionId && !(justSent && winState.w.end !== null)
+      ? winState.w
+      : initialWindow(rows.length, hidden)
   const view = resolveWindow(win, rows.length, hidden)
-  const setWin = (w: MsgWindow): void => setWinState({ sid: sessionId, w, tail: lastRow?.id })
+  const setWin = (w: MsgWindow): void => setWinState({ sid: sessionId, w })
   /** Mensagem do topo da tela antes de trocar a janela: depois da troca ela fica no mesmo lugar. */
   const winAnchor = useRef<{ id: string; top: number } | null>(null)
 
   // ---- auto-scroll ----
+  // Preso ao fim (`pinned`), o conteúdo crescendo leva a tela junto — pela regra do ÚLTIMO BLOCO da
+  // resposta: tool, cartão, pontos → segue o fim; TEXTO (escrevendo ou já pronto) → segue só até o
+  // começo dele chegar ao topo e para ali. Se o texto é a 1ª coisa da resposta ao que você acabou de
+  // mandar, a referência é a sua mensagem (a tela não se mexe: a resposta ocupa o espaço reservado).
+  // Texto depois de uma tool é um bloco novo. Nunca rola para cima sozinha.
   const inner = useRef<HTMLDivElement>(null)
   const [atBottom, setAtBottom] = useState(true)
+  const lastTop = useRef(0)
+  /** Envio feito nesta tela: a mensagem e o deslocamento do topo dela onde a tela ficou. */
+  const sendAnchor = useRef<{ id: string; delta: number } | null>(null)
+  /** O que o acompanhamento precisa do render atual (o ResizeObserver lê). */
+  const live = useRef<{ rows: StoredMessage[]; draft: StreamDraft | null; attached: boolean }>({
+    rows: [],
+    draft: null,
+    attached: true
+  })
+  useLayoutEffect(() => {
+    live.current = { rows, draft, attached: view.attached }
+  })
+  const syncBottom = useCallback((): void => {
+    const el = scroller.current
+    if (!el) return
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60 && live.current.attached
+    setAtBottom((b) => (b === bottom ? b : bottom))
+  }, [])
+  /**
+   * Até onde o acompanhamento pode descer com o último bloco sendo texto (null = sem limite).
+   * `send` = a referência é a mensagem que você mandou (a tela fica exatamente ali).
+   */
+  const holdTop = useCallback((el: HTMLElement): { top: number; send: boolean } | null => {
+    const { rows: list, draft: d } = live.current
+    const ti = lastTypedIndex(list)
+    const after = ti >= 0 ? list.slice(ti + 1) : list
+    const toolsBefore = after.some(
+      (m) => m.message.role === 'assistant' && !!m.message.tool_calls?.length
+    )
+    const sent = sendAnchor.current
+    const fromSend = !!sent && ti >= 0 && list[ti].id === sent.id && !toolsBefore
+    const rowTop = (id: string): number | null => {
+      const n = el.querySelector<HTMLElement>(`[data-row="${CSS.escape(id)}"]`)
+      return n ? offsetIn(n, el) : null
+    }
+    let node: HTMLElement | null
+    if (d) {
+      if (d.toolCalls.length) return null
+      if (fromSend) {
+        const t = rowTop(sent.id)
+        return t === null ? null : { top: t + sent.delta, send: true }
+      }
+      node = el.querySelector<HTMLElement>('[data-draft]')
+    } else {
+      // acabou de mandar e nada respondido ainda (pontos): a mensagem segura a posição
+      if (fromSend && !after.some((m) => m.message.role === 'assistant')) {
+        const t = rowTop(sent.id)
+        return t === null ? null : { top: t + sent.delta, send: true }
+      }
+      const last = list[list.length - 1]
+      if (
+        !last ||
+        last.message.role !== 'assistant' ||
+        last.message.tool_calls?.length ||
+        last.meta.kind
+      )
+        return null
+      if (fromSend) {
+        const t = rowTop(sent.id)
+        return t === null ? null : { top: t + sent.delta, send: true }
+      }
+      node = el.querySelector<HTMLElement>(`[data-row="${CSS.escape(last.id)}"]`)
+    }
+    return node ? { top: offsetIn(node, el) - HOLD_MARGIN, send: false } : null
+  }, [])
+  const follow = useCallback((): void => {
+    const el = scroller.current
+    if (!el || !pinned.current) return
+    const sp = spacer.current
+    const hold = holdTop(el)
+    if (hold?.send) {
+      // a mensagem enviada fica onde foi posta: se o fim encolheu (o composer diminuiu depois do
+      // Enter), o espaço reservado cresce de volta — antes da pintura, sem tremer
+      const maxTop = el.scrollHeight - el.clientHeight
+      if (sp && hold.top > maxTop + 0.5)
+        sp.style.height = `${sp.offsetHeight + Math.ceil(hold.top - maxTop)}px`
+      if (Math.abs(el.scrollTop - hold.top) > 0.5) {
+        el.scrollTop = hold.top
+        lastTop.current = el.scrollTop
+      }
+      return
+    }
+    // o fim do conteúdo de verdade (sem o espaço reservado para a resposta)
+    let target = el.scrollHeight - (sp?.offsetHeight ?? 0) - el.clientHeight
+    if (hold !== null) target = Math.min(target, hold.top)
+    if (target > el.scrollTop + 0.5) {
+      el.scrollTop = target
+      lastTop.current = el.scrollTop
+    }
+  }, [holdTop])
 
   useLayoutEffect(() => {
     pinned.current = true
@@ -1995,13 +2108,14 @@ export function MessageList({
     if (!el || !content) return
     const ro = new ResizeObserver(() => {
       trimSpacer()
-      if (pinned.current) el.scrollTop = el.scrollHeight
+      follow()
+      syncBottom()
     })
     // border-box: o padding do fim acompanha o composer flutuante (cresce com fila, anexos, texto)
     ro.observe(content, { box: 'border-box' })
     ro.observe(el)
     return () => ro.disconnect()
-  }, [trimSpacer])
+  }, [trimSpacer, follow, syncBottom])
 
   useAnchorRoot(scroller)
 
@@ -2080,7 +2194,6 @@ export function MessageList({
     hideTimer.current = setTimeout(() => setSticky((s) => ({ ...s, show: false })), 1500)
   }, [sessionId])
 
-  const lastTop = useRef(0)
   /** Mensagem montada mais acima que ainda aparece (âncora da troca de janela). */
   const captureAnchor = (): void => {
     const el = scroller.current
@@ -2105,7 +2218,7 @@ export function MessageList({
     } else if (!view.attached && fromBottom < WINDOW_EDGE_PX) {
       captureAnchor()
       setWin(newerWindow(win, rows.length, hidden))
-    } else if (view.attached && pinned.current && fromBottom < 60) {
+    } else if (view.attached && pinned.current && !busy && fromBottom < 60) {
       // lá embaixo: volta a ter só a última página montada
       const t = trimToEnd(win, rows.length, hidden)
       if (t !== win) setWin(t)
@@ -2149,15 +2262,29 @@ export function MessageList({
       setWin(olderWindow(win, rows.length, hidden))
     }
   })
-  // você mandou mensagem com a janela lá atrás (sentAway → janela inicial): cola no fim
-  const [jumpTail, setJumpTail] = useState<string | null>(null)
-  if (sentAway && jumpTail !== lastRow.id) setJumpTail(lastRow.id)
+  // você mandou: a mensagem vai para o topo e o espaço extra do fim (spacer) garante o lugar da
+  // resposta — ele encolhe conforme ela ocupa a tela (trimSpacer). Mensagem alta: o fim dela fica na
+  // metade de cima.
   useLayoutEffect(() => {
     const el = scroller.current
-    if (!jumpTail || !el) return
+    if (!sendJump || sendJump.sid !== sessionId || !el) return
+    const row = el.querySelector<HTMLElement>(`[data-row="${CSS.escape(sendJump.id)}"]`)
+    if (!row) return
     pinned.current = true
-    el.scrollTop = el.scrollHeight
-  }, [jumpTail])
+    const h = row.offsetHeight
+    const delta = h > el.clientHeight * 0.5 ? h - el.clientHeight * 0.5 : -HOLD_MARGIN
+    sendAnchor.current = { id: sendJump.id, delta }
+    const target = Math.max(0, offsetIn(row, el) + delta)
+    const sp = spacer.current
+    if (sp) {
+      const contentEnd = el.scrollHeight - sp.offsetHeight
+      const need = Math.ceil(target + el.clientHeight - contentEnd)
+      sp.style.height = need > 0 ? `${need}px` : ''
+    }
+    el.scrollTop = target
+    lastTop.current = el.scrollTop
+    syncBottom()
+  }, [sendJump, sessionId, syncBottom])
   const goToEnd = (): void => {
     const el = scroller.current
     if (!el) return
