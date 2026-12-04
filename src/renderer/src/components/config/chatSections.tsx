@@ -1,97 +1,23 @@
-// Abas Modelo · Chat · Tools · Memória do painel direito (config do chat; salva automaticamente).
-import { ArrowUpRight, BookmarkPlus, FolderOpen, Layers, RotateCcw } from 'lucide-react'
+// Peças da página Chat das configurações do chat (eram as seções da aba Chat do painel): persona de
+// origem, uso do contexto, o diretório raiz e a janela/compactação com a janela conhecida.
+import { BookmarkPlus, FolderOpen, Layers, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { snapshotPreset } from '@shared/presets'
-import type { Chat, ChatConfig } from '@shared/types'
-import { useChatRequirements } from '../../lib/chatCompat'
-import { baseName, rootSummary } from '../../lib/configSummary'
+import type { Chat, ChatConfig, Session } from '@shared/types'
+import { api } from '../../lib/api'
 import { compactPath, formatTokens } from '../../lib/format'
 import { useContextInfo } from '../../lib/useContextInfo'
+import { withInheritedVoice } from '../../lib/voice/voiceChoice'
 import { isBusy, useStore } from '../../store'
 import { ContextWindowInfo, RootInfo } from '../apiDocs'
+import { ContextSettingsSection } from '../panel/editors'
+import { CollapsibleSection } from '../panel/fields'
+import { useInherit } from '../panel/inheritContext'
 import { PresetIcon } from '../presets/PresetIcon'
 import { SavePresetDialog } from '../presets/SavePresetDialog'
 import { Chip } from '../ui/Chip'
 import { Button } from '../ui/controls'
 import { Select } from '../ui/Select'
-import { ChatInheritProvider } from './inherit'
-import { useInherit } from './inheritContext'
-import {
-  ContextSettingsSection,
-  ModelEditor,
-  RootOptions,
-  SignatureSection,
-  ToolsEditor
-} from './editors'
-import { CollapsibleSection } from './fields'
-import { MemorySection } from '../memory/MemorySection'
-import { VoiceCallConfigSection } from '../voice/VoiceCallConfigSection'
-import { VoiceChoiceSections } from '../voice/VoiceChoiceSections'
-import { withInheritedVoice } from '../../lib/voice/voiceChoice'
-
-function usePatch(chat: Chat): (p: Partial<ChatConfig>) => void {
-  const patchConfig = useStore((s) => s.patchConfig)
-  return (p) => patchConfig(chat.id, p)
-}
-
-export function ModelTab({ chat }: { chat: Chat }): React.JSX.Element {
-  // o modelo do chat é o da sessão principal: o histórico dela decide o que é compatível
-  const main = useStore((s) => s.sessions[chat.mainSessionId])
-  const requires = useChatRequirements(main)
-  return (
-    <ChatInheritProvider chat={chat} banner>
-      <ModelEditor cfg={chat.config} patch={usePatch(chat)} scope={chat.id} requires={requires} />
-    </ChatInheritProvider>
-  )
-}
-
-export function ToolsTab({ chat }: { chat: Chat }): React.JSX.Element {
-  return (
-    <ChatInheritProvider chat={chat} banner>
-      <ToolsEditor cfg={chat.config} patch={usePatch(chat)} chatScope chatId={chat.id} />
-    </ChatInheritProvider>
-  )
-}
-
-export function MemoryTab({ chat }: { chat: Chat }): React.JSX.Element {
-  return (
-    <ChatInheritProvider chat={chat} banner>
-      <MemorySection cfg={chat.config} patch={usePatch(chat)} chat={chat} />
-    </ChatInheritProvider>
-  )
-}
-
-/**
- * Aba Chat, tudo recolhido (com resumo): persona de origem, uso de contexto (com "Compactar agora"),
- * janela/compactação, opções da raiz e assinatura do app. O título é editado no cabeçalho do chat
- * (e na sidebar) e a raiz é trocada na aba Arquivos — aqui só aparece o caminho, com link.
- */
-export function ChatTab({ chat }: { chat: Chat }): React.JSX.Element {
-  const patch = usePatch(chat)
-  return (
-    <ChatInheritProvider chat={chat}>
-      <ChatInfoSection chat={chat} />
-      <ContextSection chat={chat} />
-      <RootSection chat={chat} />
-      <SignatureSection cfg={chat.config} patch={patch} />
-    </ChatInheritProvider>
-  )
-}
-
-/**
- * Aba Voz: a voz (Fala) e a Transcrição deste chat (da persona de origem ao vivo, ou próprias —
- * protocolo 1.9.0) e a chamada de voz (liga/desliga, modelo e parâmetros, tools e prompt do modo voz).
- */
-export function VoiceTab({ chat }: { chat: Chat }): React.JSX.Element {
-  const patch = usePatch(chat)
-  // a voz fica fora de `overrides`: cada campo null herda a persona ao vivo (★ por campo)
-  return (
-    <>
-      <VoiceChoiceSections cfg={chat.config} patch={patch} scope="chat" />
-      <VoiceCallConfigSection cfg={chat.config} patch={patch} />
-    </>
-  )
-}
 
 const NO_PERSONA = '__none__'
 
@@ -100,7 +26,7 @@ const NO_PERSONA = '__none__'
  * próprios do chat e os outros passam a segui-la; "Nenhuma" congela (explica antes de aplicar) —,
  * quantos campos são deste chat (voltar a herdar todos) e "Salvar como persona".
  */
-function ChatInfoSection({ chat }: { chat: Chat }): React.JSX.Element {
+export function ChatInfoSection({ chat }: { chat: Chat }): React.JSX.Element {
   const presets = useStore((s) => s.presets)
   const flushConfig = useStore((s) => s.flushConfig)
   const setChatPersona = useStore((s) => s.setChatPersona)
@@ -259,52 +185,66 @@ function ChatInfoSection({ chat }: { chat: Chat }): React.JSX.Element {
   )
 }
 
-function RootSection({ chat }: { chat: Chat }): React.JSX.Element {
-  const patch = usePatch(chat)
+/** Diretório raiz do chat: o caminho e "Alterar…" (as opções da raiz ficam em Raiz e ambiente). */
+export function ChatRootSection({ chat }: { chat: Chat }): React.JSX.Element {
+  const patchConfig = useStore((s) => s.patchConfig)
   const homeDir = useStore((s) => s.homeDir)
-  const bwrap = useStore((s) => s.capabilities.bwrap)
-  const setPanel = useStore((s) => s.setPanel)
+  const run = useStore((s) => s.run)
+  const showFolder = useStore((s) => s.showFolder)
+  const closeChatConfig = useStore((s) => s.closeChatConfig)
+  const openChat = useStore((s) => s.openChat)
+  const isViewed = useStore((s) => s.view.kind === 'chat' && s.view.chatId === chat.id)
   const c = chat.config
+  const pick = async (): Promise<void> => {
+    const d = await run(() => api.fs.pickDirectory(), 'Erro ao escolher pasta')
+    if (d) patchConfig(chat.id, { cwd: d })
+  }
   return (
     <CollapsibleSection
       id="root"
       section="raiz"
       title="Diretório raiz"
-      summary={rootSummary(c, !!bwrap, baseName(c.cwd))}
-      inherit={['confineToRoot', 'sandboxBash', 'envInPrompt']}
-      inheritClosed
       aside={<RootInfo side="left" />}
     >
-      {/* só leitura: trocar a raiz é na aba Arquivos (Escolher pasta… / Usar como raiz) */}
       <div
         data-testid="chat-root"
-        className="flex items-center gap-2 rounded-lg border border-border bg-bg/40 py-1.5 pr-2 pl-3"
+        className="flex items-center gap-2 rounded-lg border border-border bg-bg/40 py-1.5 pr-1.5 pl-3"
       >
         <FolderOpen className="size-3.5 shrink-0 text-accent-strong/80" />
         <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg/90" title={c.cwd}>
-          {compactPath(c.cwd, homeDir, 30)}
+          {compactPath(c.cwd, homeDir, 48)}
         </span>
-        <button
-          type="button"
-          onClick={() => setPanel(true, 'files')}
-          className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] text-accent-strong hover:underline"
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            // o painel de arquivos é o do chat aberto (o modal pode ser de outro — "Propriedades")
+            closeChatConfig()
+            if (!isViewed) void openChat(chat.id)
+            showFolder(chat.id, c.cwd)
+          }}
         >
-          Alterar em Arquivos <ArrowUpRight className="size-3" />
-        </button>
+          Ver arquivos
+        </Button>
+        {!chat.liveViewer && (
+          <Button size="sm" variant="ghost" onClick={() => void pick()}>
+            Alterar…
+          </Button>
+        )}
       </div>
-      <RootOptions cfg={c} patch={patch} sessionId={chat.mainSessionId} />
     </CollapsibleSection>
   )
 }
 
-function ContextSection({ chat }: { chat: Chat }): React.JSX.Element {
-  const patch = usePatch(chat)
-  const compact = useStore((s) => s.compact)
+/** Medidor e janela do contexto da sessão aberta (ou da principal). */
+function useChatContext(chat: Chat): {
+  info: ReturnType<typeof useContextInfo>
+  session: Session | undefined
+} {
   const viewSessionId = useStore((s) => (s.view.kind === 'chat' ? s.view.sessionId : null))
   const viewSession = useStore((s) => (viewSessionId ? s.sessions[viewSessionId] : undefined))
   const mainSession = useStore((s) => s.sessions[chat.mainSessionId])
   const session = viewSession ?? mainSession
-  const compacting = useStore((s) => (session ? s.compactions[session.id] : undefined))
   const c = chat.config
   const info = useContextInfo(
     chat,
@@ -321,51 +261,66 @@ function ContextSection({ chat }: { chat: Chat }): React.JSX.Element {
       createdAt: 0
     }
   )
+  return { info, session }
+}
+
+export function ContextSection({ chat }: { chat: Chat }): React.JSX.Element {
+  const compact = useStore((s) => s.compact)
+  const { info, session } = useChatContext(chat)
+  const compacting = useStore((s) => (session ? s.compactions[session.id] : undefined))
   const isSub = !!session && session.depth > 0
   const used = info.usage
     ? `${info.usage.estimated ? '~' : ''}${formatTokens(info.usage.used)}${info.window ? ` / ${formatTokens(info.window)} · ${Math.round((info.pct ?? 0) * 100)}%` : ''}`
     : null
   return (
-    <>
-      <CollapsibleSection
-        id="context"
-        title="Contexto"
-        section="contexto"
-        summary={used ?? 'sem uso ainda'}
-        aside={<ContextWindowInfo />}
-      >
-        <div className="rounded-lg border border-border bg-bg/40 px-3 py-2.5 text-[12px]">
-          <div className="flex items-center gap-2">
-            <span className="text-muted">Em uso</span>
-            <span className="ml-auto font-mono text-fg/90 tabular-nums">{used ?? '—'}</span>
-          </div>
-          <div className="mt-1 flex items-center gap-2">
-            <span className="text-muted">Janela</span>
-            <span className="ml-auto text-subtle">
-              {info.window
-                ? `${info.window.toLocaleString('pt-BR')} tokens · ${info.source === 'override' ? 'definida aqui' : 'do modelo'}`
-                : 'não informada pelo provedor'}
-            </span>
-          </div>
+    <CollapsibleSection
+      id="context"
+      title="Contexto"
+      section="contexto"
+      summary={used ?? 'sem uso ainda'}
+      aside={<ContextWindowInfo />}
+    >
+      <div className="rounded-lg border border-border bg-bg/40 px-3 py-2.5 text-[12px]">
+        <div className="flex items-center gap-2">
+          <span className="text-muted">Em uso</span>
+          <span className="ml-auto font-mono text-fg/90 tabular-nums">{used ?? '—'}</span>
         </div>
-        <Button
-          variant="secondary"
-          className="w-full"
-          disabled={isSub || !info.canCompact || !!compacting}
-          loading={compacting?.state === 'running'}
-          icon={<Layers className="size-3.5 text-accent-strong" />}
-          onClick={() => session && void compact(session.id)}
-        >
-          {isSub
-            ? 'Subagentes compactam sozinhos'
-            : compacting?.state === 'scheduled'
-              ? 'Compactação agendada'
-              : session && isBusy(session.status)
-                ? 'Compactar no próximo passo'
-                : 'Compactar agora'}
-        </Button>
-      </CollapsibleSection>
-      <ContextSettingsSection cfg={c} patch={patch} knownWindow={info.window} info={false} />
-    </>
+        <div className="mt-1 flex items-center gap-2">
+          <span className="text-muted">Janela</span>
+          <span className="ml-auto text-subtle">
+            {info.window
+              ? `${info.window.toLocaleString('pt-BR')} tokens · ${info.source === 'override' ? 'definida aqui' : 'do modelo'}`
+              : 'não informada pelo provedor'}
+          </span>
+        </div>
+      </div>
+      <Button
+        variant="secondary"
+        disabled={isSub || !info.canCompact || !!compacting}
+        loading={compacting?.state === 'running'}
+        icon={<Layers className="size-3.5 text-accent-strong" />}
+        onClick={() => session && void compact(session.id)}
+      >
+        {isSub
+          ? 'Subagentes compactam sozinhos'
+          : compacting?.state === 'scheduled'
+            ? 'Compactação agendada'
+            : session && isBusy(session.status)
+              ? 'Compactar no próximo passo'
+              : 'Compactar agora'}
+      </Button>
+    </CollapsibleSection>
   )
+}
+
+/** Janela e compactação do chat (a janela conhecida do modelo semeia o "definir manualmente"). */
+export function ChatCompactionSection({
+  chat,
+  patch
+}: {
+  chat: Chat
+  patch: (p: Partial<ChatConfig>) => void
+}): React.JSX.Element {
+  const { info } = useChatContext(chat)
+  return <ContextSettingsSection cfg={chat.config} patch={patch} knownWindow={info.window} />
 }

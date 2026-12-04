@@ -22,6 +22,13 @@
 //   (SKIP_BUILD=1 reaproveita o build anterior)
 import type { ElectronApplication, Page } from 'playwright'
 import { launchElectron } from './launch.ts'
+import {
+  closeChatConfig,
+  openChatConfig,
+  openSettings,
+  openSubpages,
+  settingsDialog
+} from './uiHelpers.ts'
 import { execSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -81,14 +88,6 @@ async function panel(open: boolean): Promise<void> {
   await page.waitForTimeout(300)
 }
 
-/** Abre a seção recolhível `id` (todas começam fechadas; o aberto fica lembrado). */
-async function expand(scope: ReturnType<Page['locator']>, id: string): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
-}
-
 async function open(scenario: string, chat: string): Promise<void> {
   await page.evaluate((s) => {
     location.search = `?scenario=${s}`
@@ -105,10 +104,14 @@ const recording = (): ReturnType<Page['locator']> =>
   page.locator('[data-testid="voice-recording"][data-state="recording"]')
 const dialog = (): ReturnType<Page['locator']> => page.locator('[role="dialog"]')
 
-async function openAudioSettings(): Promise<void> {
-  await page.getByRole('button', { name: /^Configurações/ }).click()
-  await dialog().getByRole('button', { name: 'Áudio', exact: true }).click()
+/**
+ * Configurações → Áudio (página do microfone) e, com `segs`, as subpáginas (`call`, `call/waiting`…
+ * — ids em lib/settingsPages.ts).
+ */
+async function openAudioSettings(segs: readonly string[] = []): Promise<void> {
+  await openSettings(page, 'Áudio')
   await page.getByTestId('audio-settings').waitFor()
+  await openSubpages(settingsDialog(page), segs)
   await page.waitForTimeout(250)
 }
 
@@ -612,8 +615,8 @@ app.on('window-all-closed', () => app.quit())
       assert.equal(await page.getByTestId('voice-call-dock').count(), 0)
       // o ditado continua (a transcrição funciona aqui)
       assert.equal(await page.getByTestId('voice-mic-button').getAttribute('data-voice'), null)
-      // Configurações → Áudio mostra o motivo do motor local não estar pronto
-      await openAudioSettings()
+      // Configurações → Áudio › Fala mostra o motivo do motor local não estar pronto
+      await openAudioSettings(['tts'])
       const warn = page.getByTestId('tts-runtime-warning')
       await warn.waitFor({ timeout: 3000 })
       assert.match(await warn.innerText(), /espeak-ng não encontrado/)
@@ -777,9 +780,9 @@ app.on('window-all-closed', () => app.quit())
   )
 
   await step(
-    'Configurações → Áudio: Esc na captura da tecla do PTT NÃO fecha o modal',
+    'Configurações → Áudio › Ditado: Esc na captura da tecla do PTT NÃO fecha o modal',
     async () => {
-      await openAudioSettings()
+      await openAudioSettings(['dictation'])
       const cap = page.getByTestId('ptt-key-capture')
       // sem tecla: push-to-talk aparece inativo
       await page.getByTestId('ptt-inactive-hint').waitFor()
@@ -955,33 +958,38 @@ app.on('window-all-closed', () => app.quit())
     'persona: chamada desligada + modo do prompt no editor; chat da persona → telefone desabilitado com o motivo',
     async () => {
       await open('chat', 'Ideias de nomes para o app')
-      // painel do chat: aba própria "Voz" (seções recolhidas; abrir a da chamada mostra o modelo e
-      // o prompt do modo voz)
-      await panel(true)
-      await page.getByTestId('right-panel').getByRole('tab', { name: 'Voz' }).click()
-      await expand(page.getByTestId('right-panel'), 'voice-call-chat')
-      await page.getByTestId('right-panel').getByTestId('voice-call-enabled').waitFor()
-      await page.getByTestId('right-panel').getByTestId('voice-call-model-chat').waitFor()
+      // configurações do chat › Voz › Chamada de voz (era a aba Voz do painel, seção recolhida): o
+      // modelo da chamada; o prompt do modo voz é a subpágina "Prompt na chamada"
+      const cc = await openChatConfig(page, 'voice/call')
+      await cc.getByTestId('voice-call-enabled').waitFor()
+      await cc.getByTestId('voice-call-model-chat').waitFor()
+      await cc.getByTestId('page-link-prompt').waitFor()
+      await closeChatConfig(page)
       await panel(false)
-      await page.getByRole('button', { name: /^Configurações/ }).click()
-      await dialog().getByRole('button', { name: 'Personas', exact: true }).click()
-      const row = dialog().getByTestId('preset-row').filter({ hasText: 'Revisor de código' })
-      await row.getByRole('button', { name: /Editar/ }).click()
-      await dialog().getByTestId('preset-editor').waitFor()
-      // aba própria "Voz" no editor de personas (recolhida como no painel)
-      await dialog().getByRole('tab', { name: 'Voz' }).click()
-      await expand(dialog(), 'voice-call-persona')
-      await dialog().getByTestId('voice-call-enabled').waitFor()
-      await dialog().getByTestId('voice-call-model-persona').waitFor()
-      await dialog().getByTestId('voice-call-prompt-mode').waitFor()
-      // modo do prompt (com a chamada ligada) e depois desligar a chamada nesta persona
-      const modes = dialog().getByTestId('voice-call-prompt-mode')
+      const dlg = await openSettings(page, 'Personas')
+      const row = dlg.getByTestId('preset-row').filter({ hasText: 'Revisor de código' })
+      await row.getByTestId('preset-open').click()
+      await dlg.getByTestId('preset-editor').waitFor()
+      // página Voz › Chamada de voz da persona (era a aba Voz do editor, seção recolhida)
+      await openSubpages(dlg, ['voice', 'call'])
+      await dlg.getByTestId('voice-call-enabled').waitFor()
+      await dlg.getByTestId('voice-call-model-persona').waitFor()
+      // modo do prompt (com a chamada ligada): subpágina "Prompt na chamada"
+      await openSubpages(dlg, ['prompt'])
+      const modes = dlg.getByTestId('voice-call-prompt-mode')
       await modes.locator('[data-value=replace]').click()
       assert.equal(await modes.getAttribute('data-effective'), 'replace')
-      await dialog().getByTestId('voice-call-enabled').locator('[data-value=off]').click()
-      await dialog().getByTestId('voice-call-disabled-note').waitFor()
+      // de volta à Chamada de voz: desligar a chamada nesta persona
+      await dlg.getByTestId('page-back').click()
+      await dlg.locator('[data-page$="voice/call"]').waitFor()
+      await dlg.getByTestId('voice-call-enabled').locator('[data-value=off]').click()
+      await dlg.getByTestId('voice-call-disabled-note').waitFor()
       await shot('after-persona-voice-off')
-      await dialog().getByRole('button', { name: 'Salvar persona' }).click()
+      await dlg
+        .getByTestId('preset-editor-footer')
+        .getByRole('button', { name: 'Salvar persona' })
+        .click()
+      await dlg.getByTestId('preset-editor-footer').waitFor({ state: 'detached' })
       await page.waitForTimeout(300)
       await page.keyboard.press('Escape')
       await dialog().waitFor({ state: 'detached' })
@@ -1065,14 +1073,14 @@ app.on('window-all-closed', () => app.quit())
   await step('chamada desligada globalmente → telefone some (e volta ao religar)', async () => {
     await open('chat', 'Ideias de nomes para o app')
     await page.getByTestId('voice-call-button').waitFor()
-    await openAudioSettings()
+    await openAudioSettings(['call'])
     const sw = page.getByRole('switch', { name: 'Chamada de voz disponível' })
     await sw.click()
     await page.keyboard.press('Escape')
     await dialog().waitFor({ state: 'detached' })
     await page.waitForTimeout(300)
     assert.equal(await page.getByTestId('voice-call-button').count(), 0)
-    await openAudioSettings()
+    await openAudioSettings(['call'])
     await page.getByRole('switch', { name: 'Chamada de voz disponível' }).click()
     await page.keyboard.press('Escape')
     await dialog().waitFor({ state: 'detached' })
@@ -1243,22 +1251,20 @@ app.on('window-all-closed', () => app.quit())
 
   await step('Voz (chat e Configurações): "O agente pode encerrar a chamada"', async () => {
     await open('chat', 'Ideias de nomes para o app')
-    await panel(true)
-    await page.getByTestId('right-panel').getByRole('tab', { name: 'Voz' }).click()
-    await expand(page.getByTestId('right-panel'), 'voice-call-chat')
-    const g = page.getByTestId('right-panel').getByTestId('voice-call-end-call')
+    // configurações do chat › Voz › Chamada de voz (era a aba Voz do painel)
+    const cc = await openChatConfig(page, 'voice/call')
+    const g = cc.getByTestId('voice-call-end-call')
     await g.waitFor()
     assert.equal(await g.getAttribute('data-effective'), 'on', 'padrão: ligado')
     await g.locator('[data-value=off]').click()
     assert.equal(await g.getAttribute('data-effective'), 'off')
-    await page
-      .getByTestId('right-panel')
-      .screenshot({ path: join(SHOTS, 'voice-tab-end-call.png') })
+    await cc.screenshot({ path: join(SHOTS, 'voice-tab-end-call.png') })
     // sem opção "herdar" separada: escolher a opção ★ (o valor herdado) volta a seguir o padrão
     await g.locator('[data-star]').click()
     assert.equal(await g.getAttribute('data-inherit'), 'true', 'override removido')
+    await closeChatConfig(page)
     await panel(false)
-    await openAudioSettings()
+    await openAudioSettings(['call'])
     await page.getByRole('switch', { name: 'O agente pode encerrar a chamada' }).waitFor()
     await page.keyboard.press('Escape')
     await dialog().waitFor({ state: 'detached' })
@@ -1268,7 +1274,7 @@ app.on('window-all-closed', () => app.quit())
     'Configurações → Áudio → Chamada de voz: "Frases de espera" (silêncio + agradecimento + pools recolhidos)',
     async () => {
       await open('chat', 'Ideias de nomes para o app')
-      await openAudioSettings()
+      await openAudioSettings(['call', 'waiting'])
       const box = page.getByTestId('voice-call-delay-phrases')
       await box.scrollIntoViewIfNeeded()
       const sw = box.getByRole('switch', { name: 'Frases de espera' })
@@ -1321,7 +1327,7 @@ app.on('window-all-closed', () => app.quit())
     'Frases de ferramenta: Configurações (liga/desliga + frases por categoria + Restaurar padrão) e ★ no chat',
     async () => {
       await open('chat', 'Ideias de nomes para o app')
-      await openAudioSettings()
+      await openAudioSettings(['call', 'tool-phrases'])
       const box = page.getByTestId('voice-call-tool-phrases')
       await box.scrollIntoViewIfNeeded()
       const sw = box.getByRole('switch', { name: 'Frases de ferramenta' })
@@ -1362,10 +1368,9 @@ app.on('window-all-closed', () => app.quit())
       await page.keyboard.press('Escape')
       await dialog().waitFor({ state: 'detached' })
       // chat: ★ = o padrão global (agora desligado); escolher "Ligadas" sobrescreve só no chat
-      await panel(true)
-      await page.getByTestId('right-panel').getByRole('tab', { name: 'Voz' }).click()
-      await expand(page.getByTestId('right-panel'), 'voice-call-chat')
-      const g = page.getByTestId('right-panel').getByTestId('voice-call-tool-phrases-toggle')
+      // (configurações do chat › Voz › Chamada de voz › Preâmbulos e frases — era a aba Voz do painel)
+      const cc = await openChatConfig(page, 'voice/call/phrases')
+      const g = cc.getByTestId('voice-call-tool-phrases-toggle')
       await g.waitFor()
       assert.equal(await g.getAttribute('data-effective'), 'off', 'herda o global desligado')
       assert.equal(await g.getAttribute('data-inherit'), 'true')
@@ -1373,9 +1378,10 @@ app.on('window-all-closed', () => app.quit())
       assert.equal(await g.getAttribute('data-effective'), 'on')
       await g.locator('[data-star]').click()
       assert.equal(await g.getAttribute('data-inherit'), 'true', 'override removido')
+      await closeChatConfig(page)
       await panel(false)
       // religa o padrão global (cenários seguintes)
-      await openAudioSettings()
+      await openAudioSettings(['call', 'tool-phrases'])
       const sw2 = page
         .getByTestId('voice-call-tool-phrases')
         .getByRole('switch', { name: 'Frases de ferramenta' })
@@ -1391,8 +1397,9 @@ app.on('window-all-closed', () => app.quit())
     'Áudio: "Modelos locais" (sub-tela) e o atalho "Configurações → Áudio…" do microfone voltam à página principal; Kokoro salvo sem pesos aponta Modelos locais',
     async () => {
       await open('chat', 'Ideias de nomes para o app')
-      await openAudioSettings()
-      // o mock salva o Kokoro sem os pesos em disco: o seletor de Modelo avisa com o caminho
+      await openAudioSettings(['tts'])
+      // o mock salva o Kokoro sem os pesos em disco: o seletor de Modelo (Áudio › Fala) avisa com o
+      // caminho
       const missing = page.getByTestId('tts-model-local-missing')
       await missing.scrollIntoViewIfNeeded()
       assert.match(await missing.innerText(), /instale em Modelos locais/)
@@ -1407,9 +1414,16 @@ app.on('window-all-closed', () => app.quit())
       await page.getByTestId('voice-settings-link').click()
       await page.getByTestId('audio-settings').waitFor()
       assert.equal(await page.getByTestId('audio-settings').getAttribute('data-view'), 'main')
-      assert(await page.getByTestId('audio-local-models-open').isVisible())
+      // (o botão "Modelos locais" da página principal virou a linha da subpágina)
+      assert(await settingsDialog(page).getByTestId('page-link-local').isVisible())
+      // o foco entra no modal ao abrir: um Esc só fecha (antes ficava no ˅ do mic, atrás do modal,
+      // com o tooltip dele aberto por cima, e o 1º Esc fechava só o tooltip)
+      assert(
+        await settingsDialog(page).evaluate((d) => d.contains(document.activeElement)),
+        'o foco não entrou no modal'
+      )
       await page.keyboard.press('Escape')
-      await dialog().waitFor({ state: 'detached' })
+      await dialog().waitFor({ state: 'detached', timeout: 2000 })
     }
   )
 

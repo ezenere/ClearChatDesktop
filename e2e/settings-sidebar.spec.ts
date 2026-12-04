@@ -34,6 +34,7 @@ const ORDER = [
   'Skills',
   'Conectores',
   'Pesquisa na web',
+  'Tempo e mapas',
   'Provedores',
   'Conta'
 ]
@@ -71,8 +72,9 @@ async function step(name: string, fn: () => Promise<string | void>): Promise<voi
 
 const dialog = (): ReturnType<Page['locator']> => page.locator('[role="dialog"]')
 const nav = (): ReturnType<Page['locator']> => page.getByTestId('settings-nav')
+// só na barra lateral: o caminho no título da página também tem botões com o nome da aba
 const tabBtn = (label: string): ReturnType<Page['locator']> =>
-  dialog().getByRole('button', { name: label, exact: true })
+  nav().getByRole('button', { name: label, exact: true })
 const search = (): ReturnType<Page['locator']> => page.getByTestId('settings-search')
 
 async function setSize(w: number, h: number): Promise<void> {
@@ -85,7 +87,7 @@ async function setSize(w: number, h: number): Promise<void> {
 
 async function openSettings(): Promise<void> {
   if (await dialog().isVisible()) return
-  await page.getByRole('button', { name: /^Configurações/ }).click()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click()
   await page.getByTestId('settings-sidebar').waitFor()
   await page.waitForTimeout(200)
 }
@@ -133,7 +135,7 @@ app.on('window-all-closed', () => app.quit())
   app = await launchElectron({ args: [mainJs], env, timeout: 60_000 })
   page = await app.firstWindow()
   await page.waitForLoadState('domcontentloaded')
-  await page.getByRole('button', { name: /^Configurações/ }).waitFor()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).waitFor()
   await page.waitForTimeout(400)
 
   await step('barra lateral: grupos, ordem, ícones e item ativo destacado', async () => {
@@ -186,9 +188,10 @@ app.on('window-all-closed', () => app.quit())
       assert.deepEqual(st.active, [label], `ativo errado em ${label}`)
       assert.equal(st.title, TITLES[label] ?? label)
     }
-    // Áudio é longo: rolar o conteúdo não rola a barra lateral
-    await tabBtn('Áudio').click()
-    await page.getByTestId('audio-settings').waitFor()
+    // Aprovações é longa (os grupos + as linhas das subpáginas): rolar o conteúdo não rola a
+    // barra lateral (Áudio virou uma página curta com linhas — 2026-12-04)
+    await tabBtn('Aprovações').click()
+    await page.locator('[data-testid=settings-content][data-tab=approvals]').waitFor()
     const r = await page.evaluate(() => {
       const content = document.querySelector<HTMLElement>('[data-testid=settings-content]')!
       const side = document.querySelector<HTMLElement>('[data-testid=settings-sidebar]')!
@@ -200,13 +203,13 @@ app.on('window-all-closed', () => app.quit())
         scrollable: content.scrollHeight > content.clientHeight
       }
     })
-    assert(r.scrollable && r.scrolled > 0, 'conteúdo do Áudio não rola')
+    assert(r.scrollable && r.scrolled > 0, 'conteúdo de Aprovações não rola')
     assert.equal(r.sideMoved, 0, 'a barra lateral rolou junto')
     // trocar de aba volta o conteúdo ao topo
     await tabBtn('Skills').click()
     const top = await page.getByTestId('settings-content').evaluate((e) => e.scrollTop)
     assert.equal(top, 0, 'troca de aba manteve a rolagem')
-    out.push(`${ORDER.length} abas · Áudio rola ${r.scrolled}px sem mexer na barra`)
+    out.push(`${ORDER.length} abas · Aprovações rola ${r.scrolled}px sem mexer na barra`)
     for (const [label, name] of [
       ['Áudio', 'audio'],
       ['Aprovações', 'aprovacoes'],
@@ -278,16 +281,21 @@ app.on('window-all-closed', () => app.quit())
         await nav().getByText('Modelos locais · kokoro', { exact: true }).isVisible(),
         'dica da sub-tela'
       )
-      assert.equal(await nav().locator('[data-best]').getAttribute('data-sub'), 'audio:local')
+      assert.equal(await nav().locator('[data-best]').getAttribute('data-sub'), 'audio/local')
       await shot('1440-busca-kokoro')
       await search().press('Enter')
       await page.getByTestId('audio-local-models').waitFor()
       assert.deepEqual((await activeState()).active, ['Áudio'])
+      assert.equal((await activeState()).title.replace(/\s+/g, ' '), 'Áudio Modelos locais')
       await page.getByTestId('voice-models-kokoro').waitFor({ timeout: 4000 })
       await shot('1440-busca-kokoro-subtela')
       // ← Áudio volta à página principal; clicar na aba de novo também
-      await page.getByTestId('audio-local-back').click()
-      await page.getByTestId('stt-section').waitFor()
+      assert.equal(
+        await page.getByTestId('page-back').getAttribute('aria-label'),
+        'Voltar para Áudio'
+      )
+      await page.getByTestId('page-back').click()
+      await page.locator('[data-testid=audio-settings][data-view=main]').waitFor()
       // "gpu" pelo clique no resultado
       await search().fill('gpu')
       await page.waitForTimeout(100)
@@ -296,10 +304,60 @@ app.on('window-all-closed', () => app.quit())
       assert.equal(await page.getByTestId('audio-settings').getAttribute('data-view'), 'local')
       await search().fill('')
       await tabBtn('Áudio').click()
-      await page.getByTestId('stt-section').waitFor()
+      await page.locator('[data-testid=audio-settings][data-view=main]').waitFor()
       await page.keyboard.press('Escape')
       await dialog().waitFor({ state: 'detached' })
       return 'kokoro → Modelos locais · gpu → Modelos locais · aba → principal'
+    }
+  )
+
+  await step(
+    'Procurar acha subpáginas: "whitelist" → Aprovações › Listas (caminho no título, ← volta)',
+    async () => {
+      await openSettings()
+      await tabBtn('Provedores').click()
+      await search().fill('whitelist')
+      await page.waitForTimeout(100)
+      const best = nav().locator('[data-best]')
+      assert.equal(await best.getAttribute('aria-label'), 'Aprovações')
+      assert.equal(await best.getAttribute('data-sub'), 'approvals/lists')
+      assert(
+        await nav()
+          .getByText(/^Listas · whitelist$/)
+          .isVisible(),
+        'dica "Listas · whitelist" ausente'
+      )
+      await search().press('Enter')
+      await page.locator('[data-testid=settings-content][data-path="lists"]').waitFor()
+      assert.deepEqual((await activeState()).active, ['Aprovações'])
+      const crumbs = await page
+        .getByTestId('page-title')
+        .evaluate((h) => (h as HTMLElement).innerText.replace(/\s+/g, ' ').trim())
+      assert.equal(crumbs, 'Aprovações Listas')
+      // o ancestral é clicável; o atual é aria-current
+      assert.equal(await page.getByTestId('page-crumb').count(), 1)
+      assert.equal(
+        await page.getByTestId('page-title').locator('[aria-current="page"]').innerText(),
+        'Listas'
+      )
+      // um nível mais fundo pela linha, depois "←" volta um nível
+      await page.getByTestId('page-link-commands').click()
+      await page.locator('[data-testid=settings-content][data-path="lists/commands"]').waitFor()
+      assert.equal(await page.getByTestId('page-crumb').count(), 2)
+      await shot('1440-busca-whitelist-comandos')
+      assert.equal(
+        await page.getByTestId('page-back').getAttribute('aria-label'),
+        'Voltar para Listas'
+      )
+      await page.getByTestId('page-back').click()
+      await page.locator('[data-testid=settings-content][data-path="lists"]').waitFor()
+      await page.getByTestId('page-back').click()
+      await page
+        .locator('[data-testid=settings-content][data-tab=approvals]:not([data-path])')
+        .waitFor()
+      assert.equal(await page.getByTestId('page-back').count(), 0)
+      await search().fill('')
+      return 'whitelist → Aprovações › Listas › Comandos → ← Listas → ← Aprovações'
     }
   )
 

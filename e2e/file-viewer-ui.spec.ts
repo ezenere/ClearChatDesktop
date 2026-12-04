@@ -6,7 +6,7 @@
 //   cards sem o cabeçalho de tool, na ordem da resposta, com as 4 variantes do bloco de título;
 //   present_file novo (evento) abre o 1º arquivo no painel; clicar outro card troca (card ativo
 //   selecionado); zoom (botões) muda a escala (markdown e imagem, "Ajustar"); tipo sem prévia com os
-//   dois botões (chamadas de SO registradas no mock); aba Arquivos: clique abre no painel e destaca,
+//   dois botões (chamadas de SO registradas no mock); painel Arquivos: clique abre no painel e destaca,
 //   duplo clique abre no app; divisor (teclado e arrastar, largura lembrada); fechar (X e Esc);
 //   trocar de chat mostra o arquivo de cada chat. Controle remoto (o chat passa a rodar no "PC do
 //   escritório", host simulado em mockViewer.ts): present_file abre sozinho buscando do host com
@@ -77,6 +77,18 @@ const card = (text: string): ReturnType<Page['locator']> =>
 const viewerName = (): Promise<string> => viewer().getByTestId('viewer-name').innerText()
 const zoomAttr = (): Promise<string | null> =>
   viewer().getByTestId('viewer-body').getAttribute('data-zoom')
+
+/**
+ * O painel direito é só Arquivos (2026-12-04 — era uma aba entre as configurações do chat):
+ * garante que ele está aberto.
+ */
+async function showFiles(): Promise<void> {
+  const panel = page.getByTestId('right-panel')
+  if (!(await panel.isVisible()))
+    await page.getByRole('button', { name: 'Abrir painel', exact: true }).click()
+  await panel.waitFor()
+  assert.equal(await panel.getByTestId('panel-title').innerText(), 'Arquivos')
+}
 
 async function main(): Promise<void> {
   rmSync(SHOTS, { recursive: true, force: true })
@@ -465,7 +477,7 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'aba Arquivos: clique abre no painel e destaca; duplo clique abre no app',
     async () => {
-      await page.getByRole('tab', { name: 'Arquivos' }).click()
+      await showFiles()
       const entry = (name: string): ReturnType<Page['locator']> =>
         page.getByTestId('right-panel').getByTestId('files-entry').filter({ hasText: name })
       await entry('notas.txt').click()
@@ -560,7 +572,7 @@ app.on('window-all-closed', () => app.quit())
         [CHAT, cwd]
       )
     await page.getByTestId('chat-item').filter({ hasText: CHAT }).click()
-    await page.getByRole('tab', { name: 'Arquivos' }).click()
+    await showFiles()
     // POSIX: clearchat › src › utils e de volta pela raiz
     await entry('src').click()
     await until(['clearchat', 'src'])
@@ -600,7 +612,7 @@ app.on('window-all-closed', () => app.quit())
   })
 
   await step('vídeo: toca no painel (sem zoom) e o que não toca cai no sem prévia', async () => {
-    await page.getByRole('tab', { name: 'Arquivos' }).click()
+    await showFiles()
     const entry = (name: string): ReturnType<Page['locator']> =>
       page.getByTestId('right-panel').getByTestId('files-entry').filter({ hasText: name })
     await entry('demo.webm').click()
@@ -752,7 +764,7 @@ app.on('window-all-closed', () => app.quit())
   })
 
   await step('remoto: aba Arquivos lista o host; PDF por blob URL no visualizador', async () => {
-    await page.getByRole('tab', { name: 'Arquivos' }).click()
+    await showFiles()
     const panel = page.getByTestId('right-panel')
     await panel.getByTestId('files-remote').waitFor()
     assert.match(await panel.getByTestId('files-remote').innerText(), /PC do escritório/)

@@ -1,5 +1,5 @@
-// Configurações → Novos chats → "Título automático": modelo do título (padrão Nenhum), memórias,
-// limite de tokens e prompt editável. Config global em `settings.autoTitle` (sincroniza entre os
+// Configurações → Novos chats › "Título automático" (subpágina): modelo do título (padrão Nenhum),
+// memórias, limite de tokens e prompt editável. Config global em `settings.autoTitle` (sincroniza entre os
 // dispositivos desde o protocolo 1.4.0).
 // Ver SPEC.md → "Título automático".
 import { X } from 'lucide-react'
@@ -28,6 +28,23 @@ const D = AUTO_TITLE_DEFAULTS
 /** Config atual do store (sem closure velha: o prompt salva com atraso). */
 const current = (): AutoTitleSettings =>
   normalizeAutoTitleSettings(useStore.getState().settings.autoTitle)
+
+/** Ajuda da página "Título automático" ((?) ao lado do título). */
+export function AutoTitleHelp(): React.JSX.Element {
+  return (
+    <>
+      Quando um chat novo recebe a primeira mensagem, um modelo dá nome a ele em segundo plano (o
+      agente não espera). Sem modelo, o título é o começo da mensagem. Se você renomear o chat antes
+      da resposta, o seu título fica. Também dá para pedir “Gerar título” no cabeçalho do chat.
+    </>
+  )
+}
+
+/** `</>` da chamada do título (ao lado do título da página). */
+export function AutoTitleAside(): React.JSX.Element {
+  const raw = useStore((s) => s.settings.autoTitle)
+  return <AutoTitleInfo cfg={normalizeAutoTitleSettings(raw)} />
+}
 
 function AutoTitleInfo({ cfg }: { cfg: AutoTitleSettings }): React.JSX.Element {
   const example = autoTitleUserContent({
@@ -138,21 +155,7 @@ export function AutoTitleSettings(): React.JSX.Element {
   }
 
   return (
-    <section
-      data-testid="auto-title-settings"
-      className="settings-section settings-divided space-y-3"
-    >
-      <div className="flex items-center gap-1.5">
-        <h3 className="text-[13px] font-medium text-fg">Título automático</h3>
-        <HelpTip label="Título automático">
-          Quando um chat novo recebe a primeira mensagem, um modelo dá nome a ele em segundo plano
-          (o agente não espera). Sem modelo, o título é o começo da mensagem. Se você renomear o
-          chat antes da resposta, o seu título fica. Também dá para pedir “Gerar título” no
-          cabeçalho do chat.
-        </HelpTip>
-        <AutoTitleInfo cfg={cfg} />
-      </div>
-
+    <section data-testid="auto-title-settings" className="space-y-3">
       <div>
         <Label>Modelo para o título</Label>
         <div data-testid="auto-title-model" className="flex items-center gap-1.5">

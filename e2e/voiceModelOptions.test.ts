@@ -245,7 +245,7 @@ test('busca de Configurações: termos de modelos locais levam à sub-tela "Mode
   for (const q of ['kokoro', 'modelos locais', 'gpu', 'whisper', 'offline']) {
     const r = filterSettingsNav(q)
     assert.equal(r.best?.id, 'audio', q)
-    assert.equal(r.bestSub?.target, 'audio:local', q)
+    assert.equal(r.bestSub?.target, 'audio/local', q)
   }
   const mic = filterSettingsNav('microfone')
   assert.equal(mic.best?.id, 'audio')

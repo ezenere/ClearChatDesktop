@@ -56,3 +56,84 @@ export async function pickModel(
   await opt.click()
   await listbox.waitFor({ state: 'detached', timeout: 5000 })
 }
+
+// ---------------- páginas aninhadas (2026-12-04) ----------------
+// Configurações e configurações do chat são árvores de páginas: barra lateral (aba) + linhas
+// `page-link-<id>` que abrem subpáginas; o caminho aparece em `page-title` e "← Pai" é `page-back`.
+// Os ids das páginas: src/renderer/src/lib/settingsPages.ts (Configurações) e lib/configPages.ts
+// (chat e persona).
+
+/** Rótulos da barra lateral das configurações do chat (1º segmento do caminho). */
+export const CONFIG_TAB_LABEL: Record<string, string> = {
+  general: 'Geral',
+  model: 'Modelo',
+  chat: 'Chat',
+  tools: 'Tools',
+  memory: 'Memória',
+  voice: 'Voz'
+}
+
+/** O modal das configurações do chat (aberto). */
+export const chatConfigDialog = (page: Page): Locator => page.getByTestId('chat-config-modal')
+
+/** O modal de Configurações (aberto). */
+export const settingsDialog = (page: Page): Locator => page.getByTestId('settings-modal')
+
+/** Abre as subpáginas `segs` (linhas `page-link-<id>`) a partir da página atual do modal. */
+export async function openSubpages(scope: Locator, segs: readonly string[]): Promise<void> {
+  for (const seg of segs) {
+    const link = scope.getByTestId(`page-link-${seg}`)
+    await link.waitFor({ timeout: 10_000 })
+    await link.click()
+    await scope.locator(`[data-page$="${seg}"]`).first().waitFor({ timeout: 10_000 })
+  }
+}
+
+/**
+ * Abre as configurações do chat ABERTO na página `path` (`'tools/smart/advanced'`): o ⚙ do painel
+ * de arquivos (abre o painel se estiver fechado), a parte na barra lateral e as linhas.
+ */
+export async function openChatConfig(page: Page, path = 'model'): Promise<Locator> {
+  const dlg = chatConfigDialog(page)
+  if (!(await dlg.isVisible())) {
+    const gear = page.getByTestId('open-chat-config')
+    if (!(await gear.isVisible())) await page.getByRole('button', { name: 'Abrir painel' }).click()
+    await gear.click()
+    await dlg.waitFor({ timeout: 10_000 })
+  }
+  const [tab, ...rest] = path.split('/').filter(Boolean)
+  await dlg
+    .getByTestId('config-nav')
+    .getByRole('button', { name: CONFIG_TAB_LABEL[tab ?? 'model'], exact: true })
+    .click()
+  await dlg.locator(`[data-testid="chat-config-content"][data-tab="${tab ?? 'model'}"]`).waitFor()
+  await openSubpages(dlg, rest)
+  return dlg
+}
+
+/** Fecha o modal das configurações do chat. */
+export async function closeChatConfig(page: Page): Promise<void> {
+  const dlg = chatConfigDialog(page)
+  if (!(await dlg.isVisible())) return
+  await dlg.getByRole('button', { name: 'Fechar', exact: true }).click()
+  await dlg.waitFor({ state: 'detached', timeout: 5000 })
+}
+
+/**
+ * Abre Configurações (botão da barra esquerda) na aba `label` (rótulo da barra lateral, exato) e
+ * nas subpáginas `segs`.
+ */
+export async function openSettings(
+  page: Page,
+  label: string,
+  segs: readonly string[] = []
+): Promise<Locator> {
+  const dlg = settingsDialog(page)
+  if (!(await dlg.isVisible())) {
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+    await dlg.waitFor({ timeout: 10_000 })
+  }
+  await dlg.getByTestId('settings-nav').getByRole('button', { name: label, exact: true }).click()
+  await openSubpages(dlg, segs)
+  return dlg
+}

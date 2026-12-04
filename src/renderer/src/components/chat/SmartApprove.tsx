@@ -162,7 +162,7 @@ export function SmartApproveLine({
         {rec.wouldReject && (
           <span
             data-testid="smart-would-reject"
-            title="O juiz respondeu negar, mas “O juiz pode negar” está desligado (aba Tools → Smart-Approve → Avançado): a decisão fica com você."
+            title="O juiz respondeu negar, mas “O juiz pode negar” está desligado (configurações do chat → Tools → Smart-Approve → Avançado): a decisão fica com você."
             className="shrink-0 rounded bg-warning/10 px-1.5 py-px text-[10.5px] text-warning/90"
           >
             teria negado

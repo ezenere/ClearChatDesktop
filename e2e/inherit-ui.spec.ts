@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // E2E da UI real (Playwright + `e2e/launch.ts`, app buildado) da herança ao vivo da persona (protocolo
-// 1.10.0): Novo chat marca como próprio só o que o usuário mudou no formulário; no painel do chat
-// os campos próprios ganham "neste chat ↺" (voltar a herdar, com o valor herdado no tooltip) e os
+// 1.10.0): Novo chat marca como próprio só o que o usuário mudou no formulário; nas configurações do
+// chat (modal, páginas aninhadas — 2026-12-04) os campos próprios ganham "neste chat ↺" (voltar a herdar, com o valor herdado no tooltip) e os
 // herdados seguem a persona ao vivo (editada pela UI das Configurações); o seletor "Persona de
 // origem" troca de persona (mantém os próprios) e "Nenhuma" congela (explica antes de aplicar); as
 // tools só do celular aparecem esmaecidas em "Só no celular", alternáveis, e não vão na request.
@@ -20,6 +20,13 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
+import {
+  chatConfigDialog,
+  closeChatConfig,
+  openChatConfig,
+  openSubpages,
+  settingsDialog
+} from './uiHelpers.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const BASE = resolve(process.env.CLEARCHAT_E2E_DIR || join(tmpdir(), 'clearchat-inherit-ui'))
@@ -135,21 +142,13 @@ async function step(name: string, fn: () => Promise<string | void>): Promise<voi
   }
 }
 
-const panel = (): ReturnType<Page['getByTestId']> => page.getByTestId('right-panel')
+/** As configurações do chat (modal). */
+const panel = (): ReturnType<Page['getByTestId']> => chatConfigDialog(page)
+/** Marca "neste chat ↺" de um campo da página (fora do cabeçalho da página e das linhas). */
 const mark = (unit: string): ReturnType<Page['locator']> =>
-  panel().locator(`[data-testid="inherit-revert"][data-units="${unit}"]`)
-
-async function panelTab(name: string): Promise<void> {
-  if (!(await panel().count())) await page.getByRole('button', { name: 'Abrir painel' }).click()
-  await panel().getByRole('tab', { name, exact: true }).click()
-}
-
-async function expand(id: string, scope = panel()): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
-}
+  panel()
+    .locator(`[data-testid="inherit-revert"][data-units="${unit}"]`)
+    .and(page.locator(':not([data-testid="page-header-slot"] *):not([data-testid="page-links"] *)'))
 
 const chat = async (): Promise<any> => (await api<any[]>('chats.list'))[0]
 
@@ -198,38 +197,45 @@ async function main(): Promise<void> {
   await step('Novo chat: só o que mudou no formulário vira próprio (overrides)', async () => {
     const picker = page.getByTestId('preset-picker')
     await picker.getByText('Revisor', { exact: true }).waitFor({ timeout: 10_000 })
+    // o Novo chat só tem persona, modelo e pasta (2026-12-04): a pasta não é campo da persona
+    assert(
+      (await page.getByPlaceholder('Instruções para o modelo (opcional)').count()) === 0,
+      'sem system prompt no Novo chat'
+    )
     await page
       .getByRole('button', { name: /Alterar/ })
       .first()
       .click()
     await page.getByTestId('new-chat-root').getByText('cwd').waitFor({ timeout: 5000 })
-    await page
-      .getByPlaceholder('Instruções para o modelo (opcional)')
-      .fill('Prompt próprio do chat.')
-    await picker.getByText('Personalizado').waitFor({ timeout: 3000 })
+    assert((await picker.getByText('Personalizado').count()) === 0, 'pasta não personaliza')
     await shot('inherit-01-novo-chat-alterado')
     await page.getByRole('button', { name: /Começar/ }).click()
     const c = await waitFor(async () => (await chat()) ?? null, 'chat criado')
     assert(c.config.presetId === revisor, 'persona de origem')
     assert(
-      JSON.stringify(c.config.overrides) === '{"systemPrompt":true}',
+      Object.keys(c.config.overrides ?? {}).length === 0,
       `overrides ${JSON.stringify(c.config.overrides)}`
     )
-    assert(c.config.systemPrompt === 'Prompt próprio do chat.', 'prompt próprio')
+    assert(c.config.systemPrompt === 'Você revisa código.', 'prompt da persona')
     assert(
       c.config.autoCompact === true && c.config.params.temperature === 0.2,
       'herdados da persona'
     )
-    return `overrides=${JSON.stringify(c.config.overrides)}`
+    return `overrides=${JSON.stringify(c.config.overrides ?? {})}`
   })
 
   await step(
     'painel: campo próprio marcado "neste chat", herdados sem marca; editar marca',
     async () => {
-      await panelTab('Modelo')
-      await expand('system-prompt')
+      await openChatConfig(page, 'model')
+      // o prompt próprio agora se ajusta nas configurações do chat
+      await panel().getByLabel('System prompt', { exact: true }).fill('Prompt próprio do chat.')
+      await waitFor(
+        async () => (await chat()).config.overrides?.systemPrompt,
+        'systemPrompt próprio'
+      )
       await mark('systemPrompt').waitFor({ timeout: 5000 })
-      await expand('params')
+      await openSubpages(panel(), ['params'])
       assert((await mark('params.temperature').count()) === 0, 'temperature herdada (sem marca)')
       const t = panel().getByLabel('temperature', { exact: true })
       await t.fill('0.7')
@@ -249,15 +255,21 @@ async function main(): Promise<void> {
   await step(
     'Tools: tool e aprovação por item — ★ marca o herdado; escolher ★ volta a herdar',
     async () => {
-      await panelTab('Tools')
-      await page
+      await openChatConfig(page, 'tools/list')
+      await panel()
         .getByTestId('inherit-banner')
         .getByText(/seguem “Revisor” ao vivo/)
         .waitFor()
-      await expand('tools-list')
       await panel().getByRole('switch', { name: 'Terminal (shell)' }).click()
       await mark('enabledTools.shell').waitFor({ timeout: 5000 })
-      await expand('approvals')
+      // a linha da subpágina mostra a marca das unidades de dentro
+      await openChatConfig(page, 'tools')
+      await panel()
+        .getByTestId('page-link-list')
+        .locator('xpath=..')
+        .locator('[data-testid="inherit-revert"][data-units="enabledTools.shell"]')
+        .waitFor({ timeout: 5000 })
+      await openSubpages(panel(), ['approvals'])
       const sel = panel().getByTestId('chat-mode-pages')
       assert((await sel.getAttribute('data-inherit')) === 'true', 'páginas herdadas')
       await sel.locator('[data-mode="always"]').click()
@@ -276,6 +288,7 @@ async function main(): Promise<void> {
       )
       assert((await sel.getAttribute('data-inherit')) === 'true', 'segue o herdado')
       // a tool volta a herdar pela marca
+      await openChatConfig(page, 'tools/list')
       await mark('enabledTools.shell').click()
       await waitFor(
         async () => (await chat()).config.enabledTools.includes('shell'),
@@ -287,8 +300,7 @@ async function main(): Promise<void> {
   await step(
     'Tools: "Só no celular" esmaecido com a nota, alternável, herda como as outras; não vai na request',
     async () => {
-      await panelTab('Tools')
-      await expand('tools-list')
+      await openChatConfig(page, 'tools/list')
       const grp = panel().getByTestId('tools-device-phone')
       await grp.scrollIntoViewIfNeeded()
       // a nota do grupo mora no (?) ao lado do título
@@ -343,15 +355,21 @@ async function main(): Promise<void> {
   await step(
     'persona editada nas Configurações: o chat que herda muda junto (ao vivo)',
     async () => {
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
-      const dlg = page.getByRole('dialog')
-      await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
+      await closeChatConfig(page)
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+      const dlg = settingsDialog(page)
+      await dlg
+        .getByTestId('settings-nav')
+        .getByRole('button', { name: 'Personas', exact: true })
+        .click()
       const row = dlg.getByTestId('preset-row').filter({ hasText: 'Revisor' })
       await row.getByTestId('preset-following').getByText('1 chat segue').waitFor({ timeout: 5000 })
-      await row.hover()
-      await row.getByRole('button', { name: 'Editar' }).click()
+      // a linha inteira abre a persona (Configurações › Personas › Revisor)
+      await row.getByTestId('preset-open').click()
       const ed = dlg.getByTestId('preset-editor')
-      const footer = ed.getByTestId('preset-editor-footer')
+      // o rodapé aparece em qualquer subpágina da persona
+      const footer = dlg.getByTestId('preset-editor-footer')
+      await ed.getByTestId('persona-following').getByText('1 chat segue').waitFor()
       // sem nada a salvar, sem rodapé; mudar mostra "Descartar alterações", que volta ao gravado
       await ed.getByLabel('Nome da persona').waitFor()
       assert((await footer.count()) === 0, 'sem rodapé sem mudança')
@@ -366,23 +384,24 @@ async function main(): Promise<void> {
       await footer.waitFor()
       await nameBox.fill('Revisor')
       await footer.waitFor({ state: 'detached', timeout: 3000 })
-      await ed.getByRole('tab', { name: 'Chat' }).click()
-      await expand('compaction', ed)
-      await ed.getByRole('switch', { name: 'Compactar automaticamente' }).click()
-      await ed.getByRole('tab', { name: 'Modelo' }).click()
-      await expand('system-prompt', ed)
-      await ed.getByLabel('System prompt', { exact: true }).fill('Você revisa código com rigor.')
+      await openSubpages(dlg, ['chat', 'compaction'])
+      await dlg.getByRole('switch', { name: 'Compactar automaticamente' }).click()
+      // o rascunho é da persona inteira: trocar de subpágina não perde a mudança
+      await footer.waitFor()
+      await dlg.getByTestId('page-crumb').filter({ hasText: 'Revisor' }).click()
+      await openSubpages(dlg, ['model'])
+      await footer.waitFor()
+      await dlg.getByLabel('System prompt', { exact: true }).fill('Você revisa código com rigor.')
       await shot('inherit-08-persona-rodape-com-mudanca')
       await dlg.getByRole('button', { name: 'Salvar persona' }).click()
-      // salvar fica no editor (na mesma aba) e o rodapé some
+      // salvar fica no editor (na mesma subpágina) e o rodapé some
       await footer.waitFor({ state: 'detached', timeout: 5000 })
-      assert(await ed.isVisible(), 'continua no editor')
       assert(
-        (await ed.getByRole('tab', { name: 'Modelo' }).getAttribute('aria-selected')) === 'true',
-        'mesma aba'
+        await dlg.locator(`[data-page="${revisor}/model"]`).isVisible(),
+        'continua no editor, na mesma subpágina'
       )
       await page.keyboard.press('Escape')
-      await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 5000 })
+      await dlg.waitFor({ state: 'detached', timeout: 5000 })
       const c = await waitFor(async () => {
         const x = await chat()
         return x.config.autoCompact === false && x
@@ -390,16 +409,14 @@ async function main(): Promise<void> {
       assert(c.config.systemPrompt === 'Prompt próprio do chat.', 'o próprio não muda')
       const rec = await api<any>('chats.get', c.id)
       assert(rec.config.autoCompact === false, 'IPC já devolve o efetivo')
-      await panelTab('Chat')
-      await expand('compaction')
+      await openChatConfig(page, 'chat/compaction')
       const sw = panel().getByRole('switch', { name: 'Compactar automaticamente' })
       assert((await sw.getAttribute('aria-checked')) === 'false', 'painel mostra o herdado novo')
     }
   )
 
   await step('voltar a herdar: o prompt próprio sai e passa a ser o da persona', async () => {
-    await panelTab('Modelo')
-    await expand('system-prompt')
+    await openChatConfig(page, 'model')
     await mark('systemPrompt').click()
     const c = await waitFor(async () => {
       const x = await chat()
@@ -416,18 +433,8 @@ async function main(): Promise<void> {
   })
 
   await step('trocar de persona: os próprios ficam, os herdados seguem a nova', async () => {
-    await panelTab('Chat')
-    // fechada, o cabeçalho resume a persona e quantos campos são deste chat
-    assert(
-      /^Revisor · 1 campo deste chat$/.test(
-        await panel()
-          .locator('[data-collapse-id="chat-persona"]')
-          .getByTestId('collapse-summary')
-          .innerText()
-      ),
-      'resumo da persona'
-    )
-    await expand('chat-persona')
+    // a página Chat mostra a persona de origem e quantos campos são deste chat
+    await openChatConfig(page, 'chat')
     await page
       .getByTestId('persona-inherit-note')
       .getByText(/1 campo é deste chat/)
@@ -478,6 +485,7 @@ async function main(): Promise<void> {
 
   await step('apagar a persona congela os chats dela', async () => {
     // novo chat com a Revisor (sem mudar nada) → apagar a Revisor pela UI
+    await closeChatConfig(page)
     await page.getByRole('button', { name: 'Novo chat' }).first().click()
     await page.getByRole('heading', { name: 'Novo chat' }).waitFor()
     await page.getByRole('button', { name: /Começar/ }).click()
@@ -486,9 +494,12 @@ async function main(): Promise<void> {
       return list.length === 2 && list[0]
     }, 'segundo chat')
     assert(JSON.stringify(c.config.overrides) === '{}', 'nada próprio')
-    await page.getByRole('button', { name: 'Configurações' }).first().click()
-    const dlg = page.getByRole('dialog')
-    await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+    const dlg = settingsDialog(page)
+    await dlg
+      .getByTestId('settings-nav')
+      .getByRole('button', { name: 'Personas', exact: true })
+      .click()
     const row = dlg.getByTestId('preset-row').filter({ hasText: 'Revisor' })
     await row.hover()
     await row.getByRole('button', { name: 'Apagar' }).click()
@@ -500,13 +511,16 @@ async function main(): Promise<void> {
     assert(f.config.systemPrompt === 'Você revisa código com rigor.', 'valores efetivos gravados')
   })
 
-  await step('Nova persona: Criar fica no editor, agora da criada (mesma aba)', async () => {
-    await page.getByRole('button', { name: 'Configurações' }).first().click()
-    const dlg = page.getByRole('dialog')
-    await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
+  await step('Nova persona: Criar fica no editor, agora da criada (mesma subpágina)', async () => {
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+    const dlg = settingsDialog(page)
+    await dlg
+      .getByTestId('settings-nav')
+      .getByRole('button', { name: 'Personas', exact: true })
+      .click()
     await dlg.getByRole('button', { name: 'Nova persona' }).click()
     const ed = dlg.getByTestId('preset-editor')
-    const footer = ed.getByTestId('preset-editor-footer')
+    const footer = dlg.getByTestId('preset-editor-footer')
     // nova: o rodapé está sempre (Cancelar sai; Criar só com nome)
     await footer.getByRole('button', { name: 'Cancelar' }).waitFor()
     assert(
@@ -514,18 +528,17 @@ async function main(): Promise<void> {
       'Criar sem nome desabilitado'
     )
     await ed.getByLabel('Nome da persona').fill('Criada no e2e')
-    await ed.getByRole('tab', { name: 'Chat' }).click()
+    await openSubpages(dlg, ['chat'])
     await footer.getByRole('button', { name: 'Criar persona' }).click()
     await footer.waitFor({ state: 'detached', timeout: 5000 })
-    assert(
-      (await ed.getByRole('tab', { name: 'Chat' }).getAttribute('aria-selected')) === 'true',
-      'mesma aba'
-    )
     const created = await waitFor(async () => {
       const list = await api<any[]>('presets.list')
       return list.find((x) => x.name === 'Criada no e2e') ?? null
     }, 'persona criada')
+    // o caminho passa a ser o da criada, na mesma subpágina
+    await dlg.locator(`[data-page="${created.id}/chat"]`).waitFor({ timeout: 5000 })
     // editar de novo atualiza a criada (não cria outra)
+    await dlg.getByTestId('page-crumb').filter({ hasText: 'Criada no e2e' }).click()
     await ed.getByLabel('Descrição da persona').fill('editada depois de criar')
     await footer.getByRole('button', { name: 'Descartar alterações' }).waitFor()
     await footer.getByRole('button', { name: 'Salvar persona' }).click()
@@ -535,8 +548,37 @@ async function main(): Promise<void> {
     assert(same.length === 1 && same[0].id === created.id, 'atualizou a mesma')
     assert(same[0].description === 'editada depois de criar', 'descrição salva')
     await shot('inherit-09-persona-criada-no-editor')
-    await ed.getByRole('button', { name: 'Personas', exact: true }).click()
+    await dlg.getByTestId('page-crumb').filter({ hasText: 'Personas' }).click()
     await dlg.getByTestId('preset-row').filter({ hasText: 'Criada no e2e' }).waitFor()
+    await page.keyboard.press('Escape')
+  })
+
+  await step('campo numérico fora do intervalo avisa (não some sem Salvar)', async () => {
+    // 2026-12-04: "Falas do agente" (1–10) descartava "23" calado — sem mudar nem mostrar Salvar
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+    const dlg = settingsDialog(page)
+    await dlg
+      .getByTestId('settings-nav')
+      .getByRole('button', { name: 'Personas', exact: true })
+      .click()
+    await dlg.getByTestId('preset-row').filter({ hasText: 'Criada no e2e' }).click()
+    await openSubpages(dlg, ['tools', 'smart', 'context'])
+    const footer = dlg.getByTestId('preset-editor-footer')
+    const field = dlg.getByLabel('Falas do agente lidas pelo resumo')
+    await field.fill('23')
+    await waitFor(async () => (await field.getAttribute('aria-invalid')) === 'true', 'aria-invalid')
+    await page.getByText('De 1 a 10 — não salvo').waitFor({ timeout: 3000 })
+    assert((await footer.count()) === 0, 'fora do intervalo não vira rascunho')
+    await shot('inherit-10-numero-fora-do-intervalo')
+    // sair do campo volta ao valor (herdado = vazio com ★)
+    await field.blur()
+    await waitFor(async () => (await field.inputValue()) === '', 'voltou ao valor')
+    assert((await field.getAttribute('aria-invalid')) === null, 'sem aviso depois de sair')
+    await field.fill('4')
+    await footer.getByRole('button', { name: 'Salvar persona' }).click()
+    await footer.waitFor({ state: 'detached', timeout: 5000 })
+    const p = (await api<any[]>('presets.list')).find((x) => x.name === 'Criada no e2e')
+    assert(p?.config.smartApprove?.capture?.lookback === 4, 'lookback 4 salvo na persona')
     await page.keyboard.press('Escape')
   })
 

@@ -1,13 +1,18 @@
 // Navegação lateral de Configurações (lógica PURA — sem React/DOM; testada em e2e/settingsNav.test.ts):
-// grupos e ordem das abas, índice de palavras-chave por aba e a busca "Procurar".
+// grupos e ordem das abas, índice de palavras-chave por aba e a busca "Procurar" — que também acha as
+// subpáginas de cada aba (lib/settingsPages.ts: "whitelist" → Aprovações › Listas).
 import type { SettingsTab, SettingsTarget } from '../store'
+import { navHit, normalizeSearch, type PageShape } from './pageTree'
+import { SETTINGS_PAGES } from './settingsPages'
 
-/** Sub-tela de uma aba que a busca acha (ex.: Áudio → "Modelos locais"). */
+export { normalizeSearch }
+
+/** Subpágina de uma aba achada pela busca (ex.: Áudio › Modelos locais). */
 export interface SettingsNavSub {
-  /** Destino de `setSettingsOpen` (ex.: 'audio:local'). */
-  target: Exclude<SettingsTarget, SettingsTab>
+  /** Destino de `setSettingsOpen` (ex.: 'audio/local'). */
+  target: SettingsTarget
+  /** Caminho dentro da aba ("Listas › Comandos"). */
   label: string
-  keywords: string[]
 }
 
 export interface SettingsNavItem {
@@ -16,10 +21,11 @@ export interface SettingsNavItem {
   label: string
   /** Título da página quando difere do rótulo (ex.: "Conectores · Servidores MCP"). */
   title?: string
-  /** Termos das configurações dentro da aba (minúsculas; acentos são ignorados na busca). */
+  /**
+   * Termos das configurações da PRÓPRIA página da aba (minúsculas; acentos são ignorados). Os das
+   * subpáginas ficam nelas (lib/settingsPages.ts).
+   */
   keywords: string[]
-  /** Sub-telas da aba com termos próprios (casar um deles abre a sub-tela). */
-  subs?: SettingsNavSub[]
 }
 
 export interface SettingsNavGroup {
@@ -39,19 +45,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       {
         id: 'defaults',
         label: 'Novos chats',
-        keywords: [
-          'persona padrão',
-          'modelo padrão',
-          'system prompt',
-          'prompt do sistema',
-          'pasta de trabalho',
-          'diretório',
-          'título automático',
-          'modelo para o título',
-          'prompt de geração',
-          'limite de tokens',
-          'padrões'
-        ]
+        keywords: ['persona padrão', 'modelo padrão', 'pasta de trabalho', 'diretório', 'padrões']
       },
       {
         id: 'presets',
@@ -79,53 +73,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
       {
         id: 'audio',
         label: 'Áudio',
-        keywords: [
-          'microfone',
-          'ditado',
-          'transcrição',
-          'voz',
-          'fala',
-          'tts',
-          'stt',
-          'chamada de voz',
-          'push-to-talk',
-          'ptt',
-          'silêncio',
-          'idioma',
-          'preâmbulos',
-          'fillers',
-          'frases de demora',
-          'elevenlabs',
-          'openrouter',
-          'parâmetros',
-          'formato de saída',
-          'estabilidade',
-          'velocidade da voz'
-        ],
-        subs: [
-          {
-            target: 'audio:local',
-            label: 'Modelos locais',
-            keywords: [
-              'modelos locais',
-              'offline',
-              'gpu',
-              'modo avançado',
-              'kokoro',
-              'whisper',
-              'whisper.cpp',
-              'vosk',
-              'nemotron',
-              'xtts',
-              'omnivoice',
-              'vibevoice',
-              'qwen3-tts',
-              'runtime',
-              'minhas vozes',
-              'baixar modelo'
-            ]
-          }
-        ]
+        keywords: ['microfone', 'idioma do ditado', 'idioma', 'voz', 'áudio', 'este dispositivo']
       }
     ]
   },
@@ -137,11 +85,6 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         id: 'approvals',
         label: 'Aprovações',
         keywords: [
-          'whitelist',
-          'blacklist',
-          'listas',
-          'smart-approve',
-          'juiz',
           'sempre permitir',
           'perguntar',
           'comandos',
@@ -156,8 +99,8 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
           'subagente',
           'delegar',
           'gravar memória',
-          'descrição do ambiente',
-          'resumidor',
+          'agendamentos',
+          'aceitar edições dentro da raiz',
           'segurança',
           'permissões'
         ]
@@ -187,7 +130,8 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
           'adicionar pasta',
           'reescanear',
           'precedência',
-          'abrir pasta'
+          'abrir pasta',
+          '.claude/skills'
         ]
       },
       {
@@ -203,12 +147,7 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
           'stdio',
           'http',
           'ferramentas externas',
-          'importar',
-          'claude desktop',
-          'claude code',
-          'cursor',
-          'ativar neste computador',
-          'formulário'
+          'ativar neste computador'
         ]
       },
       {
@@ -219,12 +158,9 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
           'busca',
           'search',
           'internet',
-          'tavily',
-          'brave',
           'duckduckgo',
-          'chave de api',
+          'brave',
           'resultados',
-          'profundidade',
           'intervalo entre pesquisas',
           'user-agent'
         ]
@@ -237,10 +173,9 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
           'clima',
           'weather',
           'open-meteo',
+          'lugares próximos',
+          'openstreetmap',
           'google',
-          'google maps',
-          'chave do google',
-          'maps platform',
           'agent tools'
         ]
       }
@@ -263,8 +198,6 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
           'anthropic',
           'elevenlabs',
           'headers',
-          'testar conexão',
-          'adicionar provedor',
           'servidor local'
         ]
       },
@@ -280,10 +213,6 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
           'entrar',
           'criar conta',
           'servidor',
-          'dispositivos',
-          'host',
-          'senha',
-          'chave de recuperação',
           'desbloquear',
           'bloquear',
           'sair'
@@ -299,23 +228,29 @@ export function settingsNavItem(id: SettingsTab): SettingsNavItem {
   return SETTINGS_NAV_ITEMS.find((i) => i.id === id) ?? SETTINGS_NAV_ITEMS[0]
 }
 
-/** Minúsculas, sem acentos, espaços colapsados. */
-export function normalizeSearch(s: string): string {
-  return s
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .replace(/\s+/g, ' ')
-    .trim()
+/** Árvore de páginas da aba (raiz = a aba; filhos = lib/settingsPages.ts). */
+export function settingsTabShape(id: SettingsTab): PageShape {
+  const item = settingsNavItem(id)
+  return {
+    id,
+    title: item.title ?? item.label,
+    keywords: item.keywords,
+    children: SETTINGS_PAGES[id]
+  }
+}
+
+/** Destino de `setSettingsOpen` de um caminho dentro da aba (`['lists']` → `approvals/lists`). */
+export function settingsTarget(tab: SettingsTab, path: readonly string[]): SettingsTarget {
+  return (path.length ? `${tab}/${path.join('/')}` : tab) as SettingsTarget
 }
 
 export interface SettingsNavMatch {
   item: SettingsNavItem
-  /** 5 = rótulo começa com a busca, 4 = rótulo contém; 3/2/1 = palavra-chave igual/prefixo/contém. */
+  /** 5 = título começa com a busca, 4 = contém; 3/2/1 = palavra-chave igual/prefixo/contém. */
   score: number
-  /** Palavra-chave que casou quando o rótulo não casou (mostrada sob o item). */
+  /** O que casou, mostrado sob o item: a subpágina ("Listas › Comandos") e/ou a palavra-chave. */
   keyword?: string
-  /** A palavra-chave é de uma sub-tela: clicar abre ela (ex.: 'audio:local'). */
+  /** A busca casou numa subpágina: clicar abre ela (ex.: 'audio/local'). */
   sub?: SettingsNavSub
 }
 
@@ -324,60 +259,44 @@ export interface SettingsNavFilter {
   groups: { group: SettingsNavGroup; matches: SettingsNavMatch[] }[]
   /** Melhor resultado (o que o Enter abre): maior `score`; empate → ordem da barra. */
   best: SettingsNavItem | null
-  /** Sub-tela do melhor resultado (quando a palavra-chave que casou é dela). */
+  /** Subpágina do melhor resultado (quando quem casou foi ela). */
   bestSub: SettingsNavSub | null
   total: number
 }
 
-function matchItem(item: SettingsNavItem, terms: string[]): SettingsNavMatch | null {
-  const label = normalizeSearch(item.label)
-  // palavras-chave da aba e das sub-telas (o rótulo da sub-tela também vale como palavra-chave)
-  const entries: { raw: string; sub?: SettingsNavSub }[] = [
-    ...item.keywords.map((raw) => ({ raw })),
-    ...(item.subs ?? []).flatMap((sub) => [sub.label, ...sub.keywords].map((raw) => ({ raw, sub })))
-  ]
-  const keys = entries.map((e) => normalizeSearch(e.raw))
-  const hay = [label, ...keys]
-  // cada termo precisa aparecer no rótulo ou em alguma palavra-chave (termos em qualquer ordem)
-  if (!terms.every((t) => hay.some((h) => h.includes(t)))) return null
-  const whole = terms.join(' ')
-  if (label.startsWith(whole)) return { item, score: 5 }
-  if (terms.every((t) => label.includes(t))) return { item, score: 4 }
-  // palavra-chave: igual à busca > começa com ela > contém algum termo
-  let best = { score: 0, i: -1 }
-  keys.forEach((k, i) => {
-    const score =
-      k === whole ? 3 : k.startsWith(whole) ? 2 : terms.some((t) => k.includes(t)) ? 1 : 0
-    if (score > best.score) best = { score, i }
-  })
-  const hit = entries[best.i]
+function matchItem(item: SettingsNavItem, query: string): SettingsNavMatch | null {
+  const hit = navHit(settingsTabShape(item.id), query, item.keywords)
+  if (!hit) return null
+  const sub = hit.sub
+    ? { target: settingsTarget(item.id, hit.sub.path), label: hit.sub.label }
+    : undefined
   return {
     item,
-    score: Math.max(best.score, 1),
-    keyword: hit
-      ? hit.sub && hit.raw !== hit.sub.label
-        ? `${hit.sub.label} · ${hit.raw}`
-        : hit.raw
-      : undefined,
-    ...(hit?.sub ? { sub: hit.sub } : {})
+    score: hit.score,
+    ...(hit.keyword ? { keyword: hit.keyword } : {}),
+    ...(sub ? { sub } : {})
   }
 }
 
-/** Filtra a barra lateral pela busca "Procurar" (rótulo + palavras-chave, sem acento/caixa). */
+/** Filtra a barra lateral pela busca "Procurar" (abas e subpáginas, sem acento/caixa). */
 export function filterSettingsNav(query: string): SettingsNavFilter {
-  const terms = normalizeSearch(query).split(' ').filter(Boolean)
+  const has = normalizeSearch(query) !== ''
   const groups = SETTINGS_NAV.map((group) => ({
     group,
-    matches: terms.length
-      ? group.items.flatMap((it) => matchItem(it, terms) ?? [])
+    matches: has
+      ? group.items.flatMap((it) => matchItem(it, query) ?? [])
       : group.items.map((item) => ({ item, score: 0 }))
   })).filter((g) => g.matches.length)
+  // empate no título: a aba ("pro" → Provedores) vence a subpágina de outra (Listas › Processos);
+  // empate em palavra-chave: a ordem da barra
+  const rank = (m: SettingsNavMatch): number =>
+    m.score * 10 - (m.score >= 4 && m.sub ? m.sub.target.split('/').length - 1 : 0)
   let best: SettingsNavMatch | null = null
-  for (const g of groups) for (const m of g.matches) if (!best || m.score > best.score) best = m
+  for (const g of groups) for (const m of g.matches) if (!best || rank(m) > rank(best)) best = m
   return {
     groups,
-    best: terms.length ? (best?.item ?? null) : null,
-    bestSub: terms.length ? (best?.sub ?? null) : null,
+    best: has ? (best?.item ?? null) : null,
+    bestSub: has ? (best?.sub ?? null) : null,
     total: groups.reduce((n, g) => n + g.matches.length, 0)
   }
 }

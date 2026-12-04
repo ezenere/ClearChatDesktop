@@ -9,6 +9,7 @@ import { RightPanel } from './components/panel/RightPanel'
 import { FileViewerPane } from './components/viewer/FileViewerPane'
 import { CHAT_MIN_WIDTH, useWidth, VIEWER_MIN_WIDTH } from './components/viewer/viewerLayout'
 import { SettingsModal } from './components/SettingsModal'
+import { ChatConfigModal } from './components/config/ChatConfigModal'
 import { Sidebar } from './components/Sidebar'
 import { TopBar } from './components/TopBar'
 import { VoiceCallController } from './components/voice/VoiceCallDock'
@@ -169,6 +170,7 @@ function App(): React.JSX.Element {
           <Sidebar />
           <Main />
           <SettingsModal />
+          <ChatConfigModal />
           <RequestPreviewModal />
           <SyncPrompts />
           <McpElicitDock />

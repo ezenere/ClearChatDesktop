@@ -323,8 +323,19 @@ async function main(): Promise<void> {
   })
 
   await step('área vazia: sem itens do app (dev: só Inspecionar elemento)', async () => {
+    // o chat da lista tem menu próprio (Propriedades/Renomear/Apagar — 2026-12-04): não abre o nativo
+    const before = await menuCount()
+    await page.getByTestId('chat-item').first().click({ button: 'right' })
+    await page.getByTestId('chat-menu').waitFor({ timeout: 3000 })
+    await sleep(400)
+    assert.equal(await menuCount(), before, 'chat da lista: só o menu próprio')
+    await page.keyboard.press('Escape')
+    await page.getByTestId('chat-menu').waitFor({ state: 'detached', timeout: 3000 })
+    // área vazia = o fim da lista de chats (abaixo do único chat)
     const dev = await app.evaluate(({ app }) => !app.isPackaged)
-    const labels = await rightClick(page.getByTestId('chat-item').first())
+    const list = page.locator('nav').filter({ has: page.getByTestId('chat-item') })
+    const box = (await list.boundingBox())!
+    const labels = await rightClick(list, { position: { x: 24, y: box.height - 12 } })
     assert.deepEqual(labels, dev ? ['Inspecionar elemento'] : [])
   })
 

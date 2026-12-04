@@ -2,8 +2,9 @@
 // backend, sem key real, sem rede): builda o renderer com VITE_CLEAR_MOCK=1 numa pasta de rascunho
 // (não mexe em out/), abre `index.html` numa janela Electron mínima (userData isolado) e percorre:
 //   aba "Tempo e mapas" no grupo Agente (e pela busca de Configurações); Open-Meteo marcado, Google
-//   desabilitado sem chave; salvar a chave (máscara, "chave salva"); Testar (ok); escolher o Google;
-//   remover a chave → volta ao Open-Meteo; chave ruim digitada → Testar mostra o erro.
+//   desabilitado sem chave; a chave mora na subpágina "Chave do Google Maps" (linha com o resumo
+//   "sem chave"/"configurada", "← Tempo e mapas" volta): salvar (máscara, "chave salva"); Testar
+//   (ok); escolher o Google; remover a chave → volta ao Open-Meteo; chave ruim → Testar mostra o erro.
 // Screenshots em $CLEARCHAT_E2E_DIR/shots.
 //
 // Uso:
@@ -61,6 +62,22 @@ async function step(name: string, fn: () => Promise<string | void>): Promise<voi
 const dlg = (): ReturnType<Page['locator']> => page.locator('[role="dialog"]')
 const radio = (id: string): ReturnType<Page['locator']> =>
   page.getByTestId(`weather-provider-${id}`)
+/** Abre a subpágina "Chave do Google Maps" (a linha no fim da página). */
+async function openGoogle(): Promise<void> {
+  await dlg().getByTestId('page-link-google').click()
+  await page.getByTestId('maps-google-page').waitFor()
+}
+/** "← Tempo e mapas": volta à página da aba. */
+async function back(): Promise<void> {
+  await dlg().getByRole('button', { name: 'Voltar para Tempo e mapas' }).click()
+  await page.getByTestId('maps-settings').waitFor()
+}
+const googleSummary = (): Promise<string> =>
+  dlg()
+    .getByTestId('page-link-google')
+    .locator('xpath=ancestor::div[contains(@class,"group")][1]')
+    .getByTestId('page-link-summary')
+    .innerText()
 const places = (id: string): ReturnType<Page['locator']> =>
   page.getByTestId(`places-provider-${id}`)
 
@@ -101,7 +118,7 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'aba "Tempo e mapas" no grupo Agente; Open-Meteo marcado, Google desabilitado',
     async () => {
-      await page.getByRole('button', { name: /^Configurações/ }).click()
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
       await dlg().getByRole('button', { name: 'Tempo e mapas', exact: true }).click()
       await page.getByTestId('maps-settings').waitFor()
       assert.equal(await radio('open-meteo').getAttribute('aria-checked'), 'true')
@@ -113,11 +130,15 @@ app.on('window-all-closed', () => app.quit())
       assert.equal(await places('osm').getAttribute('aria-checked'), 'true')
       assert.ok(await places('google').isDisabled())
       assert.match(await places('osm').innerText(), /OpenStreetMap[\s\S]*padrão/)
+      assert.equal(await googleSummary(), 'sem chave')
       await shot('01-sem-chave')
     }
   )
 
   await step('salvar a chave: máscara no lugar, "chave salva", Testar ok', async () => {
+    await openGoogle()
+    const title = await dlg().getByTestId('page-title').innerText()
+    assert.match(title, /Tempo e mapas[\s\S]*Chave do Google Maps/)
     const key = page.getByTestId('google-maps-key')
     await key.fill('AIzaSyMOCK0123456789abcdefXYZ')
     await page.getByRole('button', { name: 'Salvar' }).click()
@@ -129,11 +150,13 @@ app.on('window-all-closed', () => app.quit())
     const ph = (await key.getAttribute('placeholder')) ?? ''
     assert.match(ph, /digite para trocar/)
     assert.ok(!ph.includes('MOCK0123456789'), `a chave não aparece inteira: ${ph}`)
-    await radio('google').getByText('chave salva').waitFor()
     await page.getByRole('button', { name: 'Testar a chave do Google Maps' }).click()
     await page.getByTestId('google-maps-test').waitFor()
     assert.match(await page.getByTestId('google-maps-test').innerText(), /Chave ok/)
     await shot('02-chave-salva-teste-ok')
+    await back()
+    await radio('google').getByText('chave salva').waitFor()
+    assert.equal(await googleSummary(), 'configurada')
   })
 
   await step('escolher o Google (previsão e lugares); mostrar a chave a pedido', async () => {
@@ -145,6 +168,7 @@ app.on('window-all-closed', () => app.quit())
           ?.getAttribute('aria-checked') === 'true'
     )
     assert.equal(await radio('open-meteo').getAttribute('aria-checked'), 'false')
+    await openGoogle()
     await page.getByRole('button', { name: 'Mostrar chave' }).click()
     await page.waitForFunction(
       () =>
@@ -152,6 +176,7 @@ app.on('window-all-closed', () => app.quit())
           ?.value === 'AIzaSyMOCK0123456789abcdefXYZ'
     )
     await page.getByRole('button', { name: 'Ocultar chave' }).click()
+    await back()
     await places('google').click()
     await page.waitForFunction(
       () =>
@@ -164,7 +189,12 @@ app.on('window-all-closed', () => app.quit())
   })
 
   await step('remover a chave → volta ao Open-Meteo e o Google desabilita', async () => {
+    await openGoogle()
     await page.getByRole('button', { name: 'Remover a chave do Google Maps' }).click()
+    await page.getByRole('button', { name: 'Remover a chave do Google Maps' }).waitFor({
+      state: 'detached'
+    })
+    await back()
     await page.waitForFunction(
       () =>
         document
@@ -175,9 +205,11 @@ app.on('window-all-closed', () => app.quit())
     assert.match(await radio('google').innerText(), /requer chave/)
     assert.equal(await places('osm').getAttribute('aria-checked'), 'true', 'lugares voltam ao OSM')
     assert.ok(await places('google').isDisabled())
+    assert.equal(await googleSummary(), 'sem chave')
   })
 
   await step('chave ruim digitada: Testar mostra o erro (sem salvar)', async () => {
+    await openGoogle()
     await page.getByTestId('google-maps-key').fill('ruim')
     await page.getByRole('button', { name: 'Testar a chave do Google Maps' }).click()
     await page.getByTestId('google-maps-test').waitFor()
@@ -185,8 +217,9 @@ app.on('window-all-closed', () => app.quit())
       await page.getByTestId('google-maps-test').innerText(),
       /chave do Google Maps é inválida/
     )
-    assert.ok(await radio('google').isDisabled(), 'testar não salva')
     await shot('04-chave-ruim')
+    await back()
+    assert.ok(await radio('google').isDisabled(), 'testar não salva')
   })
 
   await step('busca de Configurações acha "previsão do tempo"', async () => {
@@ -194,7 +227,7 @@ app.on('window-all-closed', () => app.quit())
     await dlg()
       .waitFor({ state: 'detached' })
       .catch(() => undefined)
-    await page.getByRole('button', { name: /^Configurações/ }).click()
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click()
     const search = dlg()
       .getByRole('searchbox')
       .or(dlg().getByPlaceholder(/Procurar/))

@@ -1,6 +1,7 @@
 // Configurações → Aprovações: modo GLOBAL por item (Sempre / Smart-Approve / Listas ou Perguntar)
-// — é aqui que se define o padrão (★ na aba Tools) — e as listas
-// globais (whitelist/blacklist) de comandos, processos e páginas, com busca, edição e "Testar".
+// — é aqui que se define o padrão (★ na aba Tools do chat) — e, em subpáginas, os padrões do
+// Smart-Approve e as listas globais (whitelist/blacklist) de comandos, processos e páginas, com
+// busca, edição e "Testar".
 import {
   Ban,
   Check,
@@ -11,6 +12,7 @@ import {
   Plus,
   Search,
   Trash2,
+  TriangleAlert,
   X
 } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
@@ -30,11 +32,15 @@ import {
   CapturePromptsFields,
   ENVIRONMENT_PLACEHOLDER
 } from '../panel/SmartContextFields'
-import { CollapsibleSection, NumberInput, ToggleRow } from '../panel/fields'
+import { NumberInput, ToggleRow } from '../panel/fields'
 import { AutoTextarea } from '../ui/controls'
 import { useStore } from '../../store'
 import { C, HelpTip } from '../ui/Tooltip'
 import { ListEntryEditor, ModeSelector } from './ApprovalControls'
+import { SettingsPages } from '../SettingsPages'
+import { buildPages, type PageSpec } from '../ui/pageNodes'
+import { settingsTabShape } from '../../lib/settingsNav'
+import { changedSummary, shortModel } from '../../lib/configSummary'
 
 const ITEM_DESC: Record<ApprovalItem, string> = {
   commands: 'Tool shell — cada comando é desmontado em sub-comandos (|, &&, ;, $(…), bash -c…).',
@@ -54,14 +60,14 @@ const ITEM_DESC: Record<ApprovalItem, string> = {
     'Tool schedule — lembrete ou tool num horário/intervalo, sem ninguém olhando. Com tool, vale o mais restritivo entre este item e o da tool; aprovado, cada disparo roda sem perguntar.'
 }
 
-/** (?) ao lado do título "Aprovações" (era a linha de introdução da página). */
-export function ApprovalsHelp(): React.JSX.Element {
+/** (?) ao lado do título "Aprovações". */
+function ApprovalsHelp(): React.JSX.Element {
   return (
-    <HelpTip label="Aprovações" wide>
+    <>
       <p>Modo padrão de cada item em todos os chats.</p>
       <p>
-        Cada chat (aba Tools) e cada persona pode ajustar; lá a opção igual ao padrão daqui aparece
-        com ★, e quem não ajustou segue este padrão.{' '}
+        Cada chat (configurações do chat → Tools) e cada persona pode ajustar; lá a opção igual ao
+        padrão daqui aparece com ★, e quem não ajustou segue este padrão.{' '}
         <strong className="text-fg/90">process_stop</strong> nunca pede confirmação: o agente só
         enxerga e para processos do próprio chat. As demais tools (leitura, apresentar arquivos,
         histórico, controle de subagentes, perguntas ao usuário) também nunca pedem.
@@ -71,8 +77,8 @@ export function ApprovalsHelp(): React.JSX.Element {
         vale).
       </p>
       <p>
-        <strong className="text-fg/80">Smart-Approve</strong>: o modelo juiz escolhido no chat (aba
-        Tools → Smart-Approve) aprova ou pergunta; em Comandos/Processos/Páginas ele só complementa
+        <strong className="text-fg/80">Smart-Approve</strong>: o modelo juiz escolhido no chat
+        (Tools → Smart-Approve) aprova ou pergunta; em Comandos/Processos/Páginas ele só complementa
         as listas (blacklist bloqueia, o que a whitelist libera roda sem ele); sem modelo →
         pergunta.
       </p>
@@ -84,16 +90,26 @@ export function ApprovalsHelp(): React.JSX.Element {
         <strong className="text-fg/80">Perguntar</strong> (demais itens): cada chamada pede sua
         confirmação.
       </p>
-    </HelpTip>
+    </>
   )
 }
 
-export function ApprovalsSettings(): React.JSX.Element {
+const LIST_ITEMS = ['commands', 'processes', 'pages'] as const
+
+/** Linha de cada lista (Aprovações › Listas). */
+const LIST_DESC: Record<ApprovalListItem, string> = {
+  commands: 'shell — cada sub-comando (|, &&, ;, $(…), bash -c…) passa pelas listas',
+  processes: 'process_start — mesma análise dos comandos, com listas próprias',
+  pages: 'browse_url — domínio (github.com, *.github.com) ou prefixo de URL'
+}
+
+/** Página Aprovações: o modo de cada item, nos 4 grupos. */
+function ApprovalModes(): React.JSX.Element {
   const settings = useStore((s) => s.approvalSettings)
   const update = useStore((s) => s.updateApprovalSettings)
-  const [listItem, setListItem] = useState<ApprovalListItem>('commands')
   const setMode = (item: ApprovalItem, mode: ApprovalMode): void =>
     void update({ modes: { ...settings.modes, [item]: mode } })
+  const smart = settings.smart
   return (
     <div className="space-y-5" data-testid="approvals-settings">
       {APPROVAL_ITEM_GROUPS.map((g) => (
@@ -117,31 +133,42 @@ export function ApprovalsSettings(): React.JSX.Element {
               />
             </div>
           ))}
+          {g.items.includes('editFile') && (
+            <div data-testid="accept-edits-in-root" className="pt-1">
+              <ToggleRow
+                label="Aceitar edições dentro da raiz do chat"
+                help={
+                  'Desligado (padrão).\nLigado: write_file/edit_file com caminho (após seguir links) dentro da raiz do chat rodam sem perguntar e sem o juiz, qualquer que seja o modo acima. Caminhos protegidos continuam perguntando.\nCada chat e persona pode ajustar.'
+                }
+                checked={smart.acceptEditsInRoot}
+                onChange={(acceptEditsInRoot) =>
+                  void update({ smart: { ...smart, acceptEditsInRoot } })
+                }
+              />
+            </div>
+          )}
         </div>
       ))}
+    </div>
+  )
+}
 
-      <SmartDefaults />
-
-      <div className="settings-section settings-divided">
-        <div className="mb-3 flex items-center gap-1 border-b border-border">
-          {(['commands', 'processes', 'pages'] as const).map((it) => (
-            <button
-              key={it}
-              type="button"
-              onClick={() => setListItem(it)}
-              className={cn(
-                '-mb-px border-b-2 px-2.5 pb-1.5 text-[12.5px] transition-colors',
-                listItem === it
-                  ? 'border-accent text-fg'
-                  : 'border-transparent text-subtle hover:text-fg'
-              )}
-            >
-              Listas · {ITEM_LABEL[it]}
-            </button>
-          ))}
-        </div>
-        <ListsEditor key={listItem} item={listItem} />
-      </div>
+/** Uma lista (Aprovações › Listas › Comandos…): aviso do modo, busca, whitelist, blacklist e teste. */
+function ListPage({ item }: { item: ApprovalListItem }): React.JSX.Element {
+  const mode = useStore((s) => s.approvalSettings.modes[item])
+  return (
+    <div className="space-y-4" data-testid="approval-list-page" data-item={item}>
+      {mode === 'always' && (
+        <p
+          data-testid="lists-inactive"
+          className="flex items-start gap-1.5 rounded-lg border border-warning/25 bg-warning/[0.06] px-2.5 py-1.5 text-[11.5px] text-warning"
+        >
+          <TriangleAlert className="mt-px size-3.5 shrink-0" />
+          {ITEM_LABEL[item]} está em “Sempre permitir”: estas listas só valem nos modos Listas e
+          Smart-Approve.
+        </p>
+      )}
+      <ListsEditor key={item} item={item} />
     </div>
   )
 }
@@ -468,11 +495,10 @@ function Tester({ item }: { item: ApprovalListItem }): React.JSX.Element {
 }
 
 /**
- * Padrões globais do Smart-Approve (setting `smartApproveDefaults`, sincronizado): descrição do
- * ambiente, "Aceitar edições dentro da raiz", a coleta automática de contexto e os prompts do
- * resumidor. Cada chat/persona pode ajustar.
+ * Aprovações › Smart-Approve: padrões globais do juiz (setting `smartApproveDefaults`,
+ * sincronizado) — descrição do ambiente e max_tokens da resposta. Cada chat/persona pode ajustar.
  */
-function SmartDefaults(): React.JSX.Element {
+function SmartJudgeFields(): React.JSX.Element {
   const smart = useStore((s) => s.approvalSettings.smart)
   const update = useStore((s) => s.updateApprovalSettings)
   const [env, setEnv] = useState(smart.environment)
@@ -483,24 +509,14 @@ function SmartDefaults(): React.JSX.Element {
   }
   const set = (p: Partial<typeof smart>): void => void update({ smart: { ...smart, ...p } })
   return (
-    <div data-testid="smart-defaults" className="settings-section settings-divided space-y-3">
-      <div className="text-[11.5px] text-subtle">
-        Padrões globais (cada chat e persona pode ajustar)
-      </div>
-      <ToggleRow
-        label="Aceitar edições dentro da raiz do chat"
-        help={
-          'Desligado (padrão).\nLigado: write_file/edit_file com caminho (após seguir links) dentro da raiz do chat rodam sem perguntar e sem o juiz. Caminhos protegidos continuam perguntando.'
-        }
-        checked={smart.acceptEditsInRoot}
-        onChange={(acceptEditsInRoot) => set({ acceptEditsInRoot })}
-      />
+    <div data-testid="smart-defaults" className="space-y-4">
       <div>
         <div className="mb-1 flex items-center gap-1.5 text-[12.5px] font-medium text-fg/90">
-          Descrição do ambiente (Smart-Approve)
-          <HelpTip label="Descrição do ambiente (Smart-Approve)">
-            Vai para o juiz de todos os chats (salvo ajuste no chat). Sincroniza entre os seus
-            dispositivos (com o sync ligado).
+          Descrição do ambiente
+          <HelpTip label="Descrição do ambiente">
+            O que o juiz precisa saber para decidir: o que é seu, o que é produção, o que pode ou
+            não. Vai para o juiz de todos os chats (salvo ajuste no chat ou na persona) e sincroniza
+            entre os seus dispositivos (com o sync ligado).
           </HelpTip>
         </div>
         <AutoTextarea
@@ -509,13 +525,13 @@ function SmartDefaults(): React.JSX.Element {
           placeholder={ENVIRONMENT_PLACEHOLDER}
           onChange={(e) => setEnv(e.target.value)}
           onBlur={() => env !== smart.environment && set({ environment: env })}
-          minRows={2}
-          maxRows={10}
+          minRows={3}
+          maxRows={12}
           className="field text-[12px] leading-relaxed"
         />
       </div>
       <div className="flex items-center gap-2.5">
-        <span className="inline-flex min-w-0 flex-1 items-center gap-1 text-[12px] text-fg/90">
+        <span className="inline-flex min-w-0 flex-1 items-center gap-1 text-[12.5px] text-fg/90">
           Máx. de tokens da resposta do juiz
           <HelpTip label="Máx. de tokens do juiz">
             <code>max_tokens</code> da chamada ao juiz do Smart-Approve em todos os chats (vazio ={' '}
@@ -535,27 +551,108 @@ function SmartDefaults(): React.JSX.Element {
           onClear={() => set({ judgeMaxTokens: null })}
         />
       </div>
-      <CaptureFields
-        value={smart.capture}
-        onChange={(capture) => set({ capture: normalizeCapture(capture) })}
-        testId="global-capture-fields"
-      />
-      <CollapsibleSection
-        id="global-capture-prompts"
-        level="sub"
-        title="Prompts do resumidor"
-        summary={{
-          text: capturePromptsSummary(smart.capturePrompts),
-          changed: capturePromptsSummary(smart.capturePrompts) !== 'padrão'
-        }}
-        warning={capturePromptsWarning(smart.capturePrompts)}
-      >
-        <CapturePromptsFields
-          value={smart.capturePrompts}
-          onChange={(capturePrompts) => set({ capturePrompts })}
-          testId="global-capture-prompts"
-        />
-      </CollapsibleSection>
     </div>
   )
+}
+
+/**
+ * Configurações → Aprovações em páginas (2026-12-04): na página, o modo de cada item (Terminal e
+ * web, Arquivos e agentes — com "Aceitar edições dentro da raiz" —, Memória, Agendamentos); em
+ * "Ajustes dos modos", Smart-Approve (padrões do juiz › Coleta de contexto › Prompts do resumidor)
+ * e Listas (Comandos, Processos, Páginas — whitelist, blacklist e "Testar").
+ */
+export function ApprovalsPages(): React.JSX.Element {
+  const settings = useStore((s) => s.approvalSettings)
+  const update = useStore((s) => s.updateApprovalSettings)
+  const smart = settings.smart
+  const capture = normalizeCapture(smart.capture)
+  const promptsText = capturePromptsSummary(smart.capturePrompts)
+  const promptsWarning = capturePromptsWarning(smart.capturePrompts)
+  const counts = (item: ApprovalListItem): { allow: number; deny: number } => ({
+    allow: settings.lists[item].allow.length,
+    deny: settings.lists[item].deny.length
+  })
+  const total = LIST_ITEMS.reduce((n, it) => n + counts(it).allow + counts(it).deny, 0)
+  const listSpec = (item: ApprovalListItem): PageSpec => {
+    const c = counts(item)
+    return {
+      description: LIST_DESC[item],
+      summary: `${c.allow} ${c.allow === 1 ? 'permitido' : 'permitidos'} · ${c.deny} ${c.deny === 1 ? 'bloqueado' : 'bloqueados'}`,
+      help: ITEM_DESC[item],
+      render: () => <ListPage item={item} />
+    }
+  }
+  const root = buildPages(settingsTabShape('approvals'), {
+    '': {
+      help: <ApprovalsHelp />,
+      helpWide: true,
+      render: () => <ApprovalModes />
+    },
+    smart: {
+      group: 'Ajustes dos modos',
+      description: 'Padrões do juiz — cada chat e persona pode ajustar',
+      summary: changedSummary(
+        [
+          smart.environment.trim() ? 'ambiente descrito' : '',
+          smart.judgeMaxTokens != null ? `juiz ${smart.judgeMaxTokens} tokens` : '',
+          capture.enabled ? 'coleta ligada' : '',
+          promptsText !== 'padrão' ? 'prompts do resumidor' : ''
+        ].filter(Boolean)
+      ),
+      help: (
+        <>
+          O juiz é o modelo escolhido em cada chat (Tools → Smart-Approve): ele decide os itens no
+          modo Smart-Approve. Estes são os padrões de todos os chats — cada persona e chat pode
+          ajustar — e sincronizam entre os seus dispositivos (com o sync ligado).
+        </>
+      ),
+      render: () => <SmartJudgeFields />
+    },
+    'smart/capture': {
+      description: 'Um modelo barato resume o que você quer e permite, para o juiz ler',
+      summary: !capture.enabled
+        ? 'desligada'
+        : capture.model
+          ? { text: `ligada · ${shortModel(capture.model)}`, changed: true }
+          : { text: 'ligada · sem modelo', changed: true },
+      render: () => (
+        <CaptureFields
+          value={smart.capture}
+          onChange={(c) => void update({ smart: { ...smart, capture: normalizeCapture(c) } })}
+          testId="global-capture-fields"
+        />
+      )
+    },
+    'smart/capture/prompts': {
+      description: 'Prompt do resumo, template da mensagem e prompt da derivação',
+      summary: promptsWarning
+        ? { text: promptsWarning, changed: true }
+        : { text: promptsText, changed: promptsText !== 'padrão' },
+      render: () => (
+        <CapturePromptsFields
+          value={smart.capturePrompts}
+          onChange={(capturePrompts) => void update({ smart: { ...smart, capturePrompts } })}
+          testId="global-capture-prompts"
+        />
+      )
+    },
+    lists: {
+      group: 'Ajustes dos modos',
+      description:
+        'O que a whitelist libera e a blacklist bloqueia em comandos, processos e páginas',
+      summary: `${total} ${total === 1 ? 'entrada' : 'entradas'}`,
+      help: (
+        <>
+          Valem para Comandos, Processos e Páginas nos modos Listas e Smart-Approve: a blacklist
+          bloqueia (tem precedência), a whitelist libera e o resto pergunta (ou vai ao juiz). No
+          modo Sempre permitir nem a blacklist vale. Cada lista tem busca e um “Testar” que mostra o
+          veredito de cada sub-comando.
+        </>
+      )
+    },
+    'lists/commands': listSpec('commands'),
+    'lists/processes': listSpec('processes'),
+    'lists/pages': listSpec('pages')
+  })!
+  return <SettingsPages root={root} />
 }

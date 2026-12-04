@@ -1,8 +1,9 @@
 // E2E contra o MOCK de UI (Playwright + `e2e/launch.ts`, sem backend, sem key) da compatibilidade modelo ↔
 // chat (SPEC → Anexos → Compatibilidade), cenário `?scenario=model-compat` (modelos com modalidades
 // conhecidas + chat "Análise da captura de tela" com uma imagem no histórico):
-//   1. seletor da aba Modelo: modelos sem visão desabilitados (aria-disabled, "não aceita imagem",
-//      tooltip com o motivo), clique não troca; modelo com visão e modelo sem metadados escolhíveis;
+//   1. seletor da página Modelo (configurações do chat): modelos sem visão desabilitados
+//      (aria-disabled, "não aceita imagem", tooltip com o motivo), clique não troca; modelo com visão
+//      e modelo sem metadados escolhíveis;
 //   2. composer: modelo incompatível trocado fora do seletor (outro dispositivo/IPC) → aviso
 //      "o modelo atual não aceita imagem" e Enter não envia (só "Enviar mesmo assim");
 //   3. chat sem mídia: nada desabilitado.
@@ -75,8 +76,15 @@ const option = (model: string): Locator =>
   page.locator(`[role=option][data-provider="OpenRouter"][data-model="${model}"]`)
 
 async function openPicker(): Promise<void> {
-  await page.getByTestId('model-pill').click()
-  const picker = page.getByTestId('right-panel').getByTestId('model-picker')
+  // a pílula abre o popover de modelo + raciocínio
+  if (
+    !(await page
+      .getByTestId('model-quick')
+      .isVisible()
+      .catch(() => false))
+  )
+    await page.getByTestId('model-pill').click()
+  const picker = page.getByTestId('model-quick').getByTestId('model-picker')
   await picker.waitFor()
   await picker.click()
   await option('openai/gpt-5').waitFor()

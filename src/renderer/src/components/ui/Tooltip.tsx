@@ -10,15 +10,18 @@ export function Tip({
   label,
   children,
   side = 'top',
-  shortcut
+  shortcut,
+  open
 }: {
   label: ReactNode
   children: ReactNode
   side?: Side
   shortcut?: string
+  /** Controlado: aberto só quando `true` (sem hover) — ex.: aviso de valor inválido no campo. */
+  open?: boolean
 }): React.JSX.Element {
   return (
-    <RT.Root>
+    <RT.Root open={open}>
       <RT.Trigger asChild>{children}</RT.Trigger>
       <RT.Portal>
         <RT.Content

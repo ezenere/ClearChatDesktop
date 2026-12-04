@@ -28,6 +28,7 @@ import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { startFakeSttServer, type FakeSttServer } from './fakes/sttServer.ts'
+import { openSettings } from './uiHelpers.ts'
 
 const AGENT = 'fake/agent-1'
 const ROOT = resolve(import.meta.dirname, '..')
@@ -233,8 +234,7 @@ async function main(): Promise<void> {
   await step(
     'Configurações → Áudio: STT para o servidor falso, tecla do PTT e silêncio 0 (sem limite)',
     async () => {
-      await page.getByRole('button', { name: /^Configurações/ }).click()
-      await page.getByRole('button', { name: 'Áudio', exact: true }).click()
+      await openSettings(page, 'Áudio')
       await page.getByTestId('audio-settings').waitFor()
       // STT: o servidor falso é cadastrado em Configurações → Provedores (OpenAI-compatível em
       // localhost, com chave) — a aba Áudio só escolhe entre os provedores cadastrados
@@ -247,9 +247,9 @@ async function main(): Promise<void> {
       await dialog().locator('input[type="password"]').fill(STT_KEY)
       await dialog().getByRole('button', { name: 'Adicionar', exact: true }).click()
       await dialog().getByText('STT falso').first().waitFor()
-      await dialog().getByRole('button', { name: 'Áudio', exact: true }).click()
-      await page.getByTestId('audio-settings').waitFor()
-      // um seletor só (Modelo): o modelo do provedor "STT falso" (listado ou pelo ID livre)
+      await openSettings(page, 'Áudio', ['stt'])
+      // Áudio › Transcrição: um seletor só (Modelo) — o modelo do provedor "STT falso" (listado
+      // ou pelo ID livre)
       await page.getByTestId('stt-model').click()
       const search = page.getByRole('textbox', { name: 'Buscar modelo' })
       await search.waitFor()
@@ -283,7 +283,8 @@ async function main(): Promise<void> {
       const fake = provs.find((p) => p.name === 'STT falso')
       assert(fake && fake.baseUrl === stt!.url.replace(/\/+$/, ''), 'provedor do STT falso')
       const masked = `${STT_KEY.slice(0, 3)}…${STT_KEY.slice(-4)}`
-      // tecla do push-to-talk: captura a próxima tecla e mostra a atual
+      // Áudio › Ditado — tecla do push-to-talk: captura a próxima tecla e mostra a atual
+      await openSettings(page, 'Áudio', ['dictation'])
       await page.getByTestId('ptt-key-capture').click()
       await page.keyboard.press('F8')
       await waitFor(

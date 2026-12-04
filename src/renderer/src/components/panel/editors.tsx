@@ -9,7 +9,12 @@ import {
   supportsCacheControl
 } from '@shared/defaults'
 import type { ChatCapability } from '@shared/modelCompat'
-import { providerKind, type ProviderKind } from '@shared/providerKinds'
+import {
+  acceptsRequestExtras,
+  isEngineKind,
+  providerKind,
+  type ProviderKind
+} from '@shared/providerKinds'
 import {
   conflictOmitted,
   effortSpec,
@@ -52,6 +57,7 @@ import {
 import { api } from '../../lib/api'
 import { useToolSearchMode } from '../../lib/useToolSearchMode'
 import { cn, formatTokens, modelMeta } from '../../lib/format'
+import { useConfigFocus } from '../../lib/configFocus'
 import { useStore } from '../../store'
 import {
   CacheInfo,
@@ -78,6 +84,7 @@ import { HelpTip } from '../ui/Tooltip'
 import {
   CollapsibleSection,
   ExtraBodyEditor,
+  Note,
   NumberInput,
   RestoreButton,
   ToggleRow
@@ -473,36 +480,56 @@ export function RequestExtrasSection({
 }: CfgProps & { scope: string }): React.JSX.Element {
   const setParam = useSetParam(cfg, patch, scope)
   const kind = useProviderKind(cfg.providerId)
+  const providerName = useStore((s) => s.providers.find((p) => p.id === cfg.providerId)?.name)
+  const applies = acceptsRequestExtras(kind)
   const saved = cfg.params.extraBody
   return (
     <CollapsibleSection
       id="request"
       title="Request"
-      summary={requestSummary(cfg, supportsCacheControl(kind))}
+      summary={requestSummary(cfg, supportsCacheControl(kind), applies)}
       inherit={['cacheEnabled', 'params.extraBody']}
       inheritClosed
       // JSON salvo inválido (ex.: vindo de outro dispositivo): abre e marca o cabeçalho
-      error={saved && validateJson(saved) ? 'JSON inválido' : null}
+      error={applies && saved && validateJson(saved) ? 'JSON inválido' : null}
     >
-      <ToggleRow
-        label="Token caching"
-        help="Breakpoints cache_control — depende do modelo/provedor"
-        checked={cfg.cacheEnabled}
-        onChange={(cacheEnabled) => patch({ cacheEnabled })}
-        info={<CacheInfo />}
-        inherit={['cacheEnabled']}
-      />
-      <div>
-        <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted">
-          Body extra (JSON) <ExtraBodyInfo />
-          <InheritMark units={['params.extraBody']} className="ml-auto" />
+      {applies ? (
+        <>
+          <ToggleRow
+            label="Token caching"
+            help="Breakpoints cache_control · padrão: segue o provedor (ligado no OpenRouter e na Anthropic)"
+            checked={cfg.cacheEnabled}
+            onChange={(cacheEnabled) => patch({ cacheEnabled })}
+            info={<CacheInfo />}
+            inherit={['cacheEnabled']}
+          />
+          <div>
+            <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted">
+              Body extra (JSON) <ExtraBodyInfo />
+              <InheritMark units={['params.extraBody']} className="ml-auto" />
+            </div>
+            <ExtraBodyEditor
+              key={scope}
+              value={cfg.params.extraBody}
+              onChange={(v) => setParam('extraBody', v)}
+            />
+          </div>
+        </>
+      ) : (
+        // motores e assinatura ChatGPT: o request.ts omite os dois — não mostra controles que não
+        // valem (nem valores herdados que divergem da persona por causa do provedor)
+        <div data-testid="request-not-applicable">
+          <Note>
+            Não se aplica {isEngineKind(kind) ? 'ao' : 'à'}{' '}
+            {providerName ?? (isEngineKind(kind) ? 'motor' : 'assinatura ChatGPT')}:{' '}
+            {isEngineKind(kind)
+              ? 'o motor roda pelo CLI, que cuida do próprio cache, e não há corpo de request para campos extras.'
+              : 'o cache é automático e a rota da assinatura aceita só os campos dela.'}{' '}
+            Token caching e body extra valem com um provedor por API (OpenRouter, Anthropic,
+            OpenAI-compatible).
+          </Note>
         </div>
-        <ExtraBodyEditor
-          key={scope}
-          value={cfg.params.extraBody}
-          onChange={(v) => setParam('extraBody', v)}
-        />
-      </div>
+      )}
     </CollapsibleSection>
   )
 }
@@ -828,11 +855,67 @@ function ToolSearchLocalMark({
   )
 }
 
-export function ToolsListSection({
+/**
+ * "Enviar tools compactadas" (1.11.0; busca nativa 1.12.0) — na seção Ferramentas do painel antigo;
+ * nas páginas, em Tools › Envio e limites.
+ */
+export function CompactToolsRow({
   cfg,
   patch,
   chatId
 }: CfgProps & { chatId?: string }): React.JSX.Element {
+  const view = useToolSearchMode(cfg, chatId)
+  const native = isNativeMode(view?.mode)
+  const compact = compactToolsOn(cfg)
+  const compactOn = TOOL_NAMES.filter(
+    (t) => cfg.enabledTools.includes(t) && sendsCompact(t, cfg)
+  ).length
+  return (
+    <div data-testid="tools-compact-row">
+      <ToggleRow
+        label="Enviar tools compactadas"
+        help={
+          <>
+            <p>
+              Economiza contexto. Onde o provedor tem busca nativa de ferramentas (Anthropic;
+              OpenRouter pela Messages API), cada tool vai completa mas adiada e o modelo a encontra
+              pela busca do provedor. Nos outros endpoints, a versão local do app: cada tool vai só
+              com o nome e uma descrição curta e o modelo lê a definição completa com tool_search.
+              Marque “completa”/“carregada” nas que devem ir inteiras desde o início.
+            </p>
+            {compact && (
+              <p>
+                <ToolSearchModeHelp view={view} fallbackCount={compactOn} />
+              </p>
+            )}
+          </>
+        }
+        checked={compact}
+        onChange={(toolsCompact) => patch({ toolsCompact })}
+        info={
+          <span className="inline-flex items-center gap-1.5">
+            <CompactToolsInfo view={view} />
+            {compact && view && view.mode !== 'off' && !native && (
+              <ToolSearchLocalMark view={view} />
+            )}
+          </span>
+        }
+        inherit={['toolsCompact']}
+      />
+    </div>
+  )
+}
+
+export function ToolsListSection({
+  cfg,
+  patch,
+  chatId,
+  compactRow = true
+}: CfgProps & {
+  chatId?: string
+  /** Mostra "Enviar tools compactadas" no topo (páginas: fica em Envio e limites). */
+  compactRow?: boolean
+}): React.JSX.Element {
   // busca nativa (1.12.0): o modo efetivo deste chat + modelo, calculado no main
   const view = useToolSearchMode(cfg, chatId)
   const native = isNativeMode(view?.mode)
@@ -845,9 +928,6 @@ export function ToolsListSection({
   // tools compactadas (1.11.0): ligado por padrão; cada tool pode ir "completa"
   const compact = compactToolsOn(cfg)
   const fullCount = normalizeToolsFull(cfg.toolsFull).length
-  const compactOn = TOOL_NAMES.filter(
-    (t) => cfg.enabledTools.includes(t) && sendsCompact(t, cfg)
-  ).length
   // recolhida (como todas as seções do painel), o resumo mostra quantas estão ligadas
   return (
     <CollapsibleSection
@@ -864,38 +944,11 @@ export function ToolsListSection({
         changed: count < TOOL_NAMES.length || phoneOff || !compact || fullCount > 0
       }}
     >
-      <div data-testid="tools-compact-row" className="mb-2.5">
-        <ToggleRow
-          label="Enviar tools compactadas"
-          help={
-            <>
-              <p>
-                Economiza contexto. Onde o provedor tem busca nativa de ferramentas (Anthropic;
-                OpenRouter pela Messages API), cada tool vai completa mas adiada e o modelo a
-                encontra pela busca do provedor. Nos outros endpoints, a versão local do app: cada
-                tool vai só com o nome e uma descrição curta e o modelo lê a definição completa com
-                tool_search. Marque “completa”/“carregada” nas que devem ir inteiras desde o início.
-              </p>
-              {compact && (
-                <p>
-                  <ToolSearchModeHelp view={view} fallbackCount={compactOn} />
-                </p>
-              )}
-            </>
-          }
-          checked={compact}
-          onChange={(toolsCompact) => patch({ toolsCompact })}
-          info={
-            <span className="inline-flex items-center gap-1.5">
-              <CompactToolsInfo view={view} />
-              {compact && view && view.mode !== 'off' && !native && (
-                <ToolSearchLocalMark view={view} />
-              )}
-            </span>
-          }
-          inherit={['toolsCompact']}
-        />
-      </div>
+      {compactRow && (
+        <div className="mb-2.5">
+          <CompactToolsRow cfg={cfg} patch={patch} chatId={chatId} />
+        </div>
+      )}
       <div className="-mx-1.5 space-y-px">
         {TOOL_NAMES.map((t) => {
           const on = cfg.enabledTools.includes(t)
@@ -1009,7 +1062,7 @@ function SubagentMemoryLine({
   onOpenMemory?: () => void
 }): React.JSX.Element {
   const cols = useMemoryCollections()
-  const focusConfig = useStore((s) => s.focusConfig)
+  const focusConfig = useConfigFocus()
   const mem = memoryConfigOf(cfg)
   const active = memoryWillSend(mem, cols)
   const on = mem.subagents && active

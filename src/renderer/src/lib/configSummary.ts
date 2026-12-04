@@ -96,7 +96,13 @@ export function paramsSummary(params: ChatParams): SectionSummary {
   return changedSummary(on.map((k) => `${k} ${num(params[k] as number)}`))
 }
 
-export function requestSummary(cfg: ChatConfig, defaultCache: boolean): SectionSummary {
+export function requestSummary(
+  cfg: ChatConfig,
+  defaultCache: boolean,
+  /** O provedor usa cache/body extra? (motores e assinatura ChatGPT não — acceptsRequestExtras) */
+  applies = true
+): SectionSummary {
+  if (!applies) return { text: 'não se aplica', changed: false }
   const changes: string[] = []
   if (cfg.cacheEnabled !== defaultCache)
     changes.push(cfg.cacheEnabled ? 'cache ligado' : 'cache desligado')

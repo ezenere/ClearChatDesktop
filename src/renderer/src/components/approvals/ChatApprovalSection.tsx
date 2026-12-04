@@ -16,6 +16,7 @@ import { smartApproveActive } from '@shared/smartApprove'
 import type { ApprovalItem, ApprovalMode } from '@shared/types'
 import { approvalsSummary } from '../../lib/configSummary'
 import { cn } from '../../lib/format'
+import { useConfigFocus } from '../../lib/configFocus'
 import { useStore } from '../../store'
 import { AutoApproveInfo } from '../apiDocs'
 import type { CfgProps } from '../panel/editors'
@@ -38,7 +39,7 @@ export function ChatApprovalSection({
   const global = useStore((s) => s.approvalSettings.modes)
   const globalAccept = useStore((s) => s.approvalSettings.smart.acceptEditsInRoot)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
-  const focusConfig = useStore((s) => s.focusConfig)
+  const focusConfig = useConfigFocus()
   const overrides = normalizeChatModes(cfg.approvalModes)
   const judge = smartApproveActive(cfg.smartApprove)
   // chat que herda a persona: ★ = o modo herdado (persona → global) e escolher ★ volta a herdar

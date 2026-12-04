@@ -18,7 +18,6 @@ export type BarItemId =
   | 'schedules'
   // composer
   | 'composer-status'
-  | 'context-meter'
   | 'model-pill'
   | 'spend'
   | 'voice-controls'
@@ -54,7 +53,6 @@ export const BAR_ITEMS: Record<BarItemId, BarItemSpec> = {
     levels: [0, 2],
     doc: '"Aguardando aprovação" / "Trabalhando…" → só o ponto pulsante'
   },
-  'context-meter': { priority: 70, levels: [0, 1, 2], doc: '"38k / 200k · 19%" → "19%" → anel' },
   'model-pill': {
     priority: 65,
     levels: [0, 1, 2],

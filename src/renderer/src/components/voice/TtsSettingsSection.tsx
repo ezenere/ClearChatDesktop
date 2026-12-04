@@ -70,13 +70,30 @@ type Clips = {
   staleToolOnly: boolean
 }
 
+/** Ajuda da seção (e da página Configurações → Áudio › Fala). */
+export function TtsHelp(): React.JSX.Element {
+  return (
+    <>
+      <p>
+        Síntese de fala da chamada de voz: um provedor cadastrado em Configurações → Provedores
+        (OpenRouter, ElevenLabs, OpenAI-compatível — inclusive um servidor local, como o
+        Kokoro-FastAPI), o motor local Kokoro (pesos ONNX baixados aqui; a fonemização pt-BR usa o{' '}
+        <C>espeak-ng</C> do sistema) ou a GPU (Modo avançado). Modelos e vozes vêm da lista do
+        provedor.
+      </p>
+      <p>A chave do provedor fica no processo principal e nunca chega à tela.</p>
+    </>
+  )
+}
+
 export function TtsSettingsSection({
   tts,
   providers,
   models,
   runtime,
   onCommit,
-  choice
+  choice,
+  bare
 }: {
   tts: TtsSettings
   providers: ProviderOption[]
@@ -93,6 +110,8 @@ export function TtsSettingsSection({
     /** Frases próprias da persona/chat (1.18.0): os clipes são gerados/conferidos com elas. */
     pools?: unknown
   }
+  /** A seção é a página inteira (título e ajuda no cabeçalho da página — `TTS_HELP`). */
+  bare?: boolean
 }): React.JSX.Element | null {
   const voiceApi = api.voice
   /** Com `choice`: a voz da persona/chat vai junto do teste/prévia/clipes (não a deste dispositivo). */
@@ -409,20 +428,10 @@ export function TtsSettingsSection({
   return (
     <AudioSection
       title={choice ? `Voz ${choice.where}` : 'Fala (TTS)'}
+      bare={bare}
       first={!!choice}
       testId={choice ? 'tts-choice-section' : 'tts-section'}
-      help={
-        <>
-          <p>
-            Síntese de fala da chamada de voz: um provedor cadastrado em Configurações → Provedores
-            (OpenRouter, ElevenLabs, OpenAI-compatível — inclusive um servidor local, como o
-            Kokoro-FastAPI), o motor local Kokoro (pesos ONNX baixados aqui; a fonemização pt-BR usa
-            o <C>espeak-ng</C> do sistema) ou a GPU (Modo avançado). Modelos e vozes vêm da lista do
-            provedor.
-          </p>
-          <p>A chave do provedor fica no processo principal e nunca chega à tela.</p>
-        </>
-      }
+      help={<TtsHelp />}
       info={
         isGpu ? (
           <ApiInfo title="Fala local (GPU)">

@@ -139,9 +139,15 @@ app.on('window-all-closed', () => app.quit())
     await page.mouse.move(2, 2)
     await page.waitForTimeout(400) // transição
     assert.equal(await opacity(), '0')
-    await msgBlock('stale-while-revalidate').hover()
-    await page.waitForTimeout(400)
-    assert.equal(await opacity(), '1')
+    // logo após abrir o chat a lista ainda pode se acomodar (o hover cai em outra mensagem):
+    // repete o hover até a transição terminar
+    let op = ''
+    for (let i = 0; i < 8 && op !== '1'; i++) {
+      await msgBlock('stale-while-revalidate').hover()
+      await page.waitForTimeout(400)
+      op = await opacity()
+    }
+    assert.equal(op, '1')
     await shot('01-branched-chat')
   })
 

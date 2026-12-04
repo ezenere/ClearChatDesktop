@@ -53,8 +53,14 @@ import { canAutoOpen } from '../lib/fileSources'
 import { nextReasoningClock, type ReasoningClock } from '../lib/reasoning'
 import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, parsePanelWidth } from '../lib/panelLayout'
 import { VOICE_CALL_INACTIVE, type VoiceCallState } from '@shared/voice'
+import { SECTION_PAGE } from '../lib/configPages'
+import { splitPath } from '../lib/pageTree'
 
 export type View = { kind: 'new' } | { kind: 'chat'; chatId: string; sessionId: string }
+
+/** O chat aberto (configurações do chat sem chat dado). */
+const currentChatId = (s: { view: View }): string | null =>
+  s.view.kind === 'chat' ? s.view.chatId : null
 
 export interface AppSettings {
   defaultProviderId: string | null
@@ -106,55 +112,22 @@ export type SettingsTab =
   | 'audio'
 
 /**
- * Destinos de `setSettingsOpen` além das abas: sub-telas (`audio:local` = Configurações → Áudio →
- * "Modelos locais", com "← Áudio").
+ * Destinos de `setSettingsOpen`: a aba ou uma subpágina dela pelo caminho (`approvals/lists`,
+ * `audio/local` — lib/settingsPages.ts). `audio:local` = nome antigo de `audio/local`.
  */
-export type SettingsTarget = SettingsTab | 'audio:local'
+export type SettingsTarget = SettingsTab | `${SettingsTab}/${string}` | 'audio:local'
 
-/** Sub-tela da aba Áudio (principal ou "Modelos locais" — CPU + GPU). */
-export type AudioSettingsView = 'main' | 'local'
-
-export type PanelTab = 'model' | 'chat' | 'tools' | 'memory' | 'voice' | 'files'
-
-const PANEL_TABS: PanelTab[] = ['model', 'chat', 'tools', 'memory', 'voice', 'files']
+/** `'approvals/lists'` → aba + caminho dentro dela. */
+export function parseSettingsTarget(t: SettingsTarget): { tab: SettingsTab; path: string[] } {
+  if (t === 'audio:local') return { tab: 'audio', path: ['local'] }
+  const [tab, ...path] = t.split('/').filter(Boolean)
+  return { tab: tab as SettingsTab, path }
+}
 
 /** Alvo de "abrir em Configurações → Memórias" (link de tool, card de extração, painel). */
 export interface MemoryFocus {
   memoryId?: string
   collectionId?: string
-}
-const PANEL_TAB_KEY = 'clearchat.panelTab'
-
-/** Seção do painel → aba onde ela mora (focusConfig). */
-const SECTION_TAB: Record<string, PanelTab> = {
-  modelo: 'model',
-  contexto: 'chat',
-  'contexto-janela': 'chat',
-  raiz: 'chat',
-  'smart-approve': 'tools',
-  aprovacoes: 'tools',
-  memoria: 'memory',
-  'memoria-subagentes': 'memory',
-  skills: 'tools',
-  'skills-subagentes': 'tools',
-  'voice-call': 'voice'
-}
-
-function loadPanelTab(): PanelTab {
-  try {
-    const v = localStorage.getItem(PANEL_TAB_KEY) as PanelTab | null
-    return v && PANEL_TABS.includes(v) ? v : 'model'
-  } catch {
-    return 'model'
-  }
-}
-
-function savePanelTab(tab: PanelTab): void {
-  try {
-    localStorage.setItem(PANEL_TAB_KEY, tab)
-  } catch {
-    /* armazenamento indisponível: só não lembra */
-  }
 }
 
 /** Largura do painel lateral (lib/panelLayout): local do dispositivo, nunca sincroniza. */
@@ -245,13 +218,15 @@ interface State {
   errors: Record<string, string | undefined>
   models: Record<string, ModelsEntry>
   panelOpen: boolean
-  panelTab: PanelTab
   /** Largura do painel lateral (px; lembrada em localStorage). */
   panelWidth: number
   settingsOpen: boolean
   settingsTab: SettingsTab
-  /** Sub-tela de Configurações → Áudio (volta a 'main' ao trocar de aba). */
-  settingsAudioView: AudioSettingsView
+  /**
+   * Subpágina aberta dentro da aba (caminho — vazio = a página da aba; ex.: Aprovações → ['lists',
+   * 'commands']). Volta a vazio ao trocar de aba.
+   */
+  settingsPath: string[]
   previewSessionId: string | null
   toasts: Toast[]
   compactions: Record<string, CompactionState | undefined>
@@ -272,8 +247,10 @@ interface State {
   /** Pedido para a aba Arquivos do chat ir até uma pasta (clique num `@pasta/`); `n` muda a cada pedido. */
   filesNav: Record<string, { dir: string; n: number } | undefined>
   capabilities: AppCapabilities
-  /** Seção do painel Config para rolar até (ex.: 'contexto'). */
+  /** Seção para rolar até nas configurações do chat (ex.: 'contexto'). */
   configFocus: string | null
+  /** Configurações do chat abertas (modal): o chat e a página (lib/configPages). */
+  chatConfig: { chatId: string; path: string[] } | null
   /** Anexos ainda não enviados, por sessão (composer). */
   pendingAttachments: Record<string, PendingAttachment[]>
   /** Processos em segundo plano (process_start) por chat (evento `processes-updated`). */
@@ -439,7 +416,8 @@ interface Actions {
   retryConnection(id: string): Promise<void>
   cancelRetry(id: string): Promise<void>
   loadModels(providerId: string, force?: boolean): Promise<void>
-  setPanel(open: boolean, tab?: PanelTab): void
+  /** Painel direito (a árvore de arquivos do chat). */
+  setPanel(open: boolean): void
   /** Largura do painel lateral; `persist` grava (fim do arraste, teclado, duplo clique). */
   setPanelWidth(width: number, persist?: boolean): void
   /** Abre um arquivo no visualizador do chat (vira o arquivo ativo). */
@@ -452,7 +430,7 @@ interface Actions {
   mentionFile(chatId: string, path: string, name: string): void
   /** × do chip: para de mencionar (o painel de arquivo continua aberto). */
   dismissMention(chatId: string): void
-  /** Abre o painel na aba Arquivos, na pasta `dir` (absoluta). */
+  /** Abre o painel de arquivos na pasta `dir` (absoluta). */
   showFolder(chatId: string, dir: string): void
   /**
    * Arquivo/pasta renomeado (`to`) ou excluído (`to` null) pela aba Arquivos: recarrega as
@@ -461,15 +439,20 @@ interface Actions {
   fileMoved(chatId: string, from: string, to: string | null): void
   setViewerWidth(width: number, persist?: boolean): void
   setSettingsOpen(open: boolean, tab?: SettingsTarget): void
-  /** Troca a sub-tela de Configurações → Áudio ("Modelos locais" ↔ principal). */
-  setAudioSettingsView(view: AudioSettingsView): void
+  /** Vai a uma subpágina da aba aberta (caminho dentro dela). */
+  setSettingsPath(path: string[]): void
   setPreview(sessionId: string | null): void
   toast(text: string, kind?: Toast['kind']): void
   dismissToast(id: number): void
   dismissError(sessionId: string): void
   /** Compactar a conversa (idle → já; rodando → agenda). */
   compact(sessionId: string, retry?: boolean): Promise<void>
+  /** Abre as configurações do chat atual na página da seção antiga (lib/configPages SECTION_PAGE). */
   focusConfig(section: string | null): void
+  /** Abre as configurações de um chat (null = o chat aberto) numa página ('tools/approvals'). */
+  openChatConfig(chatId: string | null, path?: string | readonly string[]): void
+  setChatConfigPath(path: string[]): void
+  closeChatConfig(): void
   /** Recarrega os processos em segundo plano do chat. */
   loadProcesses(chatId: string): Promise<void>
   stopProcess(chatId: string, id: string): Promise<void>
@@ -611,11 +594,10 @@ export const useStore = create<Store>()((set, get) => ({
   errors: {},
   models: {},
   panelOpen: true,
-  panelTab: loadPanelTab(),
   panelWidth: loadPanelWidth(),
   settingsOpen: false,
   settingsTab: 'providers',
-  settingsAudioView: 'main',
+  settingsPath: [],
   previewSessionId: null,
   toasts: [],
   compactions: {},
@@ -627,6 +609,7 @@ export const useStore = create<Store>()((set, get) => ({
   filesNav: {},
   capabilities: { bwrap: false, ripgrep: false },
   configFocus: null,
+  chatConfig: null,
   pendingAttachments: {},
   processes: {},
   schedules: {},
@@ -1267,7 +1250,7 @@ export const useStore = create<Store>()((set, get) => ({
   },
 
   openSkills(name) {
-    set({ settingsOpen: true, settingsTab: 'skills', skillsFocus: name ?? null })
+    set({ settingsOpen: true, settingsTab: 'skills', settingsPath: [], skillsFocus: name ?? null })
   },
 
   async loadMcp() {
@@ -1283,7 +1266,7 @@ export const useStore = create<Store>()((set, get) => ({
   },
 
   openMcp(id) {
-    set({ settingsOpen: true, settingsTab: 'mcp', mcpFocus: id ?? null })
+    set({ settingsOpen: true, settingsTab: 'mcp', settingsPath: [], mcpFocus: id ?? null })
   },
 
   async answerMcpElicit(id, action, values) {
@@ -1454,9 +1437,8 @@ export const useStore = create<Store>()((set, get) => ({
     }
   },
 
-  setPanel(open, tab) {
-    if (tab) savePanelTab(tab)
-    set((s) => ({ panelOpen: open, panelTab: tab ?? s.panelTab }))
+  setPanel(open) {
+    set({ panelOpen: open })
   },
   setPanelWidth(width, persist) {
     set({ panelWidth: width })
@@ -1480,10 +1462,8 @@ export const useStore = create<Store>()((set, get) => ({
     }))
   },
   showFolder(chatId, dir) {
-    savePanelTab('files')
     set((s) => ({
       panelOpen: true,
-      panelTab: 'files',
       filesNav: { ...s.filesNav, [chatId]: { dir, n: (s.filesNav[chatId]?.n ?? 0) + 1 } }
     }))
   },
@@ -1543,17 +1523,13 @@ export const useStore = create<Store>()((set, get) => ({
     if (persist) saveViewerWidth(width)
   },
   setSettingsOpen(open, tab) {
-    if (tab === 'audio:local')
-      return set({ settingsOpen: open, settingsTab: 'audio', settingsAudioView: 'local' })
-    // aba explícita = a tela principal dela (sem aba: reabre onde estava)
-    set((s) => ({
-      settingsOpen: open,
-      settingsTab: tab ?? s.settingsTab,
-      ...(tab ? { settingsAudioView: 'main' as const } : {})
-    }))
+    // destino explícito = a aba (e a subpágina dele); sem destino: reabre onde estava
+    if (!tab) return set({ settingsOpen: open })
+    const t = parseSettingsTarget(tab)
+    set({ settingsOpen: open, settingsTab: t.tab, settingsPath: t.path })
   },
-  setAudioSettingsView(view) {
-    set({ settingsAudioView: view })
+  setSettingsPath(path) {
+    set({ settingsPath: path })
   },
   setPreview(sessionId) {
     set({ previewSessionId: sessionId })
@@ -1623,14 +1599,31 @@ export const useStore = create<Store>()((set, get) => ({
   },
 
   openMemory(focus) {
-    set({ settingsOpen: true, settingsTab: 'memory', memoryFocus: focus ?? null })
+    set({ settingsOpen: true, settingsTab: 'memory', settingsPath: [], memoryFocus: focus ?? null })
   },
 
   focusConfig(section) {
     if (!section) return set({ configFocus: null })
-    const panelTab = SECTION_TAB[section] ?? 'model'
-    savePanelTab(panelTab)
-    set({ configFocus: section, panelOpen: true, panelTab })
+    const chatId = currentChatId(get())
+    if (!chatId) return
+    set({
+      configFocus: section,
+      chatConfig: { chatId, path: [...(SECTION_PAGE[section] ?? ['model'])] }
+    })
+  },
+
+  openChatConfig(chatId, path) {
+    const id = chatId ?? currentChatId(get())
+    if (!id) return
+    const p = typeof path === 'string' ? splitPath(path) : [...(path ?? [])]
+    // sem caminho ("Propriedades", ⚙) → Geral
+    set({ chatConfig: { chatId: id, path: p.length ? p : ['general'] } })
+  },
+  setChatConfigPath(path) {
+    set((s) => (s.chatConfig ? { chatConfig: { ...s.chatConfig, path } } : {}))
+  },
+  closeChatConfig() {
+    set({ chatConfig: null, configFocus: null })
   }
 }))
 

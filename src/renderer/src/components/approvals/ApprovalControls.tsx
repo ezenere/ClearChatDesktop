@@ -15,7 +15,7 @@ import { cn } from '../../lib/format'
 import { Button } from '../ui/controls'
 import { HelpTip, Tip } from '../ui/Tooltip'
 
-export const SMART_NEEDS_MODEL = 'Escolha um modelo de Smart-Approve abaixo'
+export const SMART_NEEDS_MODEL = 'Escolha o modelo do juiz em Tools › Smart-Approve'
 export const STAR_HINT =
   'A estrela marca o padrão global; escolher a opção com estrela segue o padrão global.'
 

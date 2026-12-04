@@ -15,6 +15,7 @@
 //   CLEARCHAT_E2E_DIR=/tmp/algum-dir node e2e/sync.spec.ts [filtro]
 import type { ElectronApplication, Page } from 'playwright'
 import { launchElectron } from './launch.ts'
+import { closeChatConfig, openChatConfig, openSettings } from './uiHelpers.ts'
 import {
   createWriteStream,
   existsSync,
@@ -907,13 +908,15 @@ async function main(): Promise<void> {
         chunk.ok && chunk.typed && chunk.len === 512 * 1024 && chunk.size === 1_200_000,
         `pedaço de 512 KiB: ${JSON.stringify(chunk)}`
       )
-      // UI: aba Arquivos de B mostra a raiz do host e abre no painel por blob URL
+      // UI: painel de arquivos de B mostra a raiz do host e abre no painel por blob URL
       await openChatUi(B, 'Chat com terminal')
-      if (!(await B.page.getByRole('tab', { name: 'Arquivos' }).count()))
-        await B.page.getByRole('button', { name: 'Abrir painel' }).click()
-      await B.page.getByRole('tab', { name: 'Arquivos' }).click()
+      // painel direito = só arquivos (2026-12-04)
+      if (!(await B.page.getByTestId('right-panel').isVisible()))
+        await B.page.getByRole('banner').getByRole('button', { name: 'Abrir painel' }).click()
       const panel = B.page.getByTestId('right-panel')
       await panel.getByTestId('files-remote').waitFor({ timeout: 10_000 })
+      // o painel ficou montado com a listagem de antes da pasta existir: recarrega
+      await panel.getByRole('button', { name: 'Recarregar' }).click()
       await panel.getByTestId('files-entry').filter({ hasText: 'remoto' }).click()
       await panel.getByTestId('files-entry').filter({ hasText: 'relatorio.md' }).click()
       const viewer = B.page.getByTestId('file-viewer')
@@ -1148,12 +1151,13 @@ async function main(): Promise<void> {
         (await api<any>(B, 'settings.get', 'updateDismissedVersion')) !== '99.0.0',
         'aviso dispensado é local'
       )
-      // a UI de B recarregou (Configurações → Aprovações mostra o ambiente novo)
+      // a UI de B recarregou (Configurações → Aprovações › Smart-Approve mostra o ambiente novo)
       await B.page.keyboard.press('Control+,')
       await B.page
         .getByRole('dialog')
         .getByRole('button', { name: 'Aprovações', exact: true })
         .click()
+      await B.page.getByRole('dialog').getByTestId('page-link-smart').click()
       const env = B.page.getByRole('textbox', { name: 'Descrição do ambiente global' })
       await waitFor(
         async () => (await env.inputValue()).startsWith('Ambiente vindo do PC'),
@@ -1289,10 +1293,9 @@ async function main(): Promise<void> {
         `settings de voz de B intactas: ${JSON.stringify(vB)}`
       )
 
-      // UI de B: Configurações → Áudio mostra o silêncio DE B (o do PC não chega)
-      await B.page.keyboard.press('Control+,')
-      await B.page.getByRole('dialog').getByRole('button', { name: 'Áudio', exact: true }).click()
-      const silence = B.page.getByLabel('Silêncio que encerra a gravação (ms)')
+      // UI de B: Configurações › Áudio › Ditado mostra o silêncio DE B (o do PC não chega)
+      const audio = await openSettings(B.page, 'Áudio', ['dictation'])
+      const silence = audio.getByLabel('Silêncio que encerra a gravação (ms)')
       await silence.waitFor()
       assert(
         (await silence.inputValue()) === String(beforeB.audioInput.silenceStopMs),
@@ -1300,33 +1303,43 @@ async function main(): Promise<void> {
       )
       await shot(B, '12-audio-local-do-dispositivo')
       await B.page.keyboard.press('Escape')
-      // chat em B: marcadores e selo de ditado; aba Voz do painel com a chamada desligada
+      // chat em B: marcadores e selo de ditado; Voz do chat com a chamada desligada
       await openChatUi(B, 'Projeto compartilhado')
       await B.page.getByTestId('call-marker').first().waitFor({ timeout: 10_000 })
       assert((await B.page.getByTestId('call-marker').count()) >= 2, 'dois marcadores na tela')
       await B.page.getByTestId('voice-badge').first().waitFor({ timeout: 10_000 })
-      if (!(await B.page.getByTestId('right-panel').isVisible()))
-        await B.page.getByRole('banner').getByRole('button', { name: 'Abrir painel' }).click()
-      await B.page.getByTestId('right-panel').getByRole('tab', { name: 'Voz' }).click()
-      // seções recolhidas por padrão: abre a da chamada
-      const callHead = B.page.getByTestId('right-panel').getByTestId('collapse-voice-call-chat')
-      if ((await callHead.getAttribute('aria-expanded')) !== 'true') await callHead.click()
-      const enabled = B.page.getByTestId('right-panel').getByTestId('voice-call-enabled')
+      // configurações do chat (modal) › Voz › Chamada de voz
+      const cfg = await openChatConfig(B.page, 'voice/call')
+      const enabled = cfg.getByTestId('voice-call-enabled')
       await enabled.waitFor()
       assert((await enabled.getAttribute('data-effective')) === 'off', 'chamada desligada no chat')
       await shot(B, '13-voz-do-chat-sincronizada')
-      await B.page.getByRole('banner').getByRole('button', { name: 'Fechar painel' }).click()
+      await closeChatConfig(B.page)
     }
   )
 
   await step('Configurações → Conta (screenshot) e dispositivos', async () => {
     await B.page.keyboard.press('Control+,')
-    await B.page.getByRole('button', { name: 'Conta' }).click()
+    await B.page.getByRole('button', { name: 'Conta', exact: true }).click()
     await B.page.getByTestId('account-tab').waitFor()
     await sleep(800)
     await shot(B, '11-conta')
     const devs = await api<any[]>(B, 'sync.devices')
     assert(devs.length === 2 && devs.some((d) => d.current), 'dois dispositivos')
+    // Conta › Dispositivos: a linha resume e a subpágina lista os dois
+    const devLink = B.page.getByTestId('page-link-devices')
+    await B.page
+      .locator('div.group', { has: devLink })
+      .getByTestId('page-link-summary')
+      .filter({ hasText: /^2 dispositivos · \d online$/ })
+      .waitFor()
+    await devLink.click()
+    await B.page.getByTestId('sync-devices').waitFor()
+    const n = await B.page.getByTestId('sync-device').count()
+    assert(n === 2, `dois na lista (${n})`)
+    await shot(B, '11b-dispositivos')
+    await B.page.getByTestId('page-back').click()
+    await B.page.getByTestId('account-tab').waitFor()
     await B.page.keyboard.press('Escape')
   })
 
@@ -1418,18 +1431,14 @@ async function main(): Promise<void> {
       await B.page.reload()
       await B.page.waitForFunction(() => !!(window as any).api, null, { timeout: 30_000 })
       await openChatUi(B, 'Chat que herda')
-      if (!(await B.page.getByTestId('right-panel').isVisible()))
-        await B.page.getByRole('banner').getByRole('button', { name: 'Abrir painel' }).click()
-      const panel = B.page.getByTestId('right-panel')
-      await panel.getByRole('tab', { name: 'Modelo' }).click()
+      // configurações do chat (modal) › Modelo: o system prompt fica na própria página
+      const panel = await openChatConfig(B.page, 'model')
       await panel.getByTestId('inherit-banner').waitFor({ timeout: 10_000 })
-      const sp = panel.getByTestId('collapse-system-prompt')
-      if ((await sp.getAttribute('aria-expanded')) !== 'true') await sp.click()
       await panel
         .locator('[data-testid="inherit-revert"][data-units="systemPrompt"]')
         .waitFor({ timeout: 10_000 })
       await shot(B, '50-heranca-proprio-em-b')
-      await B.page.getByRole('banner').getByRole('button', { name: 'Fechar painel' }).click()
+      await closeChatConfig(B.page)
     }
   )
 

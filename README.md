@@ -24,7 +24,7 @@ macOS (Apple Silicon e Intel) e Linux (AppImage, .deb, .pacman, .tar.gz).
 ## Destaques
 
 - **Qualquer provedor**: OpenAI-compatible genérico, OpenRouter e Anthropic nativa (PDF como documento,
-  prompt caching, thinking/effort). Parâmetros que o modelo não aceita somem do painel e não vão na request;
+  prompt caching, thinking/effort). Parâmetros que o modelo não aceita somem das configurações do chat e não vão na request;
   os níveis de `reasoning_effort` vêm do `/models` do provedor (OpenRouter `supported_efforts`, Anthropic
   `capabilities.effort`), com tabela conferida só onde a API não informa.
 - **Agente com ferramentas**: arquivos, shell do usuário (zsh/bash com o seu ambiente), processos em segundo
@@ -142,12 +142,21 @@ npm run install:local -- --uninstall
   → não definido). A pílula do header mostra "<Provedor> · <modelo>".
 - **Personas** (presets de chat, `src/shared/presets.ts`): modelo, system prompt, parâmetros, tools,
   aprovação, contexto, assinatura etc. (opcionalmente o diretório raiz). No Novo chat escolha uma no
-  topo; ao editar qualquer campo aparece "Salvar como persona" (nova ou atualizando a de origem). A aba
-  Chat do painel salva a config do chat atual; Configurações → Personas lista, edita, duplica, apaga e
-  define a padrão. Campos que a persona não define seguem "Novos chats"; a "Padrão" (criada na 1ª
+  topo; ao editar qualquer campo aparece "Salvar como persona" (nova ou atualizando a de origem). Em
+  Configurações do chat › Chat dá para salvar a config do chat atual; Configurações → Personas lista,
+  duplica, apaga e define a padrão, e clicar numa persona abre o editor (Personas › ‹nome›, com as
+  mesmas páginas das configurações do chat e um só Salvar/Descartar). Campos que a persona não define seguem "Novos chats"; a "Padrão" (criada na 1ª
   execução, apagável) não define nenhum. Provedor + modelo da persona andam juntos: sem modelo → o
   par padrão; provedor apagado → o par padrão, com aviso.
-- **Painel direito**: abas Modelo · Chat · Tools (com a seção Skills) · Memória · Arquivos; "Ver request" ({ }) no cabeçalho.
+- **Painel direito**: só a árvore de pastas do chat ("Arquivos"), com "Ver request" ({ }) e ⚙ no cabeçalho.
+- **Configurações do chat** (modal): abre pelo ⚙ do painel, por "Propriedades" no clique direito de um chat
+  da lista e pelos atalhos do chat (pílula do modelo, medidor de contexto, selo de aprovação…). Barra lateral
+  Geral · Modelo · Chat · Tools · Memória · Voz com busca; cada página mostra o principal e leva ao específico
+  por linhas com resumo ("Tools › Smart-Approve › Avançado"), com o caminho no título e "← voltar". **Geral**
+  (a que o ⚙ e "Propriedades" abrem): renomear o chat (ou "Gerar título"), persona, modelo, pasta, datas, ID
+  e "Apagar chat" com confirmação.
+- **Configurações** (modal): cada aba também é uma árvore de páginas (ex.: Aprovações › Listas › Comandos;
+  Pesquisa na web › Tavily); a busca da barra lateral acha as subpáginas.
 
 ## Workspace, contexto e limites
 
@@ -156,8 +165,8 @@ npm run install:local -- --uninstall
   persiste entre chamadas da sessão (o card do bash mostra o diretório atual). Com "Confinar
   ferramentas à raiz" (padrão), as tools de arquivo recusam caminhos fora dela (após `realpath`:
   `..` e symlinks não escapam). "Bash em sandbox" (só se o `bwrap`/bubblewrap estiver instalado)
-  roda o terminal com a raiz gravável e o resto do sistema somente leitura. Novo chat e aba Arquivos
-  têm "Nova pasta…" para começar um projeto do zero.
+  roda o terminal com a raiz gravável e o resto do sistema somente leitura. O painel de arquivos tem
+  "Nova pasta…" para começar um projeto do zero.
 - **Contexto**: o medidor no composer mostra `tokens da última resposta / janela do modelo`
   (`context_length` do `/models`, ou a janela definida no chat). No limite (padrão 90%) aparece o
   banner "Compactar conversa"; opcionalmente compacta sozinho (subagentes: sempre). A compactação
@@ -214,7 +223,7 @@ npm run install:local -- --uninstall
   **Smart-Approve** (o juiz decide) ou **Listas** (nos itens sem listas: **Perguntar**). Padrão global em
   Configurações → **Aprovações** (terminal/web em Listas/Perguntar; arquivos, chats e subagentes em Sempre
   permitir). `process_stop` nunca pergunta (só para processos do próprio chat).
-- Cada chat (aba Tools) e persona pode ajustar: a opção igual ao padrão global tem uma **★**. Sem ajuste, o
+- Cada chat (configurações do chat › Tools › Aprovações) e persona pode ajustar: a opção igual ao padrão global tem uma **★**. Sem ajuste, o
   chat segue o global (a opção ★ aparece marcada e acompanha se o global mudar); escolher a opção ★ volta a
   seguir o global, escolher outra fixa o modo naquele chat.
 - **Listas** (globais): o comando é desmontado em sub-comandos (`|`, `&&`, `;`, `$(…)`, `bash -c`…) e,
@@ -273,8 +282,8 @@ npm run install:local -- --uninstall
   mesmas ferramentas e o resultado vira um card no chat (fora do histórico enviado).
 - **UI**: Configurações → **Memórias** é o único lugar de criar/editar (coleções por categoria com ícone e
   descrição; lista da coleção com busca; detalhe com título/resumo/detalhes editáveis no lugar, contadores dos
-  limites, reordenar, "Sempre carregar", mover, origem e "Substitui / Substituída por"). A aba **Memória**
-  do painel e o editor de personas só **selecionam**: coleções por categoria (selos *da persona* /
+  limites, reordenar, "Sempre carregar", mover, origem e "Substitui / Substituída por"). A página **Memória**
+  das configurações do chat e do editor de personas só **seleciona**: coleções por categoria (selos *da persona* /
   *adicionada* / *desligada aqui*, ★ na escrita da persona, "Restaurar"), coleção de escrita, instruções,
   extração ("Extrair memórias agora" só no chat), "Atualizar memória" e subagentes — com (i) do índice exato (`memory.preview`) ou "Nada de memória vai para a API".
   Cards das tools com chips das mudanças (abrem a memória nas Configurações) e card da extração.
@@ -400,7 +409,7 @@ CLEARCHAT_E2E_DIR=/tmp/clearchat-smart-e2e npm run test:e2e:smart
 CLEARCHAT_E2E_DIR=/tmp/clearchat-memory-e2e npm run test:e2e:memory
 
 # E2E da UI da memória contra o mock (builda o renderer mock numa pasta de rascunho — não mexe em out/;
-# Configurações → Memórias, aba Memória, persona, cards; screenshots 1280x820 e 900x600 em $CLEARCHAT_E2E_DIR/shots)
+# Configurações → Memórias, Memória nas configurações do chat, persona, cards; screenshots 1280x820 e 900x600 em $CLEARCHAT_E2E_DIR/shots)
 CLEARCHAT_E2E_DIR=/tmp/clearchat-memory-ui-e2e npm run test:e2e:memory-ui
 
 # E2E do layout do chat contra o mock (composer flutuante sobre a lista: cada estado da pilha de baixo —
@@ -442,7 +451,7 @@ OPENROUTER_API_KEY=sk-or-... CLEARCHAT_E2E_DIR=/tmp/clearchat-ui-e2e npm run tes
 OPENROUTER_API_KEY=... node e2e/ui.spec.ts 'delegate'
 ```
 
-- O E2E do Smart-Approve (`e2e/smart-approve.spec.ts`) percorre: seção na aba Tools (habilitar só com modelo,
+- O E2E do Smart-Approve (`e2e/smart-approve.spec.ts`) percorre: Tools › Smart-Approve nas configurações do chat (habilitar só com modelo,
   remover modelo, rótulos inválidos não salvam, tempo máximo, prompt/placeholders), juiz APPROVED (roda, linha
   verde, custo no rodapé, body com `temperature: 0`/sem tools, agente não vê o juiz), REJECTED (resultado
   negado ao agente) + "Executar mesmo assim" (mensagem do usuário, chamada idêntica roda sem juiz, liberação
@@ -453,18 +462,18 @@ OPENROUTER_API_KEY=... node e2e/ui.spec.ts 'delegate'
   PWD), write/read de arquivo, aprovação de bash (Sim / Não / Sim + whitelist), fila (chip)
   e ⚡, Parar, delegate_task + subsessão (banner + composer próprio), edição de modelo/system prompt/params com
   conferência no "Ver request", modo texto (tools nativas off), assinatura de app none/cline nos
-  headers, aba Arquivos ("Usar como PWD"), edição de provider, editar/apagar/regenerar, erro HTTP
+  headers, painel de arquivos ("Usar como PWD"), edição de provider, editar/apagar/regenerar, erro HTTP
   persistido, reinício do app, indicador global de aprovação de subagente e layout em 900x600 — e
   também dois provedores no seletor de modelo (um OpenAI-compatible falso servido pelo próprio teste
   em 127.0.0.1 — `/models` + `/chat/completions` SSE — e um quebrado): grupos com cabeçalho, recolher
   (lembrado), busca nos dois, o mesmo id no grupo 2 → "Ver request" (URL/headers), pílula e a request
   chegando ao provedor falso; subsessões antigas no provedor delas; "Modelo padrão" (par) nas
   Configurações, persona com provedor apagado (aviso) e provedor apagado = não definido; e ainda o medidor de contexto, o banner de compactação (forçado com uma janela minúscula), o botão
-  Compactar (divisor + card do resumo + "Ver request" compactado), a aba Arquivos confinada à raiz
-  ("Usar como raiz", "Nova pasta…") e "Nova pasta…" no Novo chat — e ainda as abas do painel (Modelo ·
-  Chat · Tools · Arquivos, "Ver request" de qualquer aba, aba lembrada entre reinícios) e as personas:
+  Compactar (divisor + card do resumo + "Ver request" compactado), o painel de arquivos confinado à
+  raiz ("Usar como raiz", "Nova pasta…") e "Nova pasta…" no Novo chat — e ainda o modal "Configurações do
+  chat" (Modelo · Chat · Tools, "Ver request" do painel) e as personas:
   criar no Novo chat depois de editar (Personalizado → Salvar como persona), começar um chat dela,
-  salvar do painel (com a raiz), editar/duplicar/definir padrão/apagar nas Configurações.
+  salvar das configurações do chat (com a raiz), editar/duplicar/definir padrão/apagar nas Configurações.
 - Anexos — backend (`node e2e/backend.spec.ts anexo`): PNG gerado (quadrado vermelho "CC42") descrito por
   um modelo de visão barato (`E2E_VISION_MODEL`, padrão `openai/gpt-4.1-nano`), texto + PDF entendidos, áudio
   wav (`E2E_AUDIO_MODEL`, padrão `google/gemini-3.1-flash-lite`), anexo na fila e no ⚡, erros legíveis,

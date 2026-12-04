@@ -5,8 +5,8 @@ import { cn, formatTokens } from '../../lib/format'
 import { useContextInfo } from '../../lib/useContextInfo'
 import { isBusy, useStore } from '../../store'
 import { Button } from '../ui/controls'
+import { Ring } from '../ui/ProgressRing'
 import { Tip } from '../ui/Tooltip'
-import { barAttrs, useBarLevel } from '../../lib/useBarCollapse'
 
 const fmtInt = (n: number): string => n.toLocaleString('pt-BR')
 
@@ -17,39 +17,10 @@ function levelClass(pct: number | null, threshold: number): string {
   return 'text-subtle'
 }
 
-function Ring({ pct, className }: { pct: number | null; className?: string }): React.JSX.Element {
-  const r = 5.5
-  const c = 2 * Math.PI * r
-  const p = Math.max(0, Math.min(1, pct ?? 0))
-  return (
-    <svg viewBox="0 0 14 14" className={cn('size-3.5 shrink-0 -rotate-90', className)}>
-      <circle
-        cx="7"
-        cy="7"
-        r={r}
-        fill="none"
-        stroke="currentColor"
-        strokeOpacity={0.2}
-        strokeWidth={2}
-      />
-      {pct != null && (
-        <circle
-          cx="7"
-          cy="7"
-          r={r}
-          fill="none"
-          stroke="currentColor"
-          strokeWidth={2}
-          strokeLinecap="round"
-          strokeDasharray={`${c * p} ${c}`}
-          className="transition-[stroke-dasharray] duration-500"
-        />
-      )}
-    </svg>
-  )
-}
-
-/** Medidor compacto "38k / 200k · 19%" (anel + texto). Clique → seção Contexto da config. */
+/**
+ * Medidor compacto: só o anel, logo depois da pílula do modelo (2026-12-04 — os números ficam no
+ * tooltip e no aria-label; antes "Contexto ◯"). Clique → seção Contexto das configurações do chat.
+ */
 export function ContextMeter({
   chat,
   session,
@@ -61,7 +32,6 @@ export function ContextMeter({
 }): React.JSX.Element | null {
   const info = useContextInfo(chat, session)
   const focusConfig = useStore((s) => s.focusConfig)
-  const level = useBarLevel('context-meter')
   const { usage, window, pct, threshold } = info
   if (!usage) return null
   const u = usage.usage
@@ -69,6 +39,7 @@ export function ContextMeter({
     <div className="max-w-[300px] space-y-1 py-0.5 text-[11.5px] leading-relaxed">
       <div className="font-medium text-fg">
         Contexto {usage.estimated ? '(estimativa pós-compactação)' : 'em uso'}
+        {window ? ` · ${Math.round((pct ?? 0) * 100)}% da janela` : ''}
       </div>
       <div className="text-muted">
         {fmtInt(usage.used)} tokens
@@ -99,37 +70,27 @@ export function ContextMeter({
       <button
         type="button"
         data-testid="context-meter"
-        {...barAttrs('context-meter', level)}
-        aria-label="Contexto em uso"
+        aria-label={
+          window
+            ? `Contexto em uso: ${usage.estimated ? '~' : ''}${formatTokens(usage.used)} de ${formatTokens(window)} (${Math.round((pct ?? 0) * 100)}%)`
+            : `Contexto em uso: ${formatTokens(usage.used)} tokens (janela desconhecida)`
+        }
+        data-used={usage.used}
+        data-window={window ?? undefined}
+        data-pct={pct != null ? Math.round(pct * 100) : undefined}
+        data-estimated={usage.estimated || undefined}
         onClick={(e) => {
           e.stopPropagation()
           // janela desconhecida ("definir janela") → abre direto os ajustes de janela/compactação
           focusConfig(window ? 'contexto' : 'contexto-janela')
         }}
         className={cn(
-          'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-lg px-1.5 text-[11px] whitespace-nowrap tabular-nums transition-colors hover:bg-hover',
+          'no-drag flex h-7 shrink-0 items-center justify-center rounded-lg px-1 transition-colors hover:bg-hover',
           levelClass(pct, threshold),
           className
         )}
       >
         <Ring pct={pct} />
-        {level === 1 && (
-          <span>{window ? `${Math.round((pct ?? 0) * 100)}%` : formatTokens(usage.used)}</span>
-        )}
-        <span className={cn(level > 0 && 'hidden')}>
-          {usage.estimated ? '~' : ''}
-          {formatTokens(usage.used)}
-          {window ? (
-            <>
-              <span className="text-faint"> / </span>
-              {formatTokens(window)}
-              <span className="text-faint"> · </span>
-              {Math.round((pct ?? 0) * 100)}%
-            </>
-          ) : (
-            <span className="text-faint"> tokens · definir janela</span>
-          )}
-        </span>
       </button>
     </Tip>
   )

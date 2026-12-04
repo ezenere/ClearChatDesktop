@@ -16,7 +16,7 @@ import {
 import { KEEPALIVE_MAX_PER_TURN } from '@shared/voicePolicy'
 import { ToggleRow } from '../panel/fields'
 import { Button } from '../ui/controls'
-import { NumberRow, SubHeading } from './audioUi'
+import { NumberRow } from './audioUi'
 
 /** Pool → texto do campo (uma frase por linha). */
 const poolText = (pool: readonly string[]): string => pool.join('\n')
@@ -89,7 +89,6 @@ export function DelayPhrasesSettings({
   const set = (patch: Partial<VoiceDelayPhrases>): void => onChange({ ...dp, ...patch })
   return (
     <div className="space-y-3" data-testid="voice-call-delay-phrases">
-      <SubHeading>Frases de espera</SubHeading>
       <ToggleRow
         label="Frases de espera"
         checked={dp.enabled}

@@ -17,7 +17,7 @@
 // Uso:
 //   unset ELECTRON_RUN_AS_NODE
 //   npm run build
-//   CLEARCHAT_E2E_DIR=/tmp/algum-dir node e2e/compact-ui.spec.ts
+//   CLEARCHAT_E2E_DIR=/tmp/algum-dir node --import ./e2e/ts-hooks.mjs e2e/compact-ui.spec.ts
 import type { ElectronApplication, Page } from 'playwright'
 import { launchElectron } from './launch.ts'
 import { createWriteStream, mkdirSync, rmSync } from 'node:fs'
@@ -27,6 +27,14 @@ import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import { COMPACT_TOOLS_PROMPT, TOOL_SHORT_DESCRIPTIONS } from '../src/shared/compactTools.ts'
 import { TOOL_SEARCH_LOCAL_NOTICE } from '../src/shared/toolSearch.ts'
+import {
+  chatConfigDialog,
+  closeChatConfig,
+  openChatConfig,
+  openSettings,
+  openSubpages,
+  settingsDialog
+} from './uiHelpers.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const BASE = resolve(process.env.CLEARCHAT_E2E_DIR || join(tmpdir(), 'clearchat-compact-ui'))
@@ -278,9 +286,14 @@ async function step(name: string, fn: () => Promise<string | void>): Promise<voi
   }
 }
 
-const panel = (): ReturnType<Page['getByTestId']> => page.getByTestId('right-panel')
+// configurações do chat (modal, 2026-12-04 — era o painel direito com abas)
+const panel = (): ReturnType<Page['getByTestId']> => chatConfigDialog(page)
+/**
+ * A marca "neste chat ↺" da linha. A seção (sem título → ícones no cabeçalho da página) também
+ * mostra a marca com as unidades próprias dela; a da linha é a última no DOM.
+ */
 const mark = (unit: string): ReturnType<Page['locator']> =>
-  panel().locator(`[data-testid="inherit-revert"][data-units="${unit}"]`)
+  panel().locator(`[data-testid="inherit-revert"][data-units="${unit}"]`).last()
 const chat = async (): Promise<any> => (await api<any[]>('chats.list'))[0]
 const preview = async (): Promise<any> =>
   api<any>('agent.previewRequest', (await chat()).mainSessionId)
@@ -288,17 +301,35 @@ const preview = async (): Promise<any> =>
 const tooltip = (): ReturnType<Page['locator']> =>
   page.locator('[data-radix-popper-content-wrapper]').filter({ hasText: 'Enviado à API' })
 
-async function panelTab(name: string): Promise<void> {
-  if (!(await panel().count())) await page.getByRole('button', { name: 'Abrir painel' }).click()
-  await panel().getByRole('tab', { name, exact: true }).click()
+/**
+ * Página das configurações do chat (`tools/list` = Ferramentas, `tools/sending` = Envio e limites,
+ * `voice/call/tools`…). Ferramentas e "Enviar tools compactadas" ficam em páginas diferentes.
+ */
+async function cfgPage(path: string): Promise<void> {
+  await openChatConfig(page, path)
 }
 
-/** Abre a seção recolhível `id` (todas começam fechadas; o aberto fica lembrado). */
-async function expand(id: string, scope = panel()): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
+/**
+ * Tira o mouse de cima de tudo em passos: o tooltip do Radix (conteúdo "hoverable") só fecha com um
+ * pointermove FORA da área de tolerância entre o gatilho e o conteúdo — um salto único até (5,5)
+ * vira o próprio ponto de saída e o tooltip fica aberto.
+ */
+async function mouseAway(): Promise<void> {
+  await page.mouse.move(5, 5, { steps: 8 })
+  await page.mouse.move(8, 420, { steps: 4 })
+}
+
+/**
+ * Fecha tooltips SEM Esc: com o modal aberto, o Esc fecha o modal (pilha de camadas de
+ * ui/escape.ts) — os tooltips de hover fecham ao tirar o mouse.
+ */
+async function dismissTips(): Promise<void> {
+  await mouseAway()
+  await page
+    .locator('[data-radix-popper-content-wrapper]')
+    .first()
+    .waitFor({ state: 'detached', timeout: 3000 })
+    .catch(() => {})
 }
 
 /**
@@ -311,8 +342,7 @@ async function openModeHelp(
   const btn = scope.getByRole('button', { name: 'Ajuda: Enviar tools compactadas' }).first()
   await btn.scrollIntoViewIfNeeded()
   for (let i = 0; ; i++) {
-    await page.mouse.move(5, 5)
-    await page.keyboard.press('Escape')
+    await mouseAway()
     await page
       .getByTestId('help-tip-content')
       .waitFor({ state: 'detached', timeout: 3000 })
@@ -336,8 +366,7 @@ async function openApi(scope: ReturnType<Page['locator']>): Promise<string> {
   const btn = scope.getByRole('button', { name: 'O que é enviado para a API' }).first()
   await btn.scrollIntoViewIfNeeded()
   for (let i = 0; ; i++) {
-    await page.mouse.move(5, 5)
-    await page.keyboard.press('Escape')
+    await mouseAway()
     await tooltip()
       .waitFor({ state: 'detached', timeout: 3000 })
       .catch(() => {})
@@ -391,8 +420,8 @@ async function main(): Promise<void> {
   await step(
     'aba Tools: "Enviar tools compactadas" ligado; versão local com o motivo e o aviso; o </> mostra o prompt fixo e a tool_search',
     async () => {
-      await panelTab('Tools')
-      await expand('tools-list')
+      // "Enviar tools compactadas" mora em Tools › Envio e limites
+      await cfgPage('tools/sending')
       const rowEl = panel().getByTestId('tools-compact-row')
       await rowEl.waitFor()
       const sw = rowEl.getByRole('switch', { name: 'Enviar tools compactadas' })
@@ -427,6 +456,8 @@ async function main(): Promise<void> {
   await step(
     '</> de cada tool: a definição compacta (descrição curta + parâmetros vazios)',
     async () => {
+      await dismissTips()
+      await cfgPage('tools/list')
       const tip = await openApi(row('read_file'))
       assert(
         tip.includes(TOOL_SHORT_DESCRIPTIONS.read_file.replace(/\s+/g, ' ')),
@@ -455,7 +486,7 @@ async function main(): Promise<void> {
   await step(
     'chip "completa": vira própria do chat (toolsFull.read_file), </> e request completos',
     async () => {
-      await page.mouse.move(5, 5)
+      await dismissTips()
       await row('read_file').getByTestId('tool-full-read_file').click()
       await mark('toolsFull.read_file').waitFor({ timeout: 5000 })
       const c = await waitFor(async () => {
@@ -488,11 +519,7 @@ async function main(): Promise<void> {
         textOf(req.body.messages[0].content).endsWith(`\n\n${COMPACT_TOOLS_PROMPT}`),
         'prompt no fim'
       )
-      await page.mouse.move(5, 5)
-      await page.keyboard.press('Escape')
-      await tooltip()
-        .waitFor({ state: 'detached', timeout: 3000 })
-        .catch(() => {})
+      await dismissTips()
       await row('read_file').scrollIntoViewIfNeeded()
       await shot('compact-03-chip-completa')
     }
@@ -509,12 +536,14 @@ async function main(): Promise<void> {
   await step(
     'desligar a compactação: unidade toolsCompact própria; request sem tool_search nem prompt',
     async () => {
-      await page.mouse.move(5, 5)
+      await dismissTips()
+      await cfgPage('tools/sending')
       const rowEl = panel().getByTestId('tools-compact-row')
       await rowEl.scrollIntoViewIfNeeded()
       await rowEl.getByRole('switch', { name: 'Enviar tools compactadas' }).click()
       await mark('toolsCompact').waitFor({ timeout: 5000 })
       await waitFor(async () => (await chat()).config.toolsCompact === false, 'toolsCompact false')
+      await cfgPage('tools/list')
       assert((await panel().getByTestId('tool-full-shell').count()) === 0, 'sem chips')
       const req = await preview()
       const names = req.body.tools.map((t: any) => t.function.name)
@@ -524,15 +553,19 @@ async function main(): Promise<void> {
       assert(sh.function.parameters.properties.command, 'shell completa')
       const tip = await openApi(row('shell'))
       assert(tip.includes('"command"'), '</> completo')
-      // voltar a herdar
-      await page.mouse.move(5, 5)
+      // voltar a herdar (a marca de toolsCompact fica em Envio e limites; a do read_file em
+      // Ferramentas)
+      await dismissTips()
+      await cfgPage('tools/sending')
       await mark('toolsCompact').click()
       await waitFor(async () => (await chat()).config.toolsCompact === true, 'herda de novo')
+      await cfgPage('tools/list')
       await mark('toolsFull.read_file').click()
       await waitFor(async () => {
         const x = await chat()
         return JSON.stringify(x.config.overrides) === '{}' && x
       }, 'nada próprio')
+      await closeChatConfig(page)
     }
   )
 
@@ -568,26 +601,34 @@ async function main(): Promise<void> {
   await step(
     'persona: a mesma opção no editor; desligar nela → o chat que herda segue ao vivo',
     async () => {
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
-      const dlg = page.getByRole('dialog')
-      await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
-      const r = dlg.getByTestId('preset-row').filter({ hasText: 'Agente' })
-      await r.hover()
-      await r.getByRole('button', { name: 'Editar' }).click()
+      // Configurações › Personas › Agente (o rascunho vale para todas as subpáginas)
+      const dlg = await openSettings(page, 'Personas')
+      await dlg
+        .getByTestId('preset-row')
+        .filter({ hasText: 'Agente' })
+        .getByTestId('preset-open')
+        .click()
       const ed = dlg.getByTestId('preset-editor')
-      await ed.getByRole('tab', { name: 'Tools' }).click()
-      await expand('tools-list', ed)
-      const sw = ed.getByRole('switch', { name: 'Enviar tools compactadas' })
-      assert((await sw.getAttribute('aria-checked')) === 'true', 'persona: ligado (Novos chats)')
-      await ed.getByTestId('tool-full-shell').click()
+      await ed.waitFor()
+      await openSubpages(dlg, ['tools', 'list'])
+      await dlg.getByTestId('tool-full-shell').click()
       assert(
-        (await ed.getByTestId('tool-full-shell').innerText()) === 'completa',
+        (await dlg.getByTestId('tool-full-shell').innerText()) === 'completa',
         'chip na persona'
       )
+      // Tools › Envio e limites
+      await dlg.getByTestId('page-back').click()
+      await openSubpages(dlg, ['sending'])
+      const sw = dlg.getByRole('switch', { name: 'Enviar tools compactadas' })
+      assert((await sw.getAttribute('aria-checked')) === 'true', 'persona: ligado (Novos chats)')
       await sw.click()
-      await dlg.getByRole('button', { name: 'Salvar persona' }).click()
+      await dlg
+        .getByTestId('preset-editor-footer')
+        .getByRole('button', { name: 'Salvar persona' })
+        .click()
+      await dlg.getByTestId('preset-editor-footer').waitFor({ state: 'detached', timeout: 5000 })
       await page.keyboard.press('Escape')
-      await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 5000 })
+      await settingsDialog(page).waitFor({ state: 'detached', timeout: 5000 })
       const p = (await api<any[]>('presets.list')).find((x) => x.id === persona)
       assert(p.config.toolsCompact === false, 'persona grava toolsCompact')
       assert(JSON.stringify(p.config.toolsFull) === '["shell"]', JSON.stringify(p.config.toolsFull))
@@ -596,10 +637,9 @@ async function main(): Promise<void> {
         return x.config.toolsCompact === false && x
       }, 'chat segue a persona')
       assert(JSON.stringify(c.config.overrides) === '{}', 'continua herdando')
-      await panelTab('Tools')
-      await expand('tools-list')
+      await cfgPage('tools/sending')
       const csw = panel().getByRole('switch', { name: 'Enviar tools compactadas' })
-      assert((await csw.getAttribute('aria-checked')) === 'false', 'painel mostra o herdado')
+      assert((await csw.getAttribute('aria-checked')) === 'false', 'chat mostra o herdado')
       const req = await preview()
       assert(!req.body.tools.some((t: any) => t.function.name === 'tool_search'), 'sem tool_search')
       // volta ao padrão para os próximos passos
@@ -614,8 +654,8 @@ async function main(): Promise<void> {
   await step(
     'chamada de voz: a lista de tools próprias tem o </> com o que vai (compacta)',
     async () => {
-      await panelTab('Voz')
-      await expand('voice-call-chat')
+      // Voz › Chamada de voz › Tools na chamada
+      await cfgPage('voice/call/tools')
       const tsw = panel().getByRole('switch', { name: 'Tools próprias na chamada' })
       await tsw.scrollIntoViewIfNeeded()
       await tsw.click()
@@ -625,8 +665,9 @@ async function main(): Promise<void> {
       const tip = await openApi(list.locator('[data-tool="shell"]'))
       assert(tip.includes(TOOL_SHORT_DESCRIPTIONS.shell), 'shell compacta no </> da chamada')
       await shot('compact-05-voz-tools')
-      await page.mouse.move(5, 5)
+      await dismissTips()
       await tsw.click()
+      await closeChatConfig(page)
     }
   )
 
@@ -634,7 +675,6 @@ async function main(): Promise<void> {
     'busca nativa da Anthropic: linha do modo, </> com a entrada de busca e os itens com defer_loading',
     async () => {
       await page.mouse.move(5, 5)
-      await page.keyboard.press('Escape')
       const p = await api('providers.create', {
         name: 'Anthropic falsa',
         kind: 'anthropic',
@@ -654,8 +694,7 @@ async function main(): Promise<void> {
         .first()
         .click()
       await page.getByText('Pronto.').first().waitFor({ timeout: 20_000 })
-      await panelTab('Tools')
-      await expand('tools-list')
+      await cfgPage('tools/sending')
       const rowEl = panel().getByTestId('tools-compact-row')
       await rowEl.scrollIntoViewIfNeeded()
       await waitFor(
@@ -669,13 +708,7 @@ async function main(): Promise<void> {
       const lineText = (await line.innerText()).replace(/\s+/g, ' ')
       assert(lineText.includes('Busca nativa da Anthropic'), lineText)
       assert((await help.getByTestId('tool-search-local-notice').count()) === 0, 'sem aviso')
-      await page.mouse.move(5, 5)
-      await page.keyboard.press('Escape')
-      // chip vira "adiada"
-      assert(
-        (await row('shell').getByTestId('tool-full-shell').innerText()) === 'adiada',
-        'chip adiada'
-      )
+      await dismissTips()
       const tip = await openApi(rowEl)
       assert(tip.includes('"type": "tool_search_tool_regex_20251119"'), 'entrada de busca no </>')
       assert(tip.includes('"name": "tool_search_tool_regex"'), tip)
@@ -686,8 +719,13 @@ async function main(): Promise<void> {
       ).trim()
       assert(nativePrompt.startsWith('Algumas ferramentas deste chat estão adiadas'), nativePrompt)
       await shot('toolsearch-00-native-anthropic-entrada-busca')
-      await page.mouse.move(5, 5)
-      await page.keyboard.press('Escape')
+      await dismissTips()
+      // chip vira "adiada" (Tools › Ferramentas)
+      await cfgPage('tools/list')
+      assert(
+        (await row('shell').getByTestId('tool-full-shell').innerText()) === 'adiada',
+        'chip adiada'
+      )
       const t2 = await openApi(row('shell'))
       assert(t2.includes('"defer_loading": true'), 'item com defer_loading')
       assert(t2.includes('"input_schema"') && t2.includes('"command"'), 'definição completa')
@@ -695,8 +733,7 @@ async function main(): Promise<void> {
       // datetime foi usada no turno da versão local (sem busca nativa junto): carregada nesta
       // request e fora da lista do prompt fixo nativo
       assert(!nativePrompt.includes('datetime'), 'datetime fora da lista de adiadas')
-      await page.mouse.move(5, 5)
-      await page.keyboard.press('Escape')
+      await dismissTips()
       const t3 = await openApi(row('datetime'))
       assert(!t3.includes('"defer_loading"') && t3.includes('Vai carregada'), t3)
       assert(t3.includes('já foi usada no histórico'), 'explica a carga forçada')
@@ -709,8 +746,8 @@ async function main(): Promise<void> {
       assert(!JSON.stringify(req.body.system ?? '').includes(COMPACT_TOOLS_PROMPT), 'sem prompt')
       const sysText = req.body.system.map((b: any) => b.text).join('')
       assert(sysText.endsWith(`\n\n${nativePrompt}`), 'prompt fixo nativo no fim do system')
-      await page.mouse.move(5, 5)
-      await page.keyboard.press('Escape')
+      await dismissTips()
+      await closeChatConfig(page)
     }
   )
 

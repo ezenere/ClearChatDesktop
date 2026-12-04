@@ -237,7 +237,7 @@ async function pickModel(combobox: Locator, id: string): Promise<void> {
 }
 
 async function openDefaults(): Promise<void> {
-  await page.getByRole('button', { name: 'Configurações' }).first().click()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click()
   await dialog().getByRole('button', { name: 'Novos chats', exact: true }).click()
   await group().waitFor()
 }

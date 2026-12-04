@@ -9,7 +9,6 @@ import {
 } from '@shared/voice'
 import { ToggleRow } from '../panel/fields'
 import { Button } from '../ui/controls'
-import { SubHeading } from './audioUi'
 import { ToolPhrasePoolFields } from './PhrasePoolFields'
 
 export function ToolPhrasesSettings({
@@ -24,7 +23,6 @@ export function ToolPhrasesSettings({
   const set = (patch: Partial<VoiceToolPhrases>): void => onChange({ ...tp, ...patch })
   return (
     <div className="space-y-3" data-testid="voice-call-tool-phrases">
-      <SubHeading>Frases de ferramenta</SubHeading>
       <ToggleRow
         label="Frases de ferramenta"
         checked={tp.enabled}

@@ -23,12 +23,9 @@ import { InheritContext as Ctx, useInherit, type InheritCtx } from './inheritCon
 /** Provê a herança do chat aos editores de dentro (só quando ela vale aqui). */
 export function ChatInheritProvider({
   chat,
-  banner = false,
   children
 }: {
   chat: Chat
-  /** Linha no topo da aba dizendo de quem os campos sem marca herdam (abas Modelo/Tools/Memória). */
-  banner?: boolean
   children: ReactNode
 }): React.JSX.Element {
   const presets = useStore((s) => s.presets)
@@ -57,29 +54,36 @@ export function ChatInheritProvider({
       own: ownUnits(chat.config)
     }
   }, [chat.config, chat.id, preset, settings, providers, revertUnits])
+  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}
+
+/**
+ * Linha "Campos sem marca seguem X ao vivo" das configurações do chat (só quando o chat herda de uma
+ * persona; dentro do `ChatInheritProvider`).
+ */
+export function InheritBanner({ className }: { className?: string }): React.JSX.Element | null {
+  const value = useInherit()
+  if (!value) return null
   return (
-    <Ctx.Provider value={value}>
-      {banner && value && (
-        <div
-          data-testid="inherit-banner"
-          className="flex items-center gap-1.5 border-b border-border/70 bg-accent-soft/20 px-4 py-1.5 text-[11.5px] leading-snug text-subtle"
-        >
-          <span className="min-w-0 flex-1">
-            Campos sem marca seguem <span className="text-fg/85">“{value.personaName}”</span> ao
-            vivo
-          </span>
-          <HelpTip label="Herança da persona">
-            Os campos que você mudou neste chat ficam marcados com{' '}
-            <span className="inline-flex -translate-y-px items-center gap-0.5 rounded border border-accent/25 bg-accent-soft/60 px-1 text-[10px] text-accent-strong align-middle">
-              <RotateCcw aria-hidden className="size-2" />
-              neste chat
-            </span>{' '}
-            — clique na marca para voltar a herdar.
-          </HelpTip>
-        </div>
+    <div
+      data-testid="inherit-banner"
+      className={cn(
+        'flex items-center gap-1.5 bg-accent-soft/20 px-5 py-1.5 text-[11.5px] leading-snug text-subtle',
+        className
       )}
-      {children}
-    </Ctx.Provider>
+    >
+      <span className="min-w-0 flex-1">
+        Campos sem marca seguem <span className="text-fg/85">“{value.personaName}”</span> ao vivo
+      </span>
+      <HelpTip label="Herança da persona">
+        Os campos que você mudou neste chat ficam marcados com{' '}
+        <span className="inline-flex -translate-y-px items-center gap-0.5 rounded border border-accent/25 bg-accent-soft/60 px-1 text-[10px] text-accent-strong align-middle">
+          <RotateCcw aria-hidden className="size-2" />
+          neste chat
+        </span>{' '}
+        — clique na marca para voltar a herdar.
+      </HelpTip>
+    </div>
   )
 }
 

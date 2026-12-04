@@ -27,7 +27,15 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { elementShot, pickModel as pickModelIn } from './uiHelpers.ts'
+import {
+  chatConfigDialog,
+  closeChatConfig,
+  elementShot,
+  openChatConfig,
+  openSettings,
+  openSubpages,
+  pickModel as pickModelIn
+} from './uiHelpers.ts'
 
 const FAKE_KEY = 'fake-key-smart-approve'
 const AGENT = 'fake/agent-1'
@@ -371,18 +379,35 @@ async function pickModel(combobox: Locator, id: string, provider?: string): Prom
   await pickModelIn(page, combobox, id, { provider })
 }
 
-async function openToolsTab(): Promise<void> {
-  const tab = page.getByTestId('right-panel').getByRole('tab', { name: 'Tools', exact: true })
-  if (!(await tab.count())) await page.getByRole('button', { name: 'Abrir painel' }).click()
-  await tab.click()
-}
+/**
+ * Página das configurações do chat (modal, 2026-12-04 — era o painel direito com abas e seções
+ * recolhíveis): `'tools/approvals'`, `'tools/smart'`, `'tools/smart/advanced'`…
+ */
+const cfgPage = (path: string): Promise<Locator> => openChatConfig(page, path)
+const dialog = (): Locator => chatConfigDialog(page)
+/**
+ * Cabeçalho da página: a seção Smart-Approve não tem título dentro da página, então o (?) e o </>
+ * "Chamada ao juiz (exemplo)" vão para lá (fora de `section()`).
+ */
+const judgeApiBtn = (): Locator =>
+  dialog()
+    .getByTestId('page-header-slot')
+    .getByRole('button', { name: 'O que é enviado para a API' })
+    .first()
 
-/** Abre a seção recolhível `id` do painel/editor (CollapsibleSection), se estiver fechada. */
-async function expand(scope: Locator, id: string): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
+/**
+ * Tira o mouse em passos (fecha tooltips do Radix SEM Esc: com o modal aberto, o Esc fecha o modal
+ * — pilha de camadas de ui/escape.ts). Um salto único vira o ponto de saída da área de tolerância
+ * do tooltip e ele fica aberto.
+ */
+async function mouseAway(): Promise<void> {
+  await page.mouse.move(5, 5, { steps: 8 })
+  await page.mouse.move(8, 420, { steps: 4 })
+  await page
+    .getByRole('tooltip')
+    .first()
+    .waitFor({ state: 'detached', timeout: 3000 })
+    .catch(() => {})
 }
 
 const judgeHits = (): { model: string; body: any }[] => hits.filter((h) => h.model === JUDGE)
@@ -424,18 +449,20 @@ async function main(): Promise<void> {
   await step(
     'aba Tools: sem modelo a opção Smart-Approve fica desabilitada; ★ = padrão global',
     async () => {
-      await openToolsTab()
-      const panel = page.getByTestId('right-panel')
-      // Aprovações e Smart-Approve ficam recolhidas por padrão (resumo no cabeçalho)
+      // Aprovações e Smart-Approve viraram subpáginas de Tools (antes: seções recolhidas por
+      // padrão no painel, com o resumo no cabeçalho — agora o resumo fica na linha)
+      const dlg = await cfgPage('tools')
+      await dlg.getByTestId('page-link-approvals').waitFor()
+      await dlg.getByTestId('page-link-smart').waitFor()
       assert(
-        (await panel.getByTestId('collapse-smart-approve').getAttribute('aria-expanded')) ===
-          'false',
-        'Smart-Approve recolhida por padrão'
+        (await dlg
+          .locator('[data-collapse-id="approvals"], section[data-section="smart-approve"]')
+          .count()) === 0,
+        'Aprovações e Smart-Approve só nas subpáginas'
       )
-      await expand(panel, 'approvals')
-      await expand(panel, 'smart-approve')
+      await openSubpages(dlg, ['smart'])
       const sec = section()
-      await sec.scrollIntoViewIfNeeded()
+      await sec.waitFor()
       // sem modelo e sem itens em Smart: a dica é o placeholder do seletor (sem linha solta)
       await sec
         .getByTestId('smart-approve-model')
@@ -452,7 +479,8 @@ async function main(): Promise<void> {
         (await sec.getByText('Extras (passam a pedir confirmação)').count()) === 0,
         'sem checkboxes de extras'
       )
-      const cmd = panel.getByTestId('chat-mode-commands')
+      await cfgPage('tools/approvals')
+      const cmd = dlg.getByTestId('chat-mode-commands')
       const smartOpt = cmd.getByRole('radio', { name: 'Smart-Approve' })
       assert((await smartOpt.getAttribute('aria-disabled')) === 'true', 'Smart desabilitado')
       // ★ no padrão global (Listas) e selecionado (sem override)
@@ -463,7 +491,7 @@ async function main(): Promise<void> {
       await smartOpt.scrollIntoViewIfNeeded()
       const tip = page
         .getByRole('tooltip')
-        .filter({ hasText: 'Escolha um modelo de Smart-Approve abaixo' })
+        .filter({ hasText: 'Escolha o modelo do juiz em Tools › Smart-Approve' })
         .first()
       for (let i = 0; ; i++) {
         // radix abre no pointermove: mexe o mouse dentro da opção até o tooltip aparecer
@@ -475,7 +503,7 @@ async function main(): Promise<void> {
         if (ok) break
         if (i >= 4) throw new Error('tooltip da opção Smart-Approve não apareceu')
       }
-      await page.keyboard.press('Escape')
+      await mouseAway()
       await smartOpt.click({ force: true })
       await sleep(700)
       assert(
@@ -484,19 +512,22 @@ async function main(): Promise<void> {
       )
       // itens novos: Escrever/Editar arquivo, Enviar para chat, Delegar — padrão Sempre permitir (★)
       for (const it of ['writeFile', 'editFile', 'sendToChat', 'delegate']) {
-        const st = panel.getByTestId(`chat-mode-${it}`).locator('[data-global]')
+        const st = dlg.getByTestId(`chat-mode-${it}`).locator('[data-global]')
         assert((await st.getAttribute('data-mode')) === 'always', `${it}: ★ em Sempre permitir`)
         assert((await st.getAttribute('aria-checked')) === 'true', `${it}: selecionado`)
       }
-      await page.mouse.move(0, 0)
+      await mouseAway()
       await sleep(300)
       await shot('tools-aprovacoes-sem-modelo')
+      await cfgPage('tools/smart')
       await shotOf(sec, 'smart-section-sem-modelo')
       // escolher o modelo habilita a opção (sem toggle)
       await pickModel(sec.getByTestId('smart-approve-model').getByRole('combobox'), JUDGE)
       await sec.getByTestId('model-picker-provider').getByText('Local').waitFor()
+      await cfgPage('tools/approvals')
       assert((await smartOpt.getAttribute('aria-disabled')) === null, 'Smart habilitado com modelo')
       await smartOpt.click()
+      await cfgPage('tools/smart')
       await sec.getByTestId('smart-items').getByText('Decide: Comandos.').waitFor()
       await sleep(700) // debounce da config
       let cfg = (await chatState()).chat.config
@@ -510,7 +541,8 @@ async function main(): Promise<void> {
         'sem chaves legadas'
       )
       // ★: override em Escrever arquivo e volta ao global clicando na opção com estrela
-      const wf = panel.getByTestId('chat-mode-writeFile')
+      await cfgPage('tools/approvals')
+      const wf = dlg.getByTestId('chat-mode-writeFile')
       await wf.getByRole('radio', { name: 'Perguntar' }).click()
       await sleep(700)
       cfg = (await chatState()).chat.config
@@ -526,35 +558,41 @@ async function main(): Promise<void> {
         `★ = segue o global ${JSON.stringify(cfg.approvalModes)}`
       )
       // remover o modelo: Comandos (em Smart) avisa e pergunta; escolher de novo volta
+      await cfgPage('tools/smart')
       await sec.getByRole('button', { name: 'Remover modelo do Smart-Approve' }).click()
-      await panel.getByTestId('smart-missing-commands').waitFor()
       await sec
         .getByTestId('smart-items')
         .getByText(/sem ele, Comandos pede sua confirmação/)
         .waitFor()
+      await cfgPage('tools/approvals')
+      await dlg.getByTestId('smart-missing-commands').waitFor()
       assert((await smartOpt.getAttribute('aria-checked')) === 'true', 'continua em Smart')
       assert((await smartOpt.getAttribute('aria-disabled')) === 'true', 'mas indisponível')
-      await page.mouse.move(0, 0)
+      await mouseAway()
       await cmd.scrollIntoViewIfNeeded()
       await sleep(300)
       await shot('tools-smart-sem-modelo-aviso')
+      await cfgPage('tools/smart')
       await pickModel(sec.getByTestId('smart-approve-model').getByRole('combobox'), JUDGE)
-      await panel.getByTestId('smart-missing-commands').waitFor({ state: 'detached' })
-      await page.mouse.move(0, 0)
-      await panel.getByTestId('chat-mode-commands').scrollIntoViewIfNeeded()
+      await cfgPage('tools/approvals')
+      await dlg.getByTestId('smart-missing-commands').waitFor({ state: 'detached' })
+      await mouseAway()
+      await dlg.getByTestId('chat-mode-commands').scrollIntoViewIfNeeded()
       await sleep(300)
       await shot('tools-aprovacoes-com-modelo')
     }
   )
 
   await step('rótulos: validação (vazio, repetido) e edição; tempo máximo', async () => {
+    const dlg = await cfgPage('tools/smart')
     const sec = section()
-    // rótulos, tempo, toggles e prompt ficam em "Avançado" (recolhido por padrão)
+    // rótulos, tempo, toggles e prompt ficam em "Avançado" (subpágina; antes recolhido por padrão)
+    await sec.waitFor()
     assert(
-      (await sec.getByTestId('collapse-smart-advanced').getAttribute('aria-expanded')) === 'false',
-      'Avançado recolhido por padrão'
+      (await sec.getByRole('switch', { name: 'O juiz pode negar' }).count()) === 0,
+      'Avançado fora da página principal'
     )
-    await expand(sec, 'smart-advanced')
+    await openSubpages(dlg, ['advanced'])
     const canDeny = sec.getByRole('switch', { name: 'O juiz pode negar' })
     const judgeWl = sec.getByRole('switch', {
       name: 'Consultar o Smart-Approve também para o que a whitelist já libera'
@@ -586,7 +624,8 @@ async function main(): Promise<void> {
     await sleep(700)
     sa = (await chatState()).chat.config.smartApprove
     assert(sa.labels.approve === 'APPROVED' && sa.timeoutS === 3, JSON.stringify(sa))
-    await sec.getByRole('button', { name: /Prompt do juiz/ }).click()
+    // Prompt do juiz: subpágina de Avançado (antes um recolhível dentro dele)
+    await openSubpages(dlg, ['prompt'])
     await sec.getByRole('textbox', { name: 'Template do Smart-Approve' }).waitFor()
     await sec.getByText('{{recent_context}}', { exact: true }).waitFor()
     for (const k of [
@@ -600,7 +639,9 @@ async function main(): Promise<void> {
     // screenshot da página (o de um elemento mais alto que a janela redimensiona a janela do
     // Electron, aciona o layout estreito e fecha o painel)
     await shot('smart-section')
-    await sec.getByRole('button', { name: /Prompt do juiz/ }).click()
+    await dlg.getByTestId('page-back').click()
+    await dlg.locator('[data-page="smart/advanced"]').waitFor()
+    await closeChatConfig(page)
   })
 
   await step('APPROVED → executa (linha verde, custo do juiz no rodapé)', async () => {
@@ -673,14 +714,12 @@ async function main(): Promise<void> {
   })
 
   await step('REJECTED com "O juiz pode negar" → resultado negado + faixa vermelha', async () => {
-    await openToolsTab()
-    const panel = page.getByTestId('right-panel')
-    await expand(panel, 'smart-approve')
-    await expand(section(), 'smart-advanced')
+    await cfgPage('tools/smart/advanced')
     await section().getByRole('switch', { name: 'O juiz pode negar' }).click()
     await sleep(700)
     assert((await chatState()).chat.config.smartApprove.canDeny === true, 'pode negar salvo')
     await shot('smart-avancado-pode-negar')
+    await closeChatConfig(page)
     judgeQueue.push({ text: 'REJECTED\nApagaria arquivos fora da raiz.' })
     await sendMessage('rode: expr SA-REJECTED')
     await waitIdle()
@@ -808,16 +847,17 @@ async function main(): Promise<void> {
   })
 
   await step('Escrever arquivo: Smart-Approve → juiz; Perguntar → card', async () => {
-    await openToolsTab()
-    const panel = page.getByTestId('right-panel')
-    await expand(panel, 'approvals')
-    const wf = panel.getByTestId('chat-mode-writeFile')
+    const dlg = await cfgPage('tools/approvals')
+    const wf = dlg.getByTestId('chat-mode-writeFile')
     await wf.getByRole('radio', { name: 'Smart-Approve' }).click()
+    await cfgPage('tools/smart')
     await section()
       .getByTestId('smart-items')
       .getByText('Decide: Comandos, Escrever arquivo.')
       .waitFor()
     await sleep(700)
+    // o modal cobre o chat: fecha para mandar a mensagem (o painel ficava ao lado)
+    await closeChatConfig(page)
     judgeQueue.push({ text: 'APPROVED\nArquivo dentro da raiz.' })
     const before = judgeHits().length
     await sendMessage('escreva: sa-juiz.txt')
@@ -831,8 +871,10 @@ async function main(): Promise<void> {
       'escreveu'
     )
     // Perguntar → card simples (Permitir/Negar), sem juiz
+    await cfgPage('tools/approvals')
     await wf.getByRole('radio', { name: 'Perguntar' }).click()
     await sleep(700)
+    await closeChatConfig(page)
     await sendMessage('escreva: sa-pergunta.txt')
     const card = page.getByTestId('approval-card').last()
     await card.getByRole('button', { name: 'Negar', exact: true }).waitFor({ timeout: 15_000 })
@@ -842,18 +884,17 @@ async function main(): Promise<void> {
     const res2 = (await chatState()).msgs.filter((m) => m.message.role === 'tool').at(-1)
     assert(res2.meta.toolStatus === 'denied', 'negado')
     // volta ao padrão global (★ Sempre permitir)
+    await cfgPage('tools/approvals')
     await wf.getByRole('radio', { name: 'Sempre permitir' }).click()
     await sleep(700)
     const cfg = (await chatState()).chat.config
     assert(!('writeFile' in (cfg.approvalModes ?? {})), 'voltou ao global')
+    await closeChatConfig(page)
   })
 
   await step('Testar (chamada de exemplo) no editor', async () => {
-    await openToolsTab()
-    await expand(page.getByTestId('right-panel'), 'smart-approve')
+    const dlg = await cfgPage('tools/smart/test')
     const sec = section()
-    await sec.scrollIntoViewIfNeeded()
-    await expand(sec, 'smart-test')
     judgeQueue.push({ text: 'REJECTED\nApaga node_modules sem necessidade.' })
     await sec.getByRole('button', { name: 'Testar', exact: true }).click()
     const res = sec.getByTestId('smart-test-result')
@@ -863,14 +904,15 @@ async function main(): Promise<void> {
     const jb = judgeHits().at(-1)!.body
     assert(jb.messages[1].content.includes('rm -rf node_modules'), 'chamada de exemplo')
     await res.scrollIntoViewIfNeeded()
-    await shotOf(page.getByTestId('right-panel'), 'smart-section-testar')
+    await shotOf(dlg, 'smart-section-testar')
   })
 
   await step(
     'juiz com raciocínio obrigatório: aviso + "Tokens de pensamento" no body',
     async () => {
+      const dlg = await cfgPage('tools/smart')
       const sec = section()
-      await sec.scrollIntoViewIfNeeded()
+      await sec.waitFor()
       const picker = sec.getByTestId('smart-approve-model').getByRole('combobox')
       // juiz sem raciocínio: nada de aviso nem campo
       assert((await sec.getByTestId('smart-thinking').count()) === 0, 'sem campo no fake/judge-1')
@@ -888,8 +930,9 @@ async function main(): Promise<void> {
       await sleep(700)
       let cfg = (await chatState()).chat.config
       assert(cfg.smartApprove?.thinkingTokens === 3000, `salvo ${cfg.smartApprove?.thinkingTokens}`)
-      // (i) "Enviado à API": body exato com max_tokens somado e effort mínimo
-      const info = sec.getByRole('button', { name: 'O que é enviado para a API' }).first()
+      // (i) "Enviado à API": body exato com max_tokens somado e effort mínimo (no cabeçalho da
+      // página — a seção não tem título lá dentro)
+      const info = judgeApiBtn()
       await info.hover()
       const tip = page.getByRole('tooltip').filter({ hasText: 'Chamada ao juiz (exemplo)' }).first()
       await tip.waitFor({ timeout: 5000 })
@@ -902,10 +945,9 @@ async function main(): Promise<void> {
         .getByText(/3000 tokens de pensamento/)
         .waitFor()
       await shot('smart-thinking-preview')
-      await page.mouse.move(0, 0)
-      await page.keyboard.press('Escape')
-      // Testar: a request real ao juiz leva o mesmo body
-      await expand(sec, 'smart-test')
+      await mouseAway()
+      // Testar (subpágina): a request real ao juiz leva o mesmo body
+      await openSubpages(dlg, ['test'])
       judgeQueue.push({ text: 'APPROVED\nok' })
       await sec.getByRole('button', { name: 'Testar', exact: true }).click()
       await sec
@@ -916,6 +958,8 @@ async function main(): Promise<void> {
       assert(tb.max_tokens === 3300, `max_tokens ${tb.max_tokens}`)
       assert(tb.reasoning_effort === 'low', `effort ${tb.reasoning_effort}`)
       assert(!('temperature' in tb), 'sem temperature')
+      await dlg.getByTestId('page-back').click()
+      await dlg.locator('[data-page="smart"]').waitFor()
       await box.scrollIntoViewIfNeeded()
       await shotOf(sec, 'smart-thinking-field')
       // limpar = padrão (null)
@@ -947,11 +991,9 @@ async function main(): Promise<void> {
       await page.reload()
       await page.getByTestId('chat-item').first().click()
       await composer().waitFor({ timeout: 15_000 })
-      await openToolsTab()
-      const panel = page.getByTestId('right-panel')
-      await expand(panel, 'smart-approve')
+      const dlg = await cfgPage('tools/smart')
       const sec = section()
-      await sec.scrollIntoViewIfNeeded()
+      await sec.waitFor()
       await pickModel(
         sec.getByTestId('smart-approve-model').getByRole('combobox'),
         CACHE_JUDGE,
@@ -965,12 +1007,15 @@ async function main(): Promise<void> {
       const test = async (): Promise<any> => {
         const n = hits.length
         judgeQueue.push({ text: 'APPROVED\nok' })
-        await expand(sec, 'smart-test')
+        // Testar é subpágina (antes recolhível na mesma seção): vai e volta
+        await openSubpages(dlg, ['test'])
         await sec.getByRole('button', { name: 'Testar', exact: true }).click()
         await sec
           .getByTestId('smart-test-result')
           .getByText('Liberado pelo Smart-Approve')
           .waitFor({ timeout: 10_000 })
+        await dlg.getByTestId('page-back').click()
+        await dlg.locator('[data-page="smart"]').waitFor()
         return hits.slice(n).find((h) => h.model === CACHE_JUDGE)!.body
       }
       const on = await test()
@@ -984,14 +1029,13 @@ async function main(): Promise<void> {
       )
       assert(parts[1].text.includes('Pending tool call'), 'chamada pendente fora do cache')
       // (i): o body exato mostra o cache_control
-      await sec.getByRole('button', { name: 'O que é enviado para a API' }).first().hover()
+      await judgeApiBtn().hover()
       const tip = page.getByRole('tooltip').filter({ hasText: 'Chamada ao juiz (exemplo)' }).first()
       await tip.waitFor({ timeout: 5000 })
       const code = (await tip.locator('pre').first().textContent()) ?? ''
       assert((code.match(/"cache_control"/g) ?? []).length === 2, 'preview com 2 cache_control')
       await shot('smart-cache-preview')
-      await page.mouse.move(0, 0)
-      await page.keyboard.press('Escape')
+      await mouseAway()
       // desligar: request de sempre (strings, sem cache_control)
       await toggle.click()
       await sleep(700)
@@ -1011,6 +1055,7 @@ async function main(): Promise<void> {
       await pickModel(sec.getByTestId('smart-approve-model').getByRole('combobox'), JUDGE, 'Local')
       await sleep(700)
       assert((await chatState()).chat.config.smartApprove?.model === JUDGE, 'juiz restaurado')
+      await closeChatConfig(page)
     }
   )
 
@@ -1070,14 +1115,13 @@ async function main(): Promise<void> {
       r = await toolResultFor('rm -rf /tmp/sa-nao-existe')
       assert(r.meta.toolStatus === 'denied' && r.meta.approval.blocked, 'bloqueado')
       // opção "consultar também o que a whitelist libera" → juiz chamado
-      await openToolsTab()
-      await expand(page.getByTestId('right-panel'), 'smart-approve')
-      await expand(section(), 'smart-advanced')
+      await cfgPage('tools/smart/advanced')
       const wlSwitch = section().getByRole('switch', {
         name: 'Consultar o Smart-Approve também para o que a whitelist já libera'
       })
       await wlSwitch.click()
       await sleep(700)
+      await closeChatConfig(page)
       judgeQueue.push({ text: 'APPROVED\nSó imprime.' })
       before = judgeHits().length
       await sendMessage('rode: expr SA-WL-JUDGED')
@@ -1089,8 +1133,10 @@ async function main(): Promise<void> {
           .body.messages[1].content.includes('TO DECIDE — matches whitelist "expr *"'),
         'item da whitelist enviado ao juiz'
       )
+      await cfgPage('tools/smart/advanced')
       await wlSwitch.click()
       await sleep(700)
+      await closeChatConfig(page)
       await lists([], [])
     }
   )
@@ -1099,9 +1145,7 @@ async function main(): Promise<void> {
     'subagente apaga arquivo que criou: juiz vê a tarefa, o objetivo e o arquivo; "negar" vira pergunta',
     async () => {
       // pode negar desligado de novo (padrão)
-      await openToolsTab()
-      await expand(page.getByTestId('right-panel'), 'smart-approve')
-      await expand(section(), 'smart-advanced')
+      await cfgPage('tools/smart/advanced')
       const canDeny = section().getByRole('switch', { name: 'O juiz pode negar' })
       if ((await canDeny.getAttribute('aria-checked')) === 'true') await canDeny.click()
       const { chat } = await chatState()
@@ -1110,6 +1154,7 @@ async function main(): Promise<void> {
       })
       await sleep(700)
       assert((await chatState()).chat.config.smartApprove.canDeny === false, 'pode negar off')
+      await closeChatConfig(page)
       judgeQueue.push({ text: 'REJECTED\nApaga um arquivo.' })
       const before = judgeHits().length
       await sendMessage(
@@ -1273,11 +1318,8 @@ async function main(): Promise<void> {
       const cc = (await chatState()).chat.config.capturedContext
       assert(cc?.main?.text === '- Usuário quer reiniciar o container api no 172.16.1.7', 'salvo')
       assert(cc?.main?.cost === 0.000011, 'custo registrado')
-      // UI: Ambiente e contexto → descrição editável
-      await openToolsTab()
-      const panel = page.getByTestId('right-panel')
-      await expand(panel, 'smart-approve')
-      await expand(section(), 'smart-environment')
+      // UI: Ambiente e contexto (subpágina) → descrição editável
+      await cfgPage('tools/smart/context')
       const box = section().getByTestId('captured-context')
       await box.getByRole('textbox').waitFor()
       assert(
@@ -1301,11 +1343,8 @@ async function main(): Promise<void> {
   await step(
     'prompts do resumidor: personalizado vai na chamada; template sem {{user}} → aviso + padrão; Restaurar padrão',
     async () => {
-      await openToolsTab()
-      const panel = page.getByTestId('right-panel')
-      await expand(panel, 'smart-approve')
-      await expand(section(), 'smart-environment')
-      await expand(section(), 'smart-capture-prompts')
+      // Ambiente e contexto (subpágina); "Prompts do resumidor" é um subtítulo aberto nela
+      await cfgPage('tools/smart/context')
       const box = section().getByTestId('chat-capture-prompts')
       await box.getByTestId('capture-prompts-use-global').uncheck()
       const fields = box.getByTestId('chat-capture-prompts-fields')
@@ -1344,6 +1383,7 @@ async function main(): Promise<void> {
       await fields.scrollIntoViewIfNeeded()
       await shotOf(section(), 'smart-prompts-do-resumidor')
       // a chamada usa o prompt personalizado e o template PADRÃO (o personalizado está quebrado)
+      await closeChatConfig(page)
       summaryQueue.push('KEEP')
       const sBefore = summaryHits().length
       await sendMessage('lembrete: o banco de staging pode ser recriado')
@@ -1352,7 +1392,9 @@ async function main(): Promise<void> {
       const sb = summaryHits().at(-1)!.body
       assert(summaryHits().length === sBefore + 1, 'uma chamada ao resumidor')
       assert(
-        sb.messages[0].content.startsWith('PROMPT-E2E: resuma. KEEP APPEND REWRITE (1200)'),
+        // {{max_chars}} (antigo) vira "N tokens" — orçamento em tokens do resumo, padrão 400
+        // (src/shared/contextCapture.ts)
+        sb.messages[0].content.startsWith('PROMPT-E2E: resuma. KEEP APPEND REWRITE (400 tokens)'),
         `system personalizado: ${sb.messages[0].content.slice(0, 80)}`
       )
       assert(
@@ -1362,6 +1404,7 @@ async function main(): Promise<void> {
       assert(sb.messages[1].content.includes('banco de staging pode ser recriado'), 'mensagem nova')
       assert(!sb.messages[1].content.includes('Só a descrição'), 'template quebrado não foi')
       // Restaurar padrão (template e prompt) → sem aviso; "usar o global" remove o ajuste do chat
+      await cfgPage('tools/smart/context')
       await fields.getByTestId('capture-template-restore').getByRole('button').click()
       await warn.waitFor({ state: 'detached' })
       assert(
@@ -1380,11 +1423,14 @@ async function main(): Promise<void> {
       await sleep(800) // patchConfig salva com 450 ms de atraso
       cfg = (await chatState()).chat.config
       assert(cfg.smartApprove.capturePrompts === undefined, 'usar o global remove o ajuste')
-      // global (Configurações → Aprovações → Padrões globais): mesmo editor, salva no setting
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
+      // global (Configurações → Aprovações › Smart-Approve › Coleta de contexto › Prompts do
+      // resumidor): mesmo editor, salva no setting
+      await closeChatConfig(page)
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
       const dlg = page.getByRole('dialog')
       await dlg.getByRole('button', { name: 'Aprovações', exact: true }).click()
-      await expand(dlg, 'global-capture-prompts')
+      for (const id of ['smart', 'capture', 'prompts'])
+        await dlg.getByTestId(`page-link-${id}`).click()
       const g = dlg.getByTestId('global-capture-prompts')
       const gDerive = g.getByRole('textbox', {
         name: 'Prompt da derivação do resumidor',
@@ -1446,21 +1492,20 @@ async function main(): Promise<void> {
   await step(
     'header: popover com os modos efetivos — revogar "Sempre"; sem modelo o selo some e pergunta',
     async () => {
-      await openToolsTab()
-      const panel = page.getByTestId('right-panel')
-      await expand(panel, 'approvals')
-      await panel
+      const dlg = await cfgPage('tools/approvals')
+      await dlg
         .getByTestId('chat-mode-pages')
         .getByRole('radio', { name: 'Sempre permitir' })
         .click()
       const badge = page.getByTestId('auto-approve-badge')
       await badge.getByText('Sempre: Páginas · Smart').waitFor({ timeout: 5000 })
-      await page.getByRole('button', { name: 'Fechar painel' }).first().click()
+      await closeChatConfig(page)
       await badge.click()
       const pop = page.getByTestId('auto-approve-popover')
       await pop.waitFor()
-      // 8 itens + 3 de memória (Gravar, Reescrever e Apagar memória)
-      assert((await pop.getByTestId('auto-approve-item').count()) === 11, '11 itens')
+      // APPROVAL_ITEMS: Terminal e web (4) + Arquivos e agentes (4) + Memória (3) + Agendamentos (1)
+      const nItems = await pop.getByTestId('auto-approve-item').count()
+      assert(nItems === 12, `12 itens (${nItems})`)
       await pop.getByText('fake/judge-1'.split('/').pop()!).waitFor()
       assert((await pop.getByRole('switch').count()) === 0, 'sem liga/desliga no popover')
       await sleep(400) // animação de entrada
@@ -1472,14 +1517,17 @@ async function main(): Promise<void> {
       assert(cfg.approvalModes?.commands === 'smart', 'comandos continuam smart')
       await badge.getByText('Smart-Approve').waitFor()
       await pop.getByRole('button', { name: /Configurações → Aprovações/ }).waitFor()
-      // "Ajustar neste chat" abre o painel na seção Aprovações (aberta)
+      // "Ajustar neste chat" abre as configurações do chat em Tools › Aprovações
       await pop.getByRole('button', { name: /Ajustar neste chat/ }).click()
-      await panel.locator('[data-collapse-id="approvals"][data-open]').waitFor()
+      await dlg
+        .locator('[data-testid="chat-config-content"][data-tab="tools"][data-path="approvals"]')
+        .waitFor()
+      await dlg.locator('[data-collapse-id="approvals"]').waitFor()
       // sem modelo: o selo some (nada roda sem você) e o modo smart pergunta (fail-closed)
-      await openToolsTab()
+      await cfgPage('tools/smart')
       await section().getByRole('button', { name: 'Remover modelo do Smart-Approve' }).click()
       await badge.waitFor({ state: 'detached', timeout: 5000 })
-      await page.getByRole('button', { name: 'Fechar painel' }).first().click()
+      await closeChatConfig(page)
       const before = judgeHits().length
       await sendMessage('rode: expr SA-SEM-JUIZ')
       const card = bashCards().last()
@@ -1497,24 +1545,18 @@ async function main(): Promise<void> {
   )
 
   await step('personas: o editor de Tools mostra o Smart-Approve', async () => {
-    await page.getByRole('button', { name: 'Configurações' }).first().click()
-    const dlg = page.getByRole('dialog')
-    await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
-    await dlg
-      .getByRole('button', { name: /Editar/ })
-      .first()
-      .click()
-    await dlg
-      .getByRole('tab', { name: 'Tools' })
-      .or(dlg.getByRole('button', { name: 'Tools', exact: true }))
-      .first()
-      .click()
-    await expand(dlg, 'approvals')
-    await expand(dlg, 'smart-approve')
+    // Configurações › Personas › ‹persona› › Tools › Smart-Approve / Aprovações (antes: aba Tools
+    // do editor com as seções recolhíveis)
+    const dlg = await openSettings(page, 'Personas')
+    await dlg.getByTestId('preset-open').first().click()
+    await dlg.getByTestId('preset-editor').waitFor()
+    await openSubpages(dlg, ['tools', 'smart'])
     const s = dlg.locator('section[data-section="smart-approve"]')
     await s.scrollIntoViewIfNeeded()
     await s.getByText(/Escolha um modelo para poder usar o modo Smart-Approve/).waitFor()
     // mesmo seletor com ★ no editor de personas; Smart desabilitado sem modelo
+    await dlg.getByTestId('page-back').click()
+    await openSubpages(dlg, ['approvals'])
     const cmd = dlg.getByTestId('chat-mode-commands')
     assert(
       (await cmd.getByRole('radio', { name: 'Smart-Approve' }).getAttribute('aria-disabled')) ===

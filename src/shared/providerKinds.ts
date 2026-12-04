@@ -43,6 +43,13 @@ export type DeviceLoginKind = (typeof DEVICE_LOGIN_KINDS)[number]
 export const isDeviceLoginKind = (k: unknown): k is DeviceLoginKind =>
   typeof k === 'string' && (DEVICE_LOGIN_KINDS as readonly string[]).includes(k)
 
+/**
+ * Cache (`cache_control`) e body extra do chat valem neste tipo? Não nas assinaturas com login no
+ * computador: os motores rodam pelo CLI (o cache é dele e não há body HTTP) e a rota do ChatGPT
+ * aceita só os campos dela — o request.ts omite os dois com nota.
+ */
+export const acceptsRequestExtras = (k: ProviderKind): boolean => !isDeviceLoginKind(k)
+
 /** Formato Messages API da Anthropic (a nativa e o motor Claude Code, que recebe o mesmo formato). */
 export const usesMessagesFormat = (k: ProviderKind): boolean =>
   k === 'anthropic' || k === 'claude-code'

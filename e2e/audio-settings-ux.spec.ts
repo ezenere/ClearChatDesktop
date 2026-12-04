@@ -6,17 +6,20 @@
 // provedor/modo/motor de uma vez; o híbrido é um interruptor que só aparece com modelo de API + local
 // instalado; "Parâmetros" do modelo (ElevenLabs: formato de saída com a nota do plano, stability…,
 // restaurar; OpenRouter: speed só onde o modelo aceita; Groq: temperatura/dica de vocabulário);
-// formato fora do plano → erro legível no "Testar voz"; botão "Modelos locais" → sub-tela com
-// "← Áudio" (CPU + GPU lá; nada disso na página principal); correção do id sem prefixo, VOZ no mesmo
+// formato fora do plano → erro legível no "Testar voz"; linha "Modelos locais" → subpágina com
+// "← Áudio" (CPU + GPU lá; nada disso na página principal nem em Transcrição/Fala); correção do id sem prefixo, VOZ no mesmo
 // desenho (busca, grupos por idioma, ▶ prévia por linha, id livre pela busca), ElevenLabs direto
 // (prévia publicada), "Testar voz" com sucesso (local e API — a CSP libera `media-src blob:`) e com
 // erro legível, curadoria (só os modelos medidos rápidos; id livre = "não testado"; salvo lento =
 // aviso com troca de um clique) e a aba sem rolagem horizontal em 1440/1100.
 // Voz por persona (protocolo 1.9.0): nota "padrões deste dispositivo (não sincronizam)" no topo da
-// aba; no editor da persona e na aba Voz do chat, as seções "Fala" e "Transcrição" dizem o que vale
+// aba; no editor da persona e nas configurações do chat (Voz › Fala / Transcrição) dizem o que vale
 // (própria / da persona / padrão deste dispositivo), se funciona AQUI (ou o fallback com o motivo),
 // "Escolher…" abre os mesmos seletores (com "Gerar clipes desta voz" e o idioma ★) e "Voltar a usar…"
 // volta a herdar.
+// Páginas (2026-12-04): Áudio é uma página curta (microfone, idioma) com linhas para Ditado,
+// Transcrição (`stt`), Fala (`tts`), Modelos locais (`local`) e Chamada de voz (`call` › …); os
+// passos abrem a subpágina antes de mexer nos seletores (`openAudio(cenário, ['tts'])`).
 // Cenários: `?scenario=chat|voice-not-ready|voice-alias|voice-api|voice-elevenlabs|voice-tts-fail|voice-slow-model|voice-persona|voice-persona-fallback`.
 //
 // Uso:
@@ -30,7 +33,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
-import { pickModel } from './uiHelpers.ts'
+import { closeChatConfig, openChatConfig, openSubpages, pickModel } from './uiHelpers.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const BASE = resolve(process.env.CLEARCHAT_E2E_DIR || join(tmpdir(), 'clearchat-audio-ux'))
@@ -68,27 +71,31 @@ async function step(name: string, fn: () => Promise<string | void>): Promise<voi
 
 const dialog = (): ReturnType<Page['locator']> => page.locator('[role="dialog"]')
 
-/** Abre a seção recolhível `id` (todas começam fechadas; o aberto fica lembrado). */
-async function expand(scope: ReturnType<Page['locator']>, id: string): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
-}
 const popover = (): ReturnType<Page['locator']> => page.locator('div.shadow-popover').last()
 
-/** Abre Configurações → Áudio no cenário do mock. */
-async function openAudio(scenario: string): Promise<void> {
+/** Abre Configurações → Áudio (e as subpáginas `segs`, ex. `['stt']`) no cenário do mock. */
+async function openAudio(scenario: string, segs: readonly string[] = []): Promise<void> {
   await page.evaluate((s) => {
     location.search = `?scenario=${s}`
   }, scenario)
   await page.waitForLoadState('domcontentloaded')
-  await page.getByRole('button', { name: /^Configurações/ }).waitFor()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).waitFor()
   await page.waitForTimeout(400)
-  await page.getByRole('button', { name: /^Configurações/ }).click()
-  await dialog().getByRole('button', { name: 'Áudio', exact: true }).click()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+  await dialog()
+    .getByTestId('settings-nav')
+    .getByRole('button', { name: 'Áudio', exact: true })
+    .click()
   await page.getByTestId('audio-settings').waitFor()
   await page.waitForTimeout(500)
+  await openSubpages(dialog(), segs)
+}
+
+/** Com Configurações aberto: volta à página do Áudio (clicar na aba) e abre as subpáginas `segs`. */
+async function audioGo(segs: readonly string[] = []): Promise<void> {
+  await page.getByTestId('settings-nav').getByRole('button', { name: 'Áudio', exact: true }).click()
+  await page.locator('[data-testid="audio-settings"][data-view="main"]').waitFor()
+  await openSubpages(dialog(), segs)
 }
 
 /** Rola a seção até o topo da área do modal (para screenshots). */
@@ -173,7 +180,25 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'sem seletor de Provedor: um seletor de Modelo com os provedores cadastrados; nada local sem instalado',
     async () => {
-      await openAudio('chat')
+      // nem a página do Áudio nem as subpáginas Fala/Transcrição têm seletor de Provedor
+      await openAudio('chat', ['tts'])
+      for (const id of ['tts-base-url', 'tts-advanced', 'tts-provider'])
+        assert.equal(await count(id), 0, `${id} ainda na tela`)
+      assert.equal(
+        await page.getByRole('button', { name: 'Provedor da fala', exact: true }).count(),
+        0,
+        'seletor de Provedor da fala'
+      )
+      // nada de modelos locais/GPU na página principal (moram em "Modelos locais")
+      await audioGo()
+      for (const id of [
+        'stt-local-engine',
+        'voice-models-kokoro',
+        'voice-models-whisper.cpp',
+        'gpu-mode-section'
+      ])
+        assert.equal(await count(id), 0, `${id} na página principal`)
+      await audioGo(['stt'])
       for (const id of [
         'stt-base-url',
         'stt-api-key',
@@ -214,15 +239,15 @@ app.on('window-all-closed', () => app.quit())
       assert(!/LM Studio/.test(joined), `grupo vazio na lista: ${joined}`)
       assert(!/Local \((CPU|GPU)\)/.test(joined), `grupo local sem nada instalado: ${joined}`)
       assert(!/ElevenLabs/.test(joined), 'ElevenLabs na transcrição (só fala)')
-      assert(!/personalizado/i.test(await page.getByTestId('audio-settings').innerText()))
-      // nada de modelos locais/GPU na página principal (moram em "Modelos locais")
+      assert(!/personalizado/i.test(await page.getByTestId('settings-content').innerText()))
+      // nem na subpágina Transcrição
       for (const id of [
         'stt-local-engine',
         'voice-models-kokoro',
         'voice-models-whisper.cpp',
         'gpu-mode-section'
       ])
-        assert.equal(await count(id), 0, `${id} na página principal`)
+        assert.equal(await count(id), 0, `${id} na Transcrição`)
       await scrollTo('stt-section')
       await shot('ux-01-model-only')
       return joined.slice(0, 200)
@@ -232,7 +257,7 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'sem modelo escolhido: "Escolha um modelo…"; escolher um do Groq liga a transcrição',
     async () => {
-      await openAudio('voice-not-ready')
+      await openAudio('voice-not-ready', ['stt'])
       assert.match(await page.getByTestId('stt-model').innerText(), /Escolha um modelo/)
       assert.equal(await count('stt-api-params'), 0, 'parâmetros sem modelo')
       await scrollTo('stt-section')
@@ -246,7 +271,7 @@ app.on('window-all-closed', () => app.quit())
         'provedor gravado junto com o modelo'
       )
       await page.getByTestId('stt-api-params').waitFor()
-      await openAudio('chat')
+      await openAudio('chat', ['stt'])
     }
   )
 
@@ -330,30 +355,28 @@ app.on('window-all-closed', () => app.quit())
   )
 
   await step(
-    '"Modelos locais": botão ao lado do título → sub-tela com "← Áudio" (CPU + GPU); baixar → grupo Local (CPU) e híbrido',
+    '"Modelos locais": linha na página do Áudio → subpágina com "← Áudio" (CPU + GPU); baixar → grupo Local (CPU) e híbrido',
     async () => {
-      const btn = page.getByTestId('audio-local-models-open')
-      // ao lado do título "Áudio"
-      const geo = await page.evaluate(() => {
-        const t = document.getElementById('settings-panel-title')!.getBoundingClientRect()
-        const b = document
-          .querySelector('[data-testid="audio-local-models-open"]')!
-          .getBoundingClientRect()
-        return { dy: Math.abs(t.top + t.height / 2 - (b.top + b.height / 2)), dx: b.left - t.right }
-      })
-      assert(
-        geo.dy < 8 && geo.dx >= 0 && geo.dx < 40,
-        `botão fora do título: ${JSON.stringify(geo)}`
-      )
+      // na Transcrição, sem modelo local instalado: sem híbrido
       assert.equal(await count('stt-hybrid-model'), 0)
       assert.equal(
         await page.getByRole('switch', { name: 'Motor local nas parciais e como reserva' }).count(),
         0,
         'híbrido sem modelo local instalado'
       )
-      await btn.click()
+      // a linha "Modelos locais" mora na página do Áudio (grupo Modelos), com o resumo
+      await audioGo()
+      const link = page.getByTestId('page-link-local')
+      await link.waitFor()
+      const row = link.locator('xpath=..')
+      assert.match(await row.innerText(), /Modelos locais[\s\S]*nenhum instalado/)
+      await link.click()
       await page.getByTestId('audio-local-models').waitFor()
-      await page.getByTestId('audio-title-crumb').waitFor()
+      assert.equal(
+        (await page.getByTestId('page-title').innerText()).replace(/\s+/g, ' ').trim(),
+        'Áudio Modelos locais'
+      )
+      assert.equal(await page.getByTestId('page-crumb').innerText(), 'Áudio')
       for (const id of [
         'local-cpu-section',
         'local-stt-models',
@@ -373,7 +396,14 @@ app.on('window-all-closed', () => app.quit())
         8000,
         'download do mock'
       )
-      await page.getByTestId('audio-local-back').click()
+      assert.equal(
+        await page.getByTestId('page-back').getAttribute('aria-label'),
+        'Voltar para Áudio'
+      )
+      await page.getByTestId('page-back').click()
+      await page.locator('[data-testid="audio-settings"][data-view="main"]').waitFor()
+      assert.match(await row.innerText(), /1 instalado/)
+      await openSubpages(dialog(), ['stt'])
       await page.getByTestId('stt-section').waitFor()
       // o instalado entra no seletor como "Local (CPU)"; o híbrido aparece (modelo de API + local)
       const groups = await pickerGroups('stt-model')
@@ -409,7 +439,7 @@ app.on('window-all-closed', () => app.quit())
   )
 
   await step('STT: id sem prefixo no OpenRouter é corrigido com nota visível', async () => {
-    await openAudio('voice-alias')
+    await openAudio('voice-alias', ['stt'])
     await page.getByTestId('stt-model-corrected').waitFor({ timeout: 3000 })
     const note = await page.getByTestId('stt-model-corrected').innerText()
     assert.match(note, /whisper-large-v3-turbo” → “openai\/whisper-large-v3-turbo/)
@@ -427,9 +457,9 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'TTS Local: Kokoro (catálogo só em Modelos locais); "Testar voz" toca (sem erro, sem bloqueio da CSP)',
     async () => {
-      await openAudio('chat')
+      await openAudio('chat', ['tts'])
       assert(await visible('tts-local'), 'motor local')
-      assert.equal(await count('voice-models-kokoro'), 0, 'catálogo do Kokoro na página principal')
+      assert.equal(await count('voice-models-kokoro'), 0, 'catálogo do Kokoro na Fala')
       assert.equal(await count('tts-api'), 0)
       assert.match(await page.getByTestId('tts-model').innerText(), /Local \(CPU\)[\s\S]*Kokoro/)
       // salvo no Kokoro sem os pesos em disco: aviso com o caminho para Modelos locais
@@ -616,7 +646,7 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'TTS: modelo salvo lento → aviso "modelo lento para chamada" com troca de um clique',
     async () => {
-      await openAudio('voice-slow-model')
+      await openAudio('voice-slow-model', ['tts'])
       await page.getByTestId('tts-model-slow').waitFor({ timeout: 3000 })
       const t = await page.getByTestId('tts-model-slow').innerText()
       assert.match(t, /Modelo lento para chamada \(medido: ~1,0 s até o 1º áudio\)/)
@@ -642,7 +672,7 @@ app.on('window-all-closed', () => app.quit())
   )
 
   await step('TTS: "Testar voz" com falha → aviso legível (role=alert) e dispensável', async () => {
-    await openAudio('voice-tts-fail')
+    await openAudio('voice-tts-fail', ['tts'])
     await page.getByTestId('tts-test').click()
     await page.getByTestId('tts-error').waitFor({ timeout: 3000 })
     const t = await page.getByTestId('tts-error').innerText()
@@ -658,10 +688,11 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'ElevenLabs direto: provedor só na fala, modelos/vozes da conta com prévia publicada',
     async () => {
-      await openAudio('voice-elevenlabs')
+      await openAudio('voice-elevenlabs', ['stt'])
       // STT não lista o ElevenLabs (só fala)
       const sttOpts = await pickerGroups('stt-model')
       assert(!sttOpts.some((t) => t.includes('ElevenLabs')), 'ElevenLabs na transcrição')
+      await audioGo(['tts'])
       await pickModel(page, page.getByTestId('tts-model'), 'eleven_flash_v2_5', {
         provider: 'ElevenLabs'
       })
@@ -852,43 +883,50 @@ app.on('window-all-closed', () => app.quit())
     await dialog().waitFor({ state: 'detached' })
   })
 
-  /** Abre o editor da persona (Configurações → Personas) na aba Voz. */
-  const openPersonaVoice = async (scenario: string, name: string): Promise<void> => {
+  /** Abre o editor da persona (Configurações → Personas) em Voz › `segs` (ex. `['tts']`). */
+  const openPersonaVoice = async (
+    scenario: string,
+    name: string,
+    segs: readonly string[]
+  ): Promise<void> => {
     await page.evaluate((s) => {
       location.search = `?scenario=${s}`
     }, scenario)
     await page.waitForLoadState('domcontentloaded')
-    await page.getByRole('button', { name: /^Configurações/ }).waitFor()
+    await page.getByRole('button', { name: 'Configurações', exact: true }).waitFor()
     await page.waitForTimeout(400)
-    await page.getByRole('button', { name: /^Configurações/ }).click()
-    await dialog().getByRole('button', { name: 'Personas', exact: true }).click()
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+    await dialog()
+      .getByTestId('settings-nav')
+      .getByRole('button', { name: 'Personas', exact: true })
+      .click()
     await dialog()
       .getByTestId('preset-row')
       .filter({ hasText: name })
       .getByRole('button', { name: /Editar/ })
       .click()
     await dialog().getByTestId('preset-editor').waitFor()
-    await dialog().getByRole('tab', { name: 'Voz' }).click()
-    await expand(dialog(), 'voice-tts-persona')
-    await expand(dialog(), 'voice-stt-persona')
-    await expand(dialog(), 'voice-call-persona')
-    await dialog().getByTestId('tts-choice-persona').waitFor()
+    await openSubpages(dialog(), ['voice', ...segs])
+    if (segs[0] === 'tts') await dialog().getByTestId('tts-choice-persona').waitFor()
+    if (segs[0] === 'stt') await dialog().getByTestId('stt-choice-persona').waitFor()
     await page.waitForTimeout(400)
+  }
+  /** No editor da persona / config do chat: "← Voz" e outra subpágina de Voz. */
+  const voiceSibling = async (scope: ReturnType<Page['locator']>, seg: string): Promise<void> => {
+    assert.equal(await scope.getByTestId('page-back').getAttribute('aria-label'), 'Voltar para Voz')
+    await scope.getByTestId('page-back').click()
+    await openSubpages(scope, [seg])
   }
 
   await step(
     'persona → Voz: "Fala"/"Transcrição" com o que vale e se funciona aqui; Escolher/Voltar sem opção "herdar" duplicada',
     async () => {
       // persona SEM voz própria: mostra a padrão deste dispositivo + "Escolher…"
-      await openPersonaVoice('voice-persona', 'Revisor de código')
+      await openPersonaVoice('voice-persona', 'Revisor de código', ['tts'])
       const cur = dialog().getByTestId('tts-choice-current')
       assert.match(
         await cur.innerText(),
         /^Usando a voz padrão deste dispositivo: Kokoro · pf_dora/
-      )
-      assert.match(
-        await dialog().getByTestId('stt-choice-current').innerText(),
-        /^Usando a transcrição padrão deste dispositivo: Groq · whisper-large-v3-turbo · pt-BR/
       )
       await waitFor(
         async () =>
@@ -924,7 +962,15 @@ app.on('window-all-closed', () => app.quit())
       await gen.click()
       await dialog().getByTestId('tts-clips-count').waitFor({ timeout: 8000 })
       await shot('persona-voice-tts-custom')
-      // transcrição própria com idioma (★ = o do dispositivo)
+      // voltar a herdar
+      await dialog().getByTestId('tts-choice-inherit').click()
+      assert.match(await cur.innerText(), /^Usando a voz padrão deste dispositivo/)
+      // Voz › Transcrição: a padrão deste dispositivo; própria com idioma (★ = o do dispositivo)
+      await voiceSibling(dialog(), 'stt')
+      assert.match(
+        await dialog().getByTestId('stt-choice-current').innerText(),
+        /^Usando a transcrição padrão deste dispositivo: Groq · whisper-large-v3-turbo · pt-BR/
+      )
       await dialog().getByTestId('stt-choice-custom').click()
       await dialog().getByTestId('stt-choice-section').waitFor()
       assert.equal(await count('stt-gpu-params'), 0)
@@ -938,9 +984,6 @@ app.on('window-all-closed', () => app.quit())
         /Inglês \(EUA\)/
       )
       assert.equal(await count('stt-choice-current'), 0, 'sem linha repetindo a escolha')
-      // voltar a herdar
-      await dialog().getByTestId('tts-choice-inherit').click()
-      assert.match(await cur.innerText(), /^Usando a voz padrão deste dispositivo/)
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
       await dialog()
@@ -953,21 +996,33 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'sem prompt oculto: persona intocada → campo vazio; "Usar sugestão" põe o texto NO campo; sem prévia duplicada; "Prompt do modo voz" acima de "Tags de voz"',
     async () => {
-      await openPersonaVoice('chat', 'Revisor de código')
+      // Voz › Chamada de voz: a linha "Prompt na chamada" vem antes de "Tags de voz"
+      // (2026-12-04: cada uma é uma subpágina — antes eram campos seguidos na mesma aba)
+      await openPersonaVoice('chat', 'Revisor de código', ['call'])
+      const linkOrder = await page.evaluate(() => {
+        const a = document.querySelector('[role="dialog"] [data-testid="page-link-prompt"]')
+        const b = document.querySelector('[role="dialog"] [data-testid="page-link-tags"]')
+        if (!a || !b) return `faltando: ${!a ? 'prompt' : 'tags'}`
+        return a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING
+          ? 'ok'
+          : 'fora de ordem'
+      })
+      assert.equal(linkOrder, 'ok', 'Prompt na chamada → Tags de voz')
+      await openSubpages(dialog(), ['prompt'])
       // os dois campos de texto já são o que vai à request — sem a prévia que os repetia
       assert.equal(await count('voice-call-prompt-preview'), 0, 'sem a prévia do prompt')
       const field = dialog().getByTestId('voice-call-prompt')
       await field.scrollIntoViewIfNeeded()
-      // ordem natural: "Prompt na chamada" → "Prompt do modo voz" → "Tags de voz"
+      // ordem natural: "Prompt na chamada" (modo) → "Prompt do modo voz"
       const order = await page.evaluate(() => {
-        const ids = ['voice-call-prompt-mode', 'voice-call-prompt', 'voice-call-audio-tags']
+        const ids = ['voice-call-prompt-mode', 'voice-call-prompt']
         const els = ids.map((id) => document.querySelector(`[role="dialog"] [data-testid="${id}"]`))
         if (els.some((e) => !e)) return `faltando: ${ids.filter((_, i) => !els[i]).join(', ')}`
-        const follows = (a: Element, b: Element): boolean =>
-          !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
-        return follows(els[0]!, els[1]!) && follows(els[1]!, els[2]!) ? 'ok' : 'fora de ordem'
+        return els[0]!.compareDocumentPosition(els[1]!) & Node.DOCUMENT_POSITION_FOLLOWING
+          ? 'ok'
+          : 'fora de ordem'
       })
-      assert.equal(order, 'ok', 'Prompt na chamada → Prompt do modo voz → Tags de voz')
+      assert.equal(order, 'ok', 'Prompt na chamada → Prompt do modo voz')
       assert.equal(await field.inputValue(), '', 'prompt do modo voz vazio por padrão')
       await dialog().getByTestId('voice-call-prompt-suggest').click()
       await waitFor(async () => (await field.inputValue()).length > 0, 3000, 'sugestão no campo')
@@ -979,17 +1034,20 @@ app.on('window-all-closed', () => app.quit())
         .waitFor({ state: 'detached' })
         .catch(() => undefined)
       // Configurações → Áudio → Chamada de voz: também sem a prévia (tags + nota de transparência)
-      await openAudio('chat')
-      const call = dialog().getByTestId('voice-call-settings')
-      await call.getByTestId('voice-call-audio-tags').waitFor()
-      // a nota de transparência mora no (?) da seção (não é mais uma linha solta)
-      await call.getByRole('button', { name: 'Ajuda: Chamada de voz' }).first().hover()
+      await openAudio('chat', ['call'])
+      await dialog().getByTestId('voice-call-settings').waitFor()
+      // a nota de transparência mora no (?) da página (não é mais uma linha solta)
+      await dialog().getByRole('button', { name: 'Ajuda: Chamada de voz' }).first().hover()
       await page
         .getByTestId('help-tip-content')
         .getByTestId('voice-call-no-hidden-prompt')
         .waitFor()
       await page.mouse.move(2, 2)
       assert.equal(await count('voice-call-prompt-preview'), 0, 'sem a prévia no global')
+      // › Tags de voz
+      await openSubpages(dialog(), ['tags'])
+      await dialog().getByTestId('voice-call-audio-tags').waitFor()
+      assert.equal(await count('voice-call-prompt-preview'), 0, 'sem a prévia nas tags')
       await page.keyboard.press('Escape')
       await dialog()
         .waitFor({ state: 'detached' })
@@ -1000,7 +1058,7 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'persona com voz de outro dispositivo: "Não disponível neste dispositivo — usa o padrão deste dispositivo: <motivo>"',
     async () => {
-      await openPersonaVoice('voice-persona-fallback', 'Narradora')
+      await openPersonaVoice('voice-persona-fallback', 'Narradora', ['tts'])
       const av = dialog().getByTestId('tts-choice-availability')
       await waitFor(
         async () => (await av.getAttribute('data-state')) === 'fallback',
@@ -1013,11 +1071,12 @@ app.on('window-all-closed', () => app.quit())
         await av.innerText(),
         /Não disponível neste dispositivo — usa o padrão deste dispositivo \(Kokoro · pf_dora\): o provedor escolhido não existe neste dispositivo/
       )
+      await shot('persona-voice-fallback')
+      await voiceSibling(dialog(), 'stt')
       assert.equal(
         await dialog().getByTestId('stt-choice-availability').getAttribute('data-state'),
         'ok'
       )
-      await shot('persona-voice-fallback')
       await page.keyboard.press('Escape')
       await page.keyboard.press('Escape')
       await dialog()
@@ -1027,7 +1086,7 @@ app.on('window-all-closed', () => app.quit())
   )
 
   await step(
-    'chat → aba Voz: "Usando a voz da persona “Narradora”" e escolha própria do chat',
+    'chat → configurações do chat › Voz: "Usando a voz da persona “Narradora”" e escolha própria do chat',
     async () => {
       await page.evaluate(() => {
         location.search = '?scenario=voice-persona'
@@ -1039,21 +1098,12 @@ app.on('window-all-closed', () => app.quit())
         .first()
         .click()
       await page.getByTestId('chat-scroller').waitFor()
-      if (!(await page.getByTestId('right-panel').isVisible()))
-        await page.getByRole('banner').getByRole('button', { name: 'Abrir painel' }).click()
-      await page.getByTestId('right-panel').getByRole('tab', { name: 'Voz' }).click()
-      const panel = page.getByTestId('right-panel')
-      await expand(panel, 'voice-tts-chat')
-      await expand(panel, 'voice-stt-chat')
+      const panel = await openChatConfig(page, 'voice/tts')
       const cur = panel.getByTestId('tts-choice-current')
       await cur.waitFor()
       assert.match(
         await cur.innerText(),
         /^Usando a voz da persona “Narradora”: OpenRouter · elevenlabs\/eleven-flash-v2.5 · sarah/
-      )
-      assert.match(
-        await panel.getByTestId('stt-choice-current').innerText(),
-        /^Usando a transcrição da persona “Narradora”: Groq · whisper-large-v3-turbo · en-US/
       )
       await panel.getByTestId('tts-choice-custom').click()
       await panel.getByTestId('tts-choice-section').waitFor()
@@ -1065,12 +1115,19 @@ app.on('window-all-closed', () => app.quit())
       await shot('chat-voice-tab-custom')
       await panel.getByTestId('tts-choice-inherit').click()
       assert.match(await cur.innerText(), /^Usando a voz da persona “Narradora”/)
+      await voiceSibling(panel, 'stt')
+      assert.match(
+        await panel.getByTestId('stt-choice-current').innerText(),
+        /^Usando a transcrição da persona “Narradora”: Groq · whisper-large-v3-turbo · en-US/
+      )
+      await closeChatConfig(page)
     }
   )
 
-  await step('layout: aba Áudio sem rolagem horizontal em 1440 e 1100', async () => {
+  await step('layout: aba Áudio (e subpáginas) sem rolagem horizontal em 1440 e 1100', async () => {
     await openAudio('chat')
     const out: string[] = []
+    const PAGES: string[][] = [[], ['stt'], ['tts'], ['local'], ['call'], ['dictation']]
     for (const [w, h] of [
       [1440, 1000],
       [1100, 800]
@@ -1080,19 +1137,34 @@ app.on('window-all-closed', () => app.quit())
         [w, h]
       )
       await page.waitForTimeout(400)
-      const geo = await page.evaluate(() => {
-        const root = document.querySelector('[data-testid="audio-settings"]') as HTMLElement
-        const body = root.closest('.overflow-y-auto') as HTMLElement
-        const r = root.getBoundingClientRect()
-        let wide = 0
-        root.querySelectorAll<HTMLElement>('*').forEach((el) => {
-          if (el.getBoundingClientRect().right > r.right + 1) wide++
+      let width = 0
+      for (const segs of PAGES) {
+        await audioGo(segs)
+        await page.waitForTimeout(150)
+        const geo = await page.evaluate(() => {
+          const body = document.querySelector('[data-testid="settings-content"]') as HTMLElement
+          const root = body
+            .querySelector('[data-page], [data-testid="audio-settings"]')!
+            .closest('[data-testid="settings-content"] > *') as HTMLElement
+          const r = root.getBoundingClientRect()
+          const wideIds: string[] = []
+          root.querySelectorAll<HTMLElement>('*').forEach((el) => {
+            if (el.getBoundingClientRect().right > r.right + 1)
+              wideIds.push(el.dataset.testid ?? el.tagName.toLowerCase())
+          })
+          return {
+            scroll: body.scrollWidth > body.clientWidth + 1,
+            wide: wideIds.length,
+            wideIds: wideIds.slice(0, 5).join(', '),
+            width: Math.round(r.width)
+          }
         })
-        return { scroll: body.scrollWidth > body.clientWidth + 1, wide, width: Math.round(r.width) }
-      })
-      assert.equal(geo.scroll, false, `rolagem horizontal em ${w}`)
-      assert.equal(geo.wide, 0, `${geo.wide} elementos estouram a aba em ${w}`)
-      out.push(`${w}: ${geo.width}px`)
+        const where = `${w} (${segs.join('/') || 'Áudio'})`
+        assert.equal(geo.scroll, false, `rolagem horizontal em ${where}`)
+        assert.equal(geo.wide, 0, `${geo.wide} elementos estouram em ${where}: ${geo.wideIds}`)
+        width = geo.width
+      }
+      out.push(`${w}: ${width}px × ${PAGES.length} páginas`)
     }
     await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows()[0].setContentSize(1440, 1000)

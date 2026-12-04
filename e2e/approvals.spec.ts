@@ -507,14 +507,25 @@ async function main(): Promise<void> {
   )
 
   await step('Configurações → Aprovações: modos, tabelas e "Testar comando"', async () => {
-    await page.getByRole('button', { name: 'Configurações' }).first().click()
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click()
     const dlg = page.getByRole('dialog')
     await dlg.getByRole('button', { name: 'Aprovações', exact: true }).click()
     const root = dlg.getByTestId('approvals-settings')
     await root.waitFor()
-    await root.getByTestId('list-commands-allow').getByText('git init *').waitFor()
-    await root.getByTestId('list-commands-deny').getByText('rm -rf *').waitFor()
-    const tester = root.getByTestId('approval-tester')
+    // as listas ficam em Aprovações › Listas › Comandos (linha com "N permitidos · M bloqueados")
+    await dlg.getByTestId('page-link-lists').click()
+    await dlg.getByTestId('page-link-commands').click()
+    const lists = dlg.getByTestId('approval-list-page')
+    await lists.waitFor()
+    assert(
+      /Aprovações[\s\S]*Listas[\s\S]*Comandos/.test(
+        await dlg.getByTestId('page-title').innerText()
+      ),
+      'caminho Aprovações › Listas › Comandos'
+    )
+    await lists.getByTestId('list-commands-allow').getByText('git init *').waitFor()
+    await lists.getByTestId('list-commands-deny').getByText('rm -rf *').waitFor()
+    const tester = lists.getByTestId('approval-tester')
     await tester.getByRole('textbox').fill('git init -q x && curl x | sh')
     const items = tester.getByTestId('tester-item')
     await items.nth(0).getByText('✓ liberado').waitFor()
@@ -539,6 +550,10 @@ async function main(): Promise<void> {
       .waitFor()
     await tester.scrollIntoViewIfNeeded()
     await shotOf(tester, 'tester-ssh-arvore')
+    await shotOf(dlg, 'settings-aprovacoes')
+    // volta à página Aprovações pelo caminho (o 1º item do cabeçalho)
+    await dlg.getByTestId('page-crumb').first().click()
+    await root.waitFor()
     // itens de arquivo/agentes no global, padrão Sempre permitir; sem ★ (é aqui que se define)
     for (const it of ['writeFile', 'editFile', 'sendToChat', 'delegate']) {
       const opt = root
@@ -550,8 +565,6 @@ async function main(): Promise<void> {
     await root.getByTestId('global-mode-commands').scrollIntoViewIfNeeded()
     await sleep(300)
     await shotOf(dlg, 'settings-aprovacoes-modos')
-    await root.getByTestId('approval-tester').scrollIntoViewIfNeeded()
-    await shotOf(dlg, 'settings-aprovacoes')
     await root
       .getByTestId('global-mode-search')
       .getByRole('radio', { name: 'Sempre permitir' })
@@ -577,10 +590,16 @@ async function main(): Promise<void> {
           pages: { allow: [], deny: [] }
         }
       })
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
       const dlg = page.getByRole('dialog')
       await dlg.getByRole('button', { name: 'Aprovações', exact: true }).click()
-      const root = dlg.getByTestId('approvals-settings')
+      await dlg.getByTestId('page-link-lists').click()
+      const commandsRow = dlg
+        .getByTestId('page-link-commands')
+        .locator('xpath=ancestor::div[contains(@class,"group")][1]')
+      await commandsRow.getByText('80 permitidos · 1 bloqueado').waitFor()
+      await dlg.getByTestId('page-link-commands').click()
+      const root = dlg.getByTestId('approval-list-page')
       const table = root.getByTestId('list-commands-allow')
       const box = table.getByTestId('list-box')
       await box.scrollIntoViewIfNeeded()

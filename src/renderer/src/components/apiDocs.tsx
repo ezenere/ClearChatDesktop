@@ -1090,7 +1090,7 @@ export function MemoryPreviewInfo({
             <>
               <p className="text-subtle">
                 {persona
-                  ? 'Persona: o índice exato depende das memórias no momento — abra o (i) da aba Memória de um chat para ver o texto enviado.'
+                  ? 'Persona: o índice exato depende das memórias no momento — abra o (i) de Memória nas configurações de um chat para ver o texto enviado.'
                   : 'Carregando o texto exato…'}
               </p>
               {helpText != null && <Block label="Instruções (help prompt):" text={helpText} />}
@@ -1331,8 +1331,9 @@ export function SkillsLocationsInfo(): React.JSX.Element {
         último.
       </p>
       <p>
-        Nada daqui vai para a API sozinho: só quando um chat liga as skills (aba Tools) — e mesmo
-        assim só as tools e o prompt de apoio; o modelo lista as skills com <C>list_skills</C>.
+        Nada daqui vai para a API sozinho: só quando um chat liga as skills (configurações do chat →
+        Tools → Skills) — e mesmo assim só as tools e o prompt de apoio; o modelo lista as skills
+        com <C>list_skills</C>.
       </p>
     </ApiInfo>
   )

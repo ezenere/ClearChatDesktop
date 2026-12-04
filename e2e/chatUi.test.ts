@@ -24,6 +24,7 @@ import {
   reasoningDuration
 } from '../src/main/agent/llm.ts'
 import { applyAnthropicEvent } from '../src/main/agent/adapters/anthropic.ts'
+import { isSessionWindow, quotaLevel, quotaRings } from '../src/renderer/src/lib/quotaRings.ts'
 
 // ---------------- raciocínio ----------------
 
@@ -473,7 +474,8 @@ test('BAR_ITEMS: prioridades distintas onde importam e níveis começando no com
   assert.ok(p('question-indicator') > p('session-switcher'))
   assert.ok(p('session-switcher') > p('auto-approve'))
   assert.ok(p('auto-approve') > p('processes'))
-  assert.ok(p('context-meter') > p('model-pill'))
+  // os anéis de contexto e da assinatura já são só anéis (2026-12-04): não recolhem
+  assert.ok(!('context-meter' in BAR_ITEMS) && !('quota-chip' in BAR_ITEMS))
   assert.ok(p('model-pill') > p('spend'))
   assert.ok(p('spend') > p('composer-hint'))
   // composer: o ícone do host e o </> recolhem antes do grupo de voz, que nunca some (só a seta)
@@ -486,45 +488,45 @@ test('BAR_ITEMS: prioridades distintas onde importam e níveis começando no com
 test('planCollapse: tudo cabe → completo; aperta → menor prioridade desce primeiro', () => {
   const items = [
     { id: 'approval-indicator' as const, widths: { 0: 160, 1: 44 } },
-    { id: 'context-meter' as const, widths: { 0: 200, 1: 110, 2: 40 } },
+    { id: 'composer-status' as const, widths: { 0: 200, 2: 40 } },
     { id: 'auto-approve' as const, widths: { 0: 180, 2: 28 } },
     { id: 'processes' as const, widths: { 0: 100, 1: 44 } }
   ]
   const full = 160 + 200 + 180 + 100
   assert.deepEqual(planCollapse(items, full), {
     'approval-indicator': 0,
-    'context-meter': 0,
+    'composer-status': 0,
     'auto-approve': 0,
     processes: 0
   })
   // falta 40 px → só processos encolhe
   assert.deepEqual(planCollapse(items, full - 40), {
     'approval-indicator': 0,
-    'context-meter': 0,
+    'composer-status': 0,
     'auto-approve': 0,
     processes: 1
   })
   // falta mais → aprovações vira ícone (e processos, que desceu antes, volta: cabe)
   assert.deepEqual(planCollapse(items, full - 100), {
     'approval-indicator': 0,
-    'context-meter': 0,
+    'composer-status': 0,
     'auto-approve': 2,
     processes: 0
   })
-  // o medidor desceu até o anel: a folga devolve o degrau de quem tem mais prioridade e cabe
+  // o estado desceu até o ponto: a folga devolve o degrau de quem tem mais prioridade e cabe
   assert.deepEqual(planCollapse(items, 160 + 40 + 28 + 100), {
     'approval-indicator': 0,
-    'context-meter': 2,
+    'composer-status': 2,
     'auto-approve': 2,
     processes: 0
   })
   const tight = planCollapse(items, 160 + 40 + 28 + 44)
-  assert.equal(tight['context-meter'], 2)
+  assert.equal(tight['composer-status'], 2)
   assert.equal(tight['approval-indicator'], 0)
   // nada cabe: tudo no mínimo, sem laço infinito
   assert.deepEqual(planCollapse(items, 0), {
     'approval-indicator': 1,
-    'context-meter': 2,
+    'composer-status': 2,
     'auto-approve': 2,
     processes: 1
   })
@@ -584,7 +586,7 @@ test('planCollapse: estimativa de níveis nunca medidos e determinismo', () => {
   assert.equal(estimateWidth({ 0: 300, 1: 140 }, 1), 140)
   const items = [
     { id: 'model-pill' as const, widths: { 0: 260 } },
-    { id: 'context-meter' as const, widths: { 0: 130 } },
+    { id: 'composer-status' as const, widths: { 0: 130 } },
     { id: 'spend' as const, widths: { 0: 60 } },
     { id: 'composer-hint' as const, widths: { 0: 220 } }
   ]
@@ -595,7 +597,37 @@ test('planCollapse: estimativa de níveis nunca medidos e determinismo', () => {
   assert.equal(a['composer-hint'], 2)
   assert.equal(a['model-pill'], 1)
   assert.equal(a.spend, 0)
-  assert.equal(a['context-meter'], 0)
+  assert.equal(a['composer-status'], 0)
   // sem folga para devolver: o gasto fica ícone
   assert.equal(planCollapse(items, 262)['spend'], 2)
+})
+
+test('cota da assinatura: sessão no anel de fora, semana no de dentro; só semanal → um anel', () => {
+  const w = (
+    id: string,
+    label: string,
+    usedPercent: number
+  ): { id: string; label: string; usedPercent: number } => ({ id, label, usedPercent })
+  // Claude: 5 h + semana + semana (Opus) → fora 5 h; dentro a semana mais usada
+  const claude = quotaRings([
+    w('five_hour', '5 h', 34),
+    w('seven_day', 'semana', 52),
+    w('seven_day_opus', 'semana (Opus)', 64)
+  ])!
+  assert.equal(claude.outer.id, 'five_hour')
+  assert.equal(claude.inner?.id, 'seven_day_opus')
+  // só semanal (sem limite de sessão) → só o anel de fora
+  const weekly = quotaRings([w('weekly-0', 'semana', 64)])!
+  assert.equal(weekly.outer.id, 'weekly-0')
+  assert.equal(weekly.inner, null)
+  // Antigravity: dia é a janela curta
+  const agy = quotaRings([w('weekly-0', 'semana', 10), w('daily-1', 'dia', 70)])!
+  assert.deepEqual([agy.outer.id, agy.inner?.id], ['daily-1', 'weekly-0'])
+  // só sessão → um anel
+  assert.equal(quotaRings([w('session', '5 h', 12)])!.inner, null)
+  assert.equal(quotaRings([]), null)
+  // rótulo sem id conhecido
+  assert.ok(isSessionWindow({ id: 'x', label: '5 h' }))
+  assert.ok(!isSessionWindow({ id: 'x', label: 'mês' }))
+  assert.deepEqual([quotaLevel(10), quotaLevel(80), quotaLevel(95)], ['ok', 'warn', 'danger'])
 })

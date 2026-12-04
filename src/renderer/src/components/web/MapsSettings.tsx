@@ -2,8 +2,8 @@
 // `weather`: Open-Meteo, o padrão sem chave, ou o Google), o dos lugares próximos (`nearby_places`, no
 // celular: OpenStreetMap, o padrão, ou o Google Maps) e a chave do Google Maps Platform (mascarada;
 // mostrar a pedido; "Testar" faz UMA chamada). Settings `weatherProvider`, `placesProvider` e
-// `googleMapsApiKey` (sincronizados).
-import { CircleAlert, CircleCheck, ExternalLink, Eye, EyeOff, X } from 'lucide-react'
+// `googleMapsApiKey` (sincronizados). A chave fica na subpágina "Chave do Google Maps".
+import { CircleAlert, CircleCheck, ExternalLink, Eye, EyeOff, KeyRound, X } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import {
   PLACES_PROVIDER_DEFAULT,
@@ -19,8 +19,11 @@ import {
 import { api } from '../../lib/api'
 import { cn } from '../../lib/format'
 import { useStore } from '../../store'
-import { Button, IconButton } from '../ui/controls'
+import { Button, IconButton, Label } from '../ui/controls'
 import { HelpTip, Tip } from '../ui/Tooltip'
+import { SettingsPages } from '../SettingsPages'
+import { buildPages } from '../ui/pageNodes'
+import { settingsTabShape } from '../../lib/settingsNav'
 
 interface ProviderOption<T extends string> {
   id: T
@@ -54,7 +57,7 @@ function ProviderChoice<T extends string>({
         const on = value === id
         const can = !meta.needsKey || hasKey
         return (
-          <Tip key={id} label={can ? '' : 'Salve a chave do Google Maps Platform abaixo'}>
+          <Tip key={id} label={can ? '' : 'Salve a chave em “Chave do Google Maps”, abaixo'}>
             <button
               type="button"
               role="radio"
@@ -112,7 +115,12 @@ function ProviderChoice<T extends string>({
   )
 }
 
-export function MapsSettings(): React.JSX.Element {
+/**
+ * Configurações → Tempo e mapas em páginas (2026-12-04): na página, o provedor da previsão do tempo e
+ * o dos lugares próximos; em "Chave do Google Maps", a chave (mascarada, testar, remover) e o que ela
+ * cobre/custa.
+ */
+export function MapsPages(): React.JSX.Element {
   const run = useStore((s) => s.run)
   const [st, setSt] = useState<MapsSettingsState | null>(null)
 
@@ -139,7 +147,7 @@ export function MapsSettings(): React.JSX.Element {
     setSt(r ?? prev)
   }
 
-  return (
+  const mainPage = (
     <div className="space-y-6" data-testid="maps-settings">
       <section>
         <div className="mb-3 flex items-baseline gap-2">
@@ -188,35 +196,58 @@ export function MapsSettings(): React.JSX.Element {
           />
         )}
       </section>
-
-      <section>
-        <div className="mb-3 flex items-baseline gap-2">
-          <span className="text-[13px] font-medium text-fg/90">Google Maps Platform</span>
-          <HelpTip label="Google Maps Platform" className="self-center">
-            Uma chave do Google Cloud com o{' '}
-            <strong className="text-fg/80">Maps Experience agent tools</strong>{' '}
-            (mapstools.googleapis.com) ativado no projeto e na chave. Cobrança por chamada: 10 mil
-            grátis por mês no básico; a previsão usa uma chamada por momento (agora + 1 por dia + 1
-            por hora) e cada busca de lugares, uma (até 5 lugares; de 6 a 10 é a faixa Pro). Os
-            termos do Google pedem citar a fonte (o resultado traz o link) e um modelo que não
-            treine com os dados enviados. A chave sincroniza criptografada com seus aparelhos.
-          </HelpTip>
-          <Tip label="Abrir a documentação">
-            <a
-              href={WEATHER_PROVIDER_META.google.site}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Documentação do Maps Experience agent tools"
-              className="inline-flex size-4 items-center justify-center self-center rounded text-faint hover:text-accent-strong"
-            >
-              <ExternalLink className="size-3" />
-            </a>
-          </Tip>
-        </div>
-        {st && <GoogleKeyField state={st} onState={setSt} />}
-      </section>
     </div>
   )
+
+  const root = buildPages(settingsTabShape('maps'), {
+    '': { render: () => mainPage },
+    google: {
+      group: 'Google Maps Platform',
+      description: 'Para usar o Google na previsão do tempo e nos lugares próximos',
+      summary: !st ? null : st.google.hasKey ? 'configurada' : 'sem chave',
+      help: (
+        <>
+          Uma chave do Google Cloud com o{' '}
+          <strong className="text-fg/80">Maps Experience agent tools</strong>{' '}
+          (mapstools.googleapis.com) ativado no projeto e na chave. Cobrança por chamada: 10 mil
+          grátis por mês no básico; a previsão usa uma chamada por momento (agora + 1 por dia + 1
+          por hora) e cada busca de lugares, uma (até 5 lugares; de 6 a 10 é a faixa Pro). Os termos
+          do Google pedem citar a fonte (o resultado traz o link) e um modelo que não treine com os
+          dados enviados. A chave sincroniza criptografada com seus aparelhos.
+        </>
+      ),
+      helpWide: true,
+      aside: (
+        <Tip label="Abrir a documentação">
+          <a
+            href={WEATHER_PROVIDER_META.google.site}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Documentação do Maps Experience agent tools"
+            className="inline-flex size-4 items-center justify-center rounded text-faint hover:text-accent-strong"
+          >
+            <ExternalLink className="size-3" />
+          </a>
+        </Tip>
+      ),
+      render: () =>
+        st ? (
+          <div data-testid="maps-google-page">
+            <Label>Chave de API</Label>
+            <GoogleKeyField state={st} onState={setSt} />
+            {!st.google.hasKey && (
+              <p className="mt-1.5 flex items-center gap-1 text-[11px] text-warning">
+                <KeyRound className="size-3" /> Sem a chave, o Google fica travado na previsão e nos
+                lugares.
+              </p>
+            )}
+          </div>
+        ) : (
+          <div className="h-10 animate-pulse rounded-lg border border-border bg-elevated/30" />
+        )
+    }
+  })!
+  return <SettingsPages root={root} />
 }
 
 function GoogleKeyField({

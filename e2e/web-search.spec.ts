@@ -10,9 +10,10 @@
 //   CLEARCHAT_E2E_DIR=/tmp/algum-dir node e2e/web-search.spec.ts
 //
 // Cobre (Configurações → Pesquisa na web): ordem padrão (DuckDuckGo, Brave (site) ligados; APIs
-// desligadas com "Informe a chave de API para habilitar"), salvar chave (máscara; nunca em claro
-// fora do "mostrar"; setting protegido), habilitar, reordenar (↑/↓ e arrastar), desabilitar,
-// Testar (ok / erro de cota; gzip da Brave API), remover chave (desliga). Depois uma pesquisa pelo
+// desligadas, "requer chave"), a página de cada buscador com chave (linha clicável → "Pesquisa na
+// web › Exa"; "Informe a chave de API para habilitar"), salvar chave (máscara; nunca em claro fora
+// do "mostrar"; setting protegido), habilitar, reordenar (↑/↓ e arrastar), desabilitar, Testar (ok /
+// erro de cota; gzip da Brave API), remover chave (desliga). Depois uma pesquisa pelo
 // runner: Exa (1ª) responde 429 → Tavily (2ª) responde; o resultado diz quem respondeu e quem falhou.
 import type { ElectronApplication, Locator, Page } from 'playwright'
 import { launchElectron } from './launch.ts'
@@ -216,16 +217,34 @@ const order = async (): Promise<string> =>
     .join(' ')
 
 async function openWebSettings(): Promise<void> {
-  await page.getByRole('button', { name: /^Configurações/ }).click()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click()
   await dialog().getByRole('button', { name: 'Pesquisa na web', exact: true }).click()
   await page.getByTestId('web-engines').waitFor()
 }
 
+/** Página de um buscador com chave (Pesquisa na web › Exa…). */
+const enginePage = (id: string): Locator => page.getByTestId(`engine-page-${id}`)
+
+async function openEngine(id: string): Promise<void> {
+  await page.getByTestId(`engine-open-${id}`).click()
+  await enginePage(id).waitFor()
+}
+
+/** "← Pesquisa na web": volta à lista. */
+async function backToList(): Promise<void> {
+  await dialog().getByRole('button', { name: 'Voltar para Pesquisa na web' }).click()
+  await page.getByTestId('web-engines').waitFor()
+}
+
+/** Salva a chave na página do buscador (fica nela). */
 async function saveKey(id: string, label: string, key: string): Promise<void> {
-  const input = row(id).getByRole('textbox', { name: `Chave de API (${label})` })
+  await openEngine(id)
+  const input = enginePage(id).getByRole('textbox', { name: `Chave de API (${label})` })
   await input.fill(key)
   await input.press('Enter')
-  await row(id).getByText('chave salva').waitFor()
+  await enginePage(id)
+    .getByRole('button', { name: `Remover chave (${label})` })
+    .waitFor()
 }
 
 async function main(): Promise<void> {
@@ -292,13 +311,20 @@ async function main(): Promise<void> {
         ['brave-api', 'Brave Search API']
       ]) {
         assert(await toggle(id, label).isDisabled(), `${id} travado`)
-        await row(id).getByText('Informe a chave de API para habilitar').waitFor()
+        await row(id).getByText('requer chave').waitFor()
+        const sum = await row(id).getByTestId('engine-summary').innerText()
+        assert(sum === 'informar a chave', `resumo ${sum}`)
+        await openEngine(id)
+        const title = await dialog().getByTestId('page-title').innerText()
+        assert(new RegExp(`Pesquisa na web[\\s\\S]*${label}`).test(title), title)
+        await enginePage(id).getByText('Informe a chave de API para habilitar').waitFor()
         assert(
-          await row(id)
+          await enginePage(id)
             .getByRole('button', { name: `Testar ${label}` })
             .isDisabled(),
           'testar'
         )
+        await backToList()
       }
       // a API recusa ligar sem chave
       const err = await page.evaluate(async () => {
@@ -320,7 +346,8 @@ async function main(): Promise<void> {
   )
 
   await step('(i) da Exa mostra endpoint/headers/body sem a chave', async () => {
-    const trigger = row('exa').getByRole('button', { name: 'O que é enviado para a API' })
+    await openEngine('exa')
+    const trigger = dialog().getByRole('button', { name: 'O que é enviado para a API' })
     await trigger.hover()
     const tip = page.locator('[data-radix-popper-content-wrapper]').last()
     await tip.waitFor({ timeout: 3000 })
@@ -329,12 +356,16 @@ async function main(): Promise<void> {
     assert(t.includes('Authorization: Bearer {sua chave}'), t)
     assert(t.includes('"highlights": true'), t)
     await shot('info-exa')
+    // dois movimentos: o 1º sai do gatilho (área de tolerância do Radix), o 2º fecha o tooltip
     await page.mouse.move(2, 2)
+    await page.mouse.move(6, 6, { steps: 2 })
+    await tip.waitFor({ state: 'detached', timeout: 3000 })
+    await backToList()
   })
 
   await step('salvar chaves: máscara, mostrar a pedido, setting protegido', async () => {
     await saveKey('exa', 'Exa', EXA_KEY)
-    const input = row('exa').getByRole('textbox', { name: 'Chave de API (Exa)' })
+    const input = enginePage('exa').getByRole('textbox', { name: 'Chave de API (Exa)' })
     const ph = await input.getAttribute('placeholder')
     assert(ph?.startsWith('exa-…0001'), `placeholder ${ph}`)
     assert((await input.inputValue()) === '', 'campo vazio depois de salvar')
@@ -347,13 +378,18 @@ async function main(): Promise<void> {
       )
     )
     assert(/protegido/.test(prot), `settings.get: ${prot}`)
-    await row('exa').getByRole('button', { name: 'Mostrar chave' }).click()
+    await enginePage('exa').getByRole('button', { name: 'Mostrar chave' }).click()
     await waitFor(async () => (await input.inputValue()) === EXA_KEY, 3000, 'revelar')
     assert((await input.getAttribute('type')) === 'text', 'type text')
-    await row('exa').getByRole('button', { name: 'Ocultar chave' }).click()
+    await enginePage('exa').getByRole('button', { name: 'Ocultar chave' }).click()
     assert((await input.inputValue()) === '', 'oculta de novo')
+    await backToList()
+    await row('exa').getByText('chave salva').waitFor()
     await saveKey('tavily', 'Tavily', TAVILY_KEY)
+    await backToList()
     await saveKey('brave-api', 'Brave Search API', BRAVE_KEY)
+    await backToList()
+    await row('brave-api').getByText('chave salva').waitFor()
     return ph ?? ''
   })
 
@@ -390,10 +426,11 @@ async function main(): Promise<void> {
   await step('desabilitar Brave (site); opções do Tavily', async () => {
     await toggle('brave-site', 'Brave (site)').click()
     await waitFor(async () => (await order()).includes('brave-site-'), 3000, 'brave-site off')
-    const n = row('tavily').getByRole('spinbutton', { name: 'Resultados (Tavily)' })
+    await openEngine('tavily')
+    const n = enginePage('tavily').getByRole('spinbutton', { name: 'Resultados (Tavily)' })
     await n.fill('4')
     await n.press('Enter')
-    await row('tavily').getByRole('button', { name: 'Profundidade (Tavily)' }).click()
+    await enginePage('tavily').getByRole('button', { name: 'Profundidade (Tavily)' }).click()
     await page.getByRole('button', { name: /^basic/ }).click()
     await waitFor(
       async () => {
@@ -405,24 +442,32 @@ async function main(): Promise<void> {
       3000,
       'opções salvas'
     )
+    await backToList()
+    const sum = await row('tavily').getByTestId('engine-summary').innerText()
+    assert(sum === '4 resultados · basic', `resumo ${sum}`)
   })
 
   await step('Testar: Tavily ok, Exa erro de cota, Brave API ok (gzip)', async () => {
     const before = searchHits.length
-    await row('tavily').getByRole('button', { name: 'Testar Tavily' }).click()
-    await row('tavily')
+    await openEngine('tavily')
+    await enginePage('tavily').getByRole('button', { name: 'Testar Tavily' }).click()
+    await enginePage('tavily')
       .getByTestId('engine-test-tavily')
       .getByText(/Funcionou: 3 resultados/)
       .waitFor({ timeout: 10_000 })
     const tav = searchHits.slice(before).find((h) => h.path === '/tavily/search')!
     const body = JSON.parse(tav.body)
     assert(body.max_results === 3 && body.search_depth === 'basic', tav.body)
-    await row('exa').getByRole('button', { name: 'Testar Exa' }).click()
-    await row('exa')
+    await backToList()
+    await openEngine('exa')
+    await enginePage('exa').getByRole('button', { name: 'Testar Exa' }).click()
+    await enginePage('exa')
       .getByText(/Erro: limite de uso\/cota atingido \(HTTP 429\)/)
       .waitFor({ timeout: 10_000 })
-    await row('brave-api').getByRole('button', { name: 'Testar Brave Search API' }).click()
-    await row('brave-api')
+    await backToList()
+    await openEngine('brave-api')
+    await enginePage('brave-api').getByRole('button', { name: 'Testar Brave Search API' }).click()
+    await enginePage('brave-api')
       .getByText(/Funcionou: 2 resultados/)
       .waitFor({ timeout: 10_000 })
     const br = searchHits.filter((h) => h.path === '/brave/res/v1/web/search').at(-1)!
@@ -430,17 +475,22 @@ async function main(): Promise<void> {
     assert(/gzip/.test(br.headers['accept-encoding']), 'accept-encoding')
     // freio leve: testar de novo na hora é recusado sem ir à rede
     const n = searchHits.length
-    await row('brave-api').getByRole('button', { name: 'Testar Brave Search API' }).click()
-    await row('brave-api')
+    await enginePage('brave-api').getByRole('button', { name: 'Testar Brave Search API' }).click()
+    await enginePage('brave-api')
       .getByText(/Aguarde .* s para testar de novo/)
       .waitFor({ timeout: 5000 })
     assert(searchHits.length === n, 'cooldown sem rede')
     await shot('configurado-e-testado')
+    await backToList()
   })
 
   await step('remover chave desliga o buscador', async () => {
-    await toggle('brave-api', 'Brave Search API').isDisabled()
-    await row('brave-api').getByRole('button', { name: 'Remover chave (Brave Search API)' }).click()
+    await openEngine('brave-api')
+    await enginePage('brave-api')
+      .getByRole('button', { name: 'Remover chave (Brave Search API)' })
+      .click()
+    await enginePage('brave-api').getByText('Informe a chave de API para habilitar').waitFor()
+    await backToList()
     await row('brave-api').getByText('requer chave').waitFor()
     assert(await toggle('brave-api', 'Brave Search API').isDisabled(), 'travado de novo')
     const o = await order()

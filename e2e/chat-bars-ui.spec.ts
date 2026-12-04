@@ -3,8 +3,9 @@
 //      tokens" na resposta salva e "Raciocínio · N s" quando o rascunho passa a responder;
 //   2. gasto do chat: botão ao lado do medidor de contexto + popover com as linhas/totais do mock
 //      (?scenario=spend) e atualização ao vivo;
-//   3. pílula do modelo no composer (fora do cabeçalho; clique → aba Modelo) e recolhimento do
-//      cabeçalho/barra do composer em 1440, 1100 e 900 px (painel direito e arquivo abertos/fechados),
+//   3. pílula do modelo no composer (fora do cabeçalho; clique → configurações do chat › Modelo) e
+//      recolhimento do cabeçalho/barra do composer em 1440, 1100 e 900 px (painel direito e arquivo
+//      abertos/fechados),
 //      sem overflow nem quebra de linha; o host do chat é só um ícone na barra do composer (nada no
 //      cabeçalho): remoto roxo / local neutro, tooltip com o nome e popover com as ações.
 //      Screenshots em $CLEARCHAT_E2E_DIR/shots.
@@ -283,34 +284,97 @@ app.on('window-all-closed', () => app.quit())
 
   // ---------------- 3. pílula + recolhimento ----------------
 
-  await step('pílula do modelo: no composer (não no cabeçalho) e abre a aba Modelo', async () => {
-    await open('chat', 'Refatorar o parser de SSE')
-    await panel(false)
-    assert.equal(await page.getByTestId('top-bar').getByTestId('model-pill').count(), 0)
-    const pill = page.getByTestId('composer-toolbar').getByTestId('model-pill')
-    await pill.waitFor()
-    assert.match(
-      (await pill.innerText()).replace(/\s+/g, ' '),
-      /OpenRouter · anthropic\/ claude-sonnet-4\.5|OpenRouter · anthropic\/claude-sonnet-4\.5/
-    )
-    await pill.click()
-    await page.getByTestId('right-panel').waitFor()
-    const tab = page.getByTestId('right-panel').getByRole('tab', { name: 'Modelo' })
-    assert.equal(await tab.getAttribute('aria-selected'), 'true')
-    await shot('04-model-pill-opens-model-tab')
-    // subsessão: o par dela
-    await store(`s.getState().openSession('s1a')`)
-    await page.waitForTimeout(400)
-    assert.match(
-      (await page
-        .getByTestId('composer-toolbar')
-        .getByTestId('model-pill')
-        .getAttribute('aria-label')) ?? '',
-      /claude-haiku-4\.5/
-    )
-    await store(`s.getState().openSession('s1')`)
-    await panel(false)
-  })
+  await step(
+    'pílula do modelo: no composer (não no cabeçalho); abre modelo + raciocínio, "Mais opções" → modal Modelo',
+    async () => {
+      await open('chat', 'Refatorar o parser de SSE')
+      await panel(false)
+      assert.equal(await page.getByTestId('top-bar').getByTestId('model-pill').count(), 0)
+      const pill = page.getByTestId('composer-toolbar').getByTestId('model-pill')
+      await pill.waitFor()
+      assert.match(
+        (await pill.innerText()).replace(/\s+/g, ' '),
+        // o nome do /models, não o ID (o ID fica na tooltip e no aria-label)
+        /^OpenRouter · Anthropic: ?Claude Sonnet 4\.5$/
+      )
+      await pill.click()
+      // popover: seletor de modelo + raciocínio (sem abrir as configurações)
+      const quick = page.getByTestId('model-quick')
+      await quick.waitFor()
+      assert.equal(await pill.getAttribute('aria-expanded'), 'true')
+      await quick.getByTestId('model-picker').waitFor()
+      await quick.getByTestId('effort-levels').waitFor()
+      assert.equal(await page.getByTestId('chat-config-modal').count(), 0)
+      // raciocínio salva na hora
+      await quick.getByTestId('effort-levels').getByRole('button', { name: 'high' }).click()
+      for (let i = 0; ; i++) {
+        const v = await store<string | null>(
+          `return s.getState().chats.find((c) => c.title === 'Refatorar o parser de SSE')?.config.params.reasoning_effort ?? null`
+        )
+        if (v === 'high') break
+        assert(i < 30, `reasoning_effort ${v}`)
+        await page.waitForTimeout(100)
+      }
+      await shot('04-model-pill-popover')
+      // a lista do seletor abre por cima sem fechar o popover; Esc fecha só a lista
+      await quick.getByTestId('model-picker').click()
+      await page.locator('[role=option]').first().waitFor()
+      await page.getByRole('textbox', { name: 'Buscar modelo' }).click()
+      assert(await quick.isVisible(), 'popover continua com a lista aberta')
+      await page.keyboard.press('Escape')
+      await page.locator('[role=option]').first().waitFor({ state: 'detached' })
+      assert(await quick.isVisible(), 'Esc fecha só a lista')
+      // "Mais opções" → configurações do chat na página Modelo
+      await quick.getByTestId('model-quick-more').click()
+      await quick.waitFor({ state: 'detached' })
+      const dlg = page.getByTestId('chat-config-modal')
+      await dlg.waitFor()
+      await dlg.locator('[data-testid="chat-config-content"][data-tab="model"]').waitFor()
+      assert.equal(
+        await dlg
+          .getByTestId('config-nav')
+          .getByRole('button', { name: 'Modelo', exact: true })
+          .getAttribute('aria-current'),
+        'page'
+      )
+      // Cache e corpo da request: num motor (Claude Code) não se aplica — nota no lugar dos
+      // controles (o request.ts omite os dois); com o provedor por API volta
+      const req = dlg.getByTestId('page-link-request')
+      // o resumo fica ao lado do botão, na mesma linha
+      const reqSummary = req.locator('xpath=..').getByTestId('page-link-summary')
+      assert.doesNotMatch(await reqSummary.innerText(), /não se aplica/)
+      const before = await store<string>(
+        `const st = s.getState(); const c = st.chats.find((x) => x.id === st.view.chatId);
+         s.setState({ providers: [...st.providers, { id: 'cc-e2e', name: 'Claude Code', kind: 'claude-code', baseUrl: '', apiKey: '', headers: {} }],
+           chats: st.chats.map((x) => (x.id === c.id ? { ...x, config: { ...x.config, providerId: 'cc-e2e' } } : x)) });
+         return c.config.providerId`
+      )
+      await reqSummary.filter({ hasText: 'não se aplica' }).waitFor()
+      await req.click()
+      await dlg.getByTestId('request-not-applicable').filter({ hasText: 'Claude Code' }).waitFor()
+      assert.equal(await dlg.getByRole('switch', { name: 'Token caching' }).count(), 0)
+      await store(
+        `const st = s.getState(); s.setState({ chats: st.chats.map((x) => (x.id === st.view.chatId ? { ...x, config: { ...x.config, providerId: arg } } : x)) })`,
+        before
+      )
+      await dlg.getByRole('switch', { name: 'Token caching' }).waitFor()
+      assert.equal(await dlg.getByTestId('request-not-applicable').count(), 0)
+      await page.keyboard.press('Escape')
+      await dlg.waitFor({ state: 'detached' })
+      // subsessão: o par dela
+      await store(`s.getState().openSession('s1a')`)
+      await page.waitForTimeout(400)
+      assert.match(
+        (await page
+          .getByTestId('composer-toolbar')
+          .getByTestId('model-pill')
+          .getAttribute('aria-label')) ?? '',
+        /claude-haiku-4\.5/
+      )
+      await store(`s.getState().openSession('s1')`)
+      await panel(false)
+    }
+  )
 
   await step(
     'recolhimento: 1440 / 1100 / 900 px × painel × arquivo (± ditado), sem overflow; host = ícone no composer',

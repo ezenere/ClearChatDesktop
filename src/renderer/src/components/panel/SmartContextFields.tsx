@@ -157,7 +157,16 @@ export function CaptureFields({
       </div>
       <div className="flex items-center gap-2.5">
         <span className="min-w-0 flex-1 text-[12px] text-fg/90">
-          Falas do agente antes da sua (contexto)
+          Falas do agente antes da sua (contexto){' '}
+          <HelpTip label="Falas do agente antes da sua">
+            <p>
+              Quantas respostas do agente (só o texto, nunca resultados de tool) antes da sua
+              mensagem nova o resumo lê, de 1 a {L.maxLookback}. O texto delas vai até{' '}
+              {L.agentChars.toLocaleString('pt-BR')} caracteres no total (
+              {L.agentPerMessage.toLocaleString('pt-BR')} por fala, a mais recente primeiro).
+            </p>
+            {inherited && <p>Vazio (★) herda o padrão global.</p>}
+          </HelpTip>
         </span>
         <NumberInput
           value={inherited ? own?.lookback : c.lookback}

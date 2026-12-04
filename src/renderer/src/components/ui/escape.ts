@@ -5,8 +5,16 @@ const stack: { id: number; close: () => void }[] = []
 let seq = 0
 let listening = false
 
+/**
+ * Tooltip (Radix) aberto por cima: o Esc é dele — o Radix escuta no `document`, depois desta
+ * escuta na `window`; sem isso o Esc num (?) dentro de um modal fechava o modal inteiro.
+ */
+function tooltipOpen(): boolean {
+  return !!document.querySelector('[data-radix-popper-content-wrapper] [data-state$="-open"]')
+}
+
 function onKey(e: KeyboardEvent): void {
-  if (e.key !== 'Escape' || stack.length === 0) return
+  if (e.key !== 'Escape' || stack.length === 0 || tooltipOpen()) return
   e.preventDefault()
   e.stopPropagation()
   stack[stack.length - 1].close()

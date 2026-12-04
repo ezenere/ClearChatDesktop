@@ -145,14 +145,20 @@ function SmartRequestInfo({
 
 const joinItems = (items: ApprovalItem[]): string => items.map((i) => ITEM_LABEL[i]).join(', ')
 
+/** Pedaço mostrado numa página das configurações (sem = tudo). */
+export type SmartApprovePart = 'main' | 'environment' | 'advanced' | 'prompt' | 'test'
+
 export function SmartApproveSection({
   cfg,
   patch,
-  chatId
+  chatId,
+  part
 }: CfgProps & {
   /** Painel do chat: mostra o "Contexto capturado da conversa" (editável). */
   chatId?: string
+  part?: SmartApprovePart
 }): React.JSX.Element {
+  const show = (p: SmartApprovePart): boolean => !part || part === p
   const sa = normalizeSmartApprove(cfg.smartApprove)
   const set = (p: Partial<SmartApproveConfig>): void => patch({ smartApprove: { ...sa, ...p } })
   const hasModel = !!sa.providerId && !!sa.model
@@ -233,8 +239,8 @@ export function SmartApproveSection({
       help={
         <>
           <p>
-            Um modelo avalia as chamadas dos itens em modo “Smart-Approve” (seção Aprovações acima)
-            e aprova ou pergunta a você, sabendo o que você pediu e o que o agente está fazendo.
+            Um modelo avalia as chamadas dos itens em modo “Smart-Approve” (Tools → Aprovações) e
+            aprova ou pergunta a você, sabendo o que você pediu e o que o agente está fazendo.
           </p>
           <p>
             Em Comandos/Processos/Páginas ele só complementa as listas: o que a whitelist libera
@@ -243,316 +249,343 @@ export function SmartApproveSection({
         </>
       }
     >
-      <div data-testid="smart-approve-model" className="flex items-center gap-1.5">
-        <ModelPicker
-          className="min-w-0 flex-1"
-          value={hasModel ? { providerId: sa.providerId!, model: sa.model! } : null}
-          placeholder={
-            smartItems.length ? 'Nenhum' : 'Escolha um modelo para poder usar o modo Smart-Approve'
-          }
-          onChange={(ref) => set({ providerId: ref.providerId, model: ref.model })}
-        />
-        {hasModel && (
-          <Tip label="Remover modelo (itens em Smart-Approve passam a perguntar)">
-            <button
-              type="button"
-              aria-label="Remover modelo do Smart-Approve"
-              onClick={() => set({ providerId: null, model: null })}
-              className="grid size-8 shrink-0 place-items-center rounded-lg text-subtle hover:bg-hover hover:text-fg"
-            >
-              <X className="size-3.5" />
-            </button>
-          </Tip>
-        )}
-      </div>
-
-      {/* sem modelo e com itens em Smart: aviso curto (a ação é o seletor acima); com modelo, o
-          que o juiz decide vira chip; sem itens, a dica fica no placeholder do seletor */}
-      {!hasModel && smartItems.length > 0 ? (
-        <div
-          data-testid="smart-approve-hint"
-          className="flex items-start gap-1.5 text-[11.5px] leading-snug text-warning/90"
-        >
-          <AlertTriangle className="mt-px size-3.5 shrink-0" />
-          <span data-testid="smart-items">
-            {`Escolha um modelo: sem ele, ${joinItems(smartItems)} ${smartItems.length > 1 ? 'pedem' : 'pede'} sua confirmação.`}
-          </span>
-        </div>
-      ) : (
-        hasModel && (
-          <div data-testid="smart-approve-hint">
-            <Chip
-              testId="smart-items"
-              tone={smartItems.length ? 'accent' : 'neutral'}
-              tip="Itens que estão no modo Smart-Approve (seção Aprovações acima)."
-            >
-              {smartItems.length
-                ? `Decide: ${joinItems(smartItems)}.`
-                : 'Nenhum item está no modo Smart-Approve.'}
-            </Chip>
-          </div>
-        )
-      )}
-
-      <SideThinkingField
-        providerId={sa.providerId}
-        model={sa.model}
-        value={sa.thinkingTokens}
-        onChange={(thinkingTokens) => set({ thinkingTokens })}
-        defaultTokens={SIDE_THINKING.judge}
-        call="do juiz"
-        testId="smart-thinking"
-      />
-
-      <div data-testid="smart-cache" className={cn(!hasModel && 'opacity-60')}>
-        <PromptCacheToggle
-          providerId={sa.providerId}
-          model={sa.model}
-          checked={sa.cache !== false}
-          onChange={(on) => set({ cache: on ? undefined : false })}
-          what="judge"
-        />
-      </div>
-
-      <div className={cn('space-y-3 transition-opacity', !hasModel && 'opacity-60')}>
-        <CollapsibleSection
-          id="smart-environment"
-          level="sub"
-          title="Ambiente e contexto"
-          summary={environmentSummary(cfg)}
-        >
-          <SmartContextSection
-            cfg={cfg}
-            chatId={chatId}
-            set={(p) => {
-              const next: Record<string, unknown> = { ...sa }
-              for (const [k, v] of Object.entries(p)) {
-                if (v === null) delete next[k]
-                else next[k] = v
+      {show('main') && (
+        <>
+          <div data-testid="smart-approve-model" className="flex items-center gap-1.5">
+            <ModelPicker
+              className="min-w-0 flex-1"
+              value={hasModel ? { providerId: sa.providerId!, model: sa.model! } : null}
+              placeholder={
+                smartItems.length
+                  ? 'Nenhum'
+                  : 'Escolha um modelo para poder usar o modo Smart-Approve'
               }
-              patch({ smartApprove: next as unknown as SmartApproveConfig })
-            }}
-          />
-        </CollapsibleSection>
-        <CollapsibleSection
-          id="smart-advanced"
-          level="sub"
-          title="Avançado"
-          summary={smartAdvancedSummary(cfg)}
-          error={labelError ? 'rótulos inválidos' : null}
-        >
-          <div className="space-y-3">
-            <ToggleRow
-              label="O juiz pode negar"
-              help={
-                'Desligado (padrão): o juiz só aprova ou pergunta a você — uma resposta “negar” vira pergunta, com o motivo como dica no card.\nLigado: a chamada negada não roda e o agente recebe o motivo.'
-              }
-              checked={sa.canDeny}
-              onChange={(canDeny) => set({ canDeny })}
+              onChange={(ref) => set({ providerId: ref.providerId, model: ref.model })}
             />
-            <ToggleRow
-              label="Consultar o Smart-Approve também para o que a whitelist já libera"
-              help={
-                'Desligado (padrão): Comandos/Processos/Páginas cobertos inteiros pela whitelist rodam sem o juiz, e ele decide só o que as listas não decidem.\nLigado: o juiz também avalia o que a whitelist libera.'
-              }
-              checked={sa.judgeWhitelisted}
-              onChange={(judgeWhitelisted) => set({ judgeWhitelisted })}
-            />
-            <div>
-              <div className="mb-1 text-[11px] text-subtle">Rótulos (1ª linha da resposta)</div>
-              <div className="grid grid-cols-3 gap-1.5">
-                {LABEL_FIELDS.map(({ key, caption }) => (
-                  <label key={key} className="min-w-0">
-                    <span
-                      className="mb-0.5 block text-[10.5px] text-faint"
-                      title={LABEL_TITLE[key]}
-                    >
-                      {caption}
-                      {key === 'reject' && !sa.canDeny ? ' (→ perguntar)' : ''}
-                    </span>
-                    <input
-                      value={labels[key]}
-                      aria-label={`Rótulo ${caption}`}
-                      onChange={(e) => {
-                        const next = { ...labels, [key]: e.target.value }
-                        setLabels(next)
-                        if (!validateLabels(next))
-                          set({
-                            labels: {
-                              approve: next.approve.trim(),
-                              reject: next.reject.trim(),
-                              ask: next.ask.trim()
-                            }
-                          })
-                      }}
-                      className={cn(
-                        'field h-7 w-full px-2 py-0 font-mono text-[11.5px]',
-                        labelError && !labels[key].trim() && 'border-danger/60'
-                      )}
-                    />
-                  </label>
-                ))}
-              </div>
-              {labelError && (
-                <p data-testid="smart-label-error" className="mt-1 text-[11px] text-danger/90">
-                  {labelError} (não salvo)
-                </p>
-              )}
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">
-                Mensagens recentes no contexto
-              </span>
-              <NumberInput
-                value={sa.contextMessages}
-                disabled={false}
-                step={1}
-                min={0}
-                max={SMART_APPROVE_DEFAULTS.maxContextMessages}
-                int
-                label="Mensagens recentes no contexto do juiz"
-                onCommit={(v) =>
-                  v >= 0 &&
-                  v <= SMART_APPROVE_DEFAULTS.maxContextMessages &&
-                  set({ contextMessages: v })
-                }
-              />
-            </div>
-            <div className="flex items-center gap-2.5">
-              <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">Tempo máximo</span>
-              <NumberInput
-                value={sa.timeoutS}
-                disabled={false}
-                step={5}
-                min={SMART_APPROVE_DEFAULTS.minTimeoutS}
-                max={SMART_APPROVE_DEFAULTS.maxTimeoutS}
-                int
-                label="Tempo máximo do juiz (segundos)"
-                onCommit={(v) =>
-                  v >= SMART_APPROVE_DEFAULTS.minTimeoutS &&
-                  v <= SMART_APPROVE_DEFAULTS.maxTimeoutS &&
-                  set({ timeoutS: v })
-                }
-              />
-              <span className="text-[12px] text-subtle">s</span>
-            </div>
-            <div className="flex items-center gap-2.5">
-              <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">
-                Máx. de tokens da resposta
-              </span>
-              <NumberInput
-                value={sa.maxTokens ?? undefined}
-                disabled={false}
-                step={50}
-                min={SMART_APPROVE_DEFAULTS.minMaxTokens}
-                int
-                label="Máximo de tokens do juiz"
-                // vazio = herda o global (Configurações → Aprovações; padrão 300)
-                placeholder={`★ ${effectiveJudgeMaxTokens(null, smartDefaults)}`}
-                onCommit={(v) => v >= SMART_APPROVE_DEFAULTS.minMaxTokens && set({ maxTokens: v })}
-                onClear={() => set({ maxTokens: null })}
-              />
-            </div>
-
-            <CollapsibleSection
-              id="smart-prompt"
-              level="sub"
-              title="Prompt do juiz"
-              summary={
-                customPrompt
-                  ? { text: 'personalizado', changed: true }
-                  : { text: 'padrão', changed: false }
-              }
-              aside={
-                customPrompt ? (
-                  <RestoreButton onClick={() => set({ prompt: null, template: null })} />
-                ) : null
-              }
-            >
-              <div className="animate-fade-in space-y-2">
-                <div>
-                  <div className="mb-0.5 text-[10.5px] text-faint">
-                    System (<C>{'role: "system"'}</C>)
-                  </div>
-                  <AutoTextarea
-                    value={sa.prompt ?? DEFAULT_SMART_APPROVE_PROMPT}
-                    aria-label="Prompt do Smart-Approve"
-                    onChange={(e) => set({ prompt: e.target.value })}
-                    minRows={5}
-                    maxRows={16}
-                    className="field font-mono text-[11px] leading-relaxed"
-                  />
-                </div>
-                <div>
-                  <div className="mb-0.5 text-[10.5px] text-faint">
-                    Template da mensagem (<C>{'role: "user"'}</C>)
-                  </div>
-                  <AutoTextarea
-                    value={sa.template ?? DEFAULT_SMART_APPROVE_TEMPLATE}
-                    aria-label="Template do Smart-Approve"
-                    onChange={(e) => set({ template: e.target.value })}
-                    minRows={5}
-                    maxRows={16}
-                    className="field font-mono text-[11px] leading-relaxed"
-                  />
-                </div>
-                <PlaceholderList
-                  groups={[
-                    { title: 'Placeholders (system e template)', items: SMART_APPROVE_PLACEHOLDERS }
-                  ]}
-                />
-              </div>
-            </CollapsibleSection>
-          </div>
-        </CollapsibleSection>
-
-        <CollapsibleSection id="smart-test" level="sub" title="Testar com uma chamada de exemplo">
-          <div className="space-y-2">
-            <Select
-              value={testTool}
-              onChange={(v) => setTestTool(v)}
-              options={TEST_TOOLS.map((t) => ({ value: t, label: `${TOOL_LABELS[t]} · ${t}` }))}
-            />
-            <AutoTextarea
-              value={testArgs}
-              aria-label="Argumentos de exemplo"
-              onChange={(e) => setTestArgs(e.target.value)}
-              minRows={2}
-              maxRows={8}
-              className={cn('field font-mono text-[11px]', argsError && 'border-danger/60')}
-            />
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                loading={testing}
-                disabled={!hasModel || !!argsError}
-                icon={<FlaskConical className="size-3.5" />}
-                onClick={() => void runTest()}
-              >
-                Testar
-              </Button>
-              {argsError ? (
-                <span className="text-[11px] text-danger/90">JSON inválido</span>
-              ) : (
-                <HelpTip label="Testar">
-                  Manda a chamada de exemplo ao juiz com o contexto de exemplo “As dependências do
-                  projeto estão quebradas, reinstale.”
-                </HelpTip>
-              )}
-            </div>
-            {testError && <p className="text-[11.5px] text-danger/90">{testError}</p>}
-            {testResult && (
-              <div
-                data-testid="smart-test-result"
-                className="overflow-hidden rounded-lg border border-border"
-              >
-                <SmartApproveLine rec={testResult} pending />
-              </div>
+            {hasModel && (
+              <Tip label="Remover modelo (itens em Smart-Approve passam a perguntar)">
+                <button
+                  type="button"
+                  aria-label="Remover modelo do Smart-Approve"
+                  onClick={() => set({ providerId: null, model: null })}
+                  className="grid size-8 shrink-0 place-items-center rounded-lg text-subtle hover:bg-hover hover:text-fg"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </Tip>
             )}
           </div>
-        </CollapsibleSection>
+
+          {/* sem modelo e com itens em Smart: aviso curto (a ação é o seletor acima); com modelo, o
+          que o juiz decide vira chip; sem itens, a dica fica no placeholder do seletor */}
+          {!hasModel && smartItems.length > 0 ? (
+            <div
+              data-testid="smart-approve-hint"
+              className="flex items-start gap-1.5 text-[11.5px] leading-snug text-warning/90"
+            >
+              <AlertTriangle className="mt-px size-3.5 shrink-0" />
+              <span data-testid="smart-items">
+                {`Escolha um modelo: sem ele, ${joinItems(smartItems)} ${smartItems.length > 1 ? 'pedem' : 'pede'} sua confirmação.`}
+              </span>
+            </div>
+          ) : (
+            hasModel && (
+              <div data-testid="smart-approve-hint">
+                <Chip
+                  testId="smart-items"
+                  tone={smartItems.length ? 'accent' : 'neutral'}
+                  tip="Itens que estão no modo Smart-Approve (Tools → Aprovações)."
+                >
+                  {smartItems.length
+                    ? `Decide: ${joinItems(smartItems)}.`
+                    : 'Nenhum item está no modo Smart-Approve.'}
+                </Chip>
+              </div>
+            )
+          )}
+
+          <SideThinkingField
+            providerId={sa.providerId}
+            model={sa.model}
+            value={sa.thinkingTokens}
+            onChange={(thinkingTokens) => set({ thinkingTokens })}
+            defaultTokens={SIDE_THINKING.judge}
+            call="do juiz"
+            testId="smart-thinking"
+          />
+
+          <div data-testid="smart-cache" className={cn(!hasModel && 'opacity-60')}>
+            <PromptCacheToggle
+              providerId={sa.providerId}
+              model={sa.model}
+              checked={sa.cache !== false}
+              onChange={(on) => set({ cache: on ? undefined : false })}
+              what="judge"
+            />
+          </div>
+        </>
+      )}
+
+      <div className={cn('space-y-3 transition-opacity', !hasModel && 'opacity-60')}>
+        {show('environment') && (
+          <CollapsibleSection
+            id="smart-environment"
+            level="sub"
+            title="Ambiente e contexto"
+            summary={environmentSummary(cfg)}
+          >
+            <SmartContextSection
+              cfg={cfg}
+              chatId={chatId}
+              set={(p) => {
+                const next: Record<string, unknown> = { ...sa }
+                for (const [k, v] of Object.entries(p)) {
+                  if (v === null) delete next[k]
+                  else next[k] = v
+                }
+                patch({ smartApprove: next as unknown as SmartApproveConfig })
+              }}
+            />
+          </CollapsibleSection>
+        )}
+        {(show('advanced') || part === 'prompt') && (
+          <CollapsibleSection
+            id="smart-advanced"
+            level="sub"
+            title="Avançado"
+            summary={smartAdvancedSummary(cfg)}
+            error={labelError ? 'rótulos inválidos' : null}
+          >
+            <div className="space-y-3">
+              {part !== 'prompt' && (
+                <>
+                  <ToggleRow
+                    label="O juiz pode negar"
+                    help={
+                      'Desligado (padrão): o juiz só aprova ou pergunta a você — uma resposta “negar” vira pergunta, com o motivo como dica no card.\nLigado: a chamada negada não roda e o agente recebe o motivo.'
+                    }
+                    checked={sa.canDeny}
+                    onChange={(canDeny) => set({ canDeny })}
+                  />
+                  <ToggleRow
+                    label="Consultar o Smart-Approve também para o que a whitelist já libera"
+                    help={
+                      'Desligado (padrão): Comandos/Processos/Páginas cobertos inteiros pela whitelist rodam sem o juiz, e ele decide só o que as listas não decidem.\nLigado: o juiz também avalia o que a whitelist libera.'
+                    }
+                    checked={sa.judgeWhitelisted}
+                    onChange={(judgeWhitelisted) => set({ judgeWhitelisted })}
+                  />
+                  <div>
+                    <div className="mb-1 text-[11px] text-subtle">
+                      Rótulos (1ª linha da resposta)
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {LABEL_FIELDS.map(({ key, caption }) => (
+                        <label key={key} className="min-w-0">
+                          <span
+                            className="mb-0.5 block text-[10.5px] text-faint"
+                            title={LABEL_TITLE[key]}
+                          >
+                            {caption}
+                            {key === 'reject' && !sa.canDeny ? ' (→ perguntar)' : ''}
+                          </span>
+                          <input
+                            value={labels[key]}
+                            aria-label={`Rótulo ${caption}`}
+                            onChange={(e) => {
+                              const next = { ...labels, [key]: e.target.value }
+                              setLabels(next)
+                              if (!validateLabels(next))
+                                set({
+                                  labels: {
+                                    approve: next.approve.trim(),
+                                    reject: next.reject.trim(),
+                                    ask: next.ask.trim()
+                                  }
+                                })
+                            }}
+                            className={cn(
+                              'field h-7 w-full px-2 py-0 font-mono text-[11.5px]',
+                              labelError && !labels[key].trim() && 'border-danger/60'
+                            )}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                    {labelError && (
+                      <p
+                        data-testid="smart-label-error"
+                        className="mt-1 text-[11px] text-danger/90"
+                      >
+                        {labelError} (não salvo)
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2.5">
+                    <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">
+                      Mensagens recentes no contexto
+                    </span>
+                    <NumberInput
+                      value={sa.contextMessages}
+                      disabled={false}
+                      step={1}
+                      min={0}
+                      max={SMART_APPROVE_DEFAULTS.maxContextMessages}
+                      int
+                      label="Mensagens recentes no contexto do juiz"
+                      onCommit={(v) =>
+                        v >= 0 &&
+                        v <= SMART_APPROVE_DEFAULTS.maxContextMessages &&
+                        set({ contextMessages: v })
+                      }
+                    />
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">Tempo máximo</span>
+                    <NumberInput
+                      value={sa.timeoutS}
+                      disabled={false}
+                      step={5}
+                      min={SMART_APPROVE_DEFAULTS.minTimeoutS}
+                      max={SMART_APPROVE_DEFAULTS.maxTimeoutS}
+                      int
+                      label="Tempo máximo do juiz (segundos)"
+                      onCommit={(v) =>
+                        v >= SMART_APPROVE_DEFAULTS.minTimeoutS &&
+                        v <= SMART_APPROVE_DEFAULTS.maxTimeoutS &&
+                        set({ timeoutS: v })
+                      }
+                    />
+                    <span className="text-[12px] text-subtle">s</span>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">
+                      Máx. de tokens da resposta
+                    </span>
+                    <NumberInput
+                      value={sa.maxTokens ?? undefined}
+                      disabled={false}
+                      step={50}
+                      min={SMART_APPROVE_DEFAULTS.minMaxTokens}
+                      int
+                      label="Máximo de tokens do juiz"
+                      // vazio = herda o global (Configurações → Aprovações; padrão 300)
+                      placeholder={`★ ${effectiveJudgeMaxTokens(null, smartDefaults)}`}
+                      onCommit={(v) =>
+                        v >= SMART_APPROVE_DEFAULTS.minMaxTokens && set({ maxTokens: v })
+                      }
+                      onClear={() => set({ maxTokens: null })}
+                    />
+                  </div>
+                </>
+              )}
+              {part !== 'advanced' && (
+                <CollapsibleSection
+                  id="smart-prompt"
+                  level="sub"
+                  title="Prompt do juiz"
+                  summary={
+                    customPrompt
+                      ? { text: 'personalizado', changed: true }
+                      : { text: 'padrão', changed: false }
+                  }
+                  aside={
+                    customPrompt ? (
+                      <RestoreButton onClick={() => set({ prompt: null, template: null })} />
+                    ) : null
+                  }
+                >
+                  <div className="animate-fade-in space-y-2">
+                    <div>
+                      <div className="mb-0.5 text-[10.5px] text-faint">
+                        System (<C>{'role: "system"'}</C>)
+                      </div>
+                      <AutoTextarea
+                        value={sa.prompt ?? DEFAULT_SMART_APPROVE_PROMPT}
+                        aria-label="Prompt do Smart-Approve"
+                        onChange={(e) => set({ prompt: e.target.value })}
+                        minRows={5}
+                        maxRows={16}
+                        className="field font-mono text-[11px] leading-relaxed"
+                      />
+                    </div>
+                    <div>
+                      <div className="mb-0.5 text-[10.5px] text-faint">
+                        Template da mensagem (<C>{'role: "user"'}</C>)
+                      </div>
+                      <AutoTextarea
+                        value={sa.template ?? DEFAULT_SMART_APPROVE_TEMPLATE}
+                        aria-label="Template do Smart-Approve"
+                        onChange={(e) => set({ template: e.target.value })}
+                        minRows={5}
+                        maxRows={16}
+                        className="field font-mono text-[11px] leading-relaxed"
+                      />
+                    </div>
+                    <PlaceholderList
+                      groups={[
+                        {
+                          title: 'Placeholders (system e template)',
+                          items: SMART_APPROVE_PLACEHOLDERS
+                        }
+                      ]}
+                    />
+                  </div>
+                </CollapsibleSection>
+              )}
+            </div>
+          </CollapsibleSection>
+        )}
+
+        {show('test') && (
+          <CollapsibleSection id="smart-test" level="sub" title="Testar com uma chamada de exemplo">
+            <div className="space-y-2">
+              <Select
+                value={testTool}
+                onChange={(v) => setTestTool(v)}
+                options={TEST_TOOLS.map((t) => ({ value: t, label: `${TOOL_LABELS[t]} · ${t}` }))}
+              />
+              <AutoTextarea
+                value={testArgs}
+                aria-label="Argumentos de exemplo"
+                onChange={(e) => setTestArgs(e.target.value)}
+                minRows={2}
+                maxRows={8}
+                className={cn('field font-mono text-[11px]', argsError && 'border-danger/60')}
+              />
+              <div className="flex items-center gap-2">
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  loading={testing}
+                  disabled={!hasModel || !!argsError}
+                  icon={<FlaskConical className="size-3.5" />}
+                  onClick={() => void runTest()}
+                >
+                  Testar
+                </Button>
+                {argsError ? (
+                  <span className="text-[11px] text-danger/90">JSON inválido</span>
+                ) : (
+                  <HelpTip label="Testar">
+                    Manda a chamada de exemplo ao juiz com o contexto de exemplo “As dependências do
+                    projeto estão quebradas, reinstale.”
+                  </HelpTip>
+                )}
+              </div>
+              {testError && <p className="text-[11.5px] text-danger/90">{testError}</p>}
+              {testResult && (
+                <div
+                  data-testid="smart-test-result"
+                  className="overflow-hidden rounded-lg border border-border"
+                >
+                  <SmartApproveLine rec={testResult} pending />
+                </div>
+              )}
+            </div>
+          </CollapsibleSection>
+        )}
       </div>
     </CollapsibleSection>
   )

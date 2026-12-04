@@ -41,16 +41,22 @@ import { ToolDefInfo } from '../apiDocs'
 import { VoiceCallModelEditor } from './VoiceCallModelEditor'
 import { FillerPoolFields, ToolPhrasePoolFields } from './PhrasePoolFields'
 
+/** Pedaço mostrado numa página das configurações (sem = tudo). */
+export type VoiceCallPart = 'main' | 'prompt' | 'tags' | 'phrases' | 'tools'
+
 export function VoiceCallConfigSection({
   cfg,
   patch,
-  scope = 'chat'
+  scope = 'chat',
+  part
 }: {
   cfg: ChatConfig
   patch: (p: Partial<ChatConfig>) => void
   /** Texto dos rótulos ("neste chat" × "nesta persona"). */
   scope?: 'chat' | 'persona'
+  part?: VoiceCallPart
 }): React.JSX.Element {
+  const show = (p: VoiceCallPart): boolean => !part || part === p
   const defaults = useVoiceSettings((s) => s.view.voiceCallDefaults)
   const globalEnabled = defaults.enabled
   // chat: a persona de origem é a camada do meio (chat > persona > global), lida ao vivo
@@ -128,186 +134,219 @@ export function VoiceCallConfigSection({
       }
     >
       <div data-testid="voice-call-config" className="space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-[13px] text-fg/90">Disponível {where}</span>
-          <InheritChoice
-            label={`Chamada de voz ${where}`}
-            testId="voice-call-enabled"
-            options={[
-              { value: true, label: 'Ligada' },
-              { value: false, label: 'Desligada' }
-            ]}
-            value={voice.enabled}
-            inherited={inheritedEnabled}
-            inheritedFrom={
-              inheritedFrom === 'global'
-                ? 'Padrão global (Configurações → Áudio → Chamada de voz)'
-                : `Padrão da ${inheritedFrom}`
-            }
-            onChange={(v) => set({ enabled: v })}
-          />
-          {/* o efeito (a ação é a escolha ao lado) — chip curto, o porquê no tooltip */}
-          {!enabled && (
-            <Chip
-              testId="voice-call-disabled-note"
-              tone="warning"
-              tip={
-                source === 'persona' && scope === 'chat'
-                  ? `A persona “${persona?.name ?? ''}” desliga a chamada: o telefone fica desabilitado neste chat. Escolha “Ligada” para usar mesmo assim.`
-                  : source === 'global'
-                    ? 'Desligada em Configurações → Áudio: o telefone some dos chats sem override.'
-                    : `O telefone fica desabilitado ${scope === 'chat' ? 'neste chat' : 'nos chats desta persona (um chat pode religar)'}.`
+        {show('main') && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[13px] text-fg/90">Disponível {where}</span>
+            <InheritChoice
+              label={`Chamada de voz ${where}`}
+              testId="voice-call-enabled"
+              options={[
+                { value: true, label: 'Ligada' },
+                { value: false, label: 'Desligada' }
+              ]}
+              value={voice.enabled}
+              inherited={inheritedEnabled}
+              inheritedFrom={
+                inheritedFrom === 'global'
+                  ? 'Padrão global (Configurações → Áudio → Chamada de voz)'
+                  : `Padrão da ${inheritedFrom}`
               }
-            >
-              {source === 'global' ? 'desligada no global' : 'telefone desabilitado'}
-            </Chip>
-          )}
-        </div>
+              onChange={(v) => set({ enabled: v })}
+            />
+            {/* o efeito (a ação é a escolha ao lado) — chip curto, o porquê no tooltip */}
+            {!enabled && (
+              <Chip
+                testId="voice-call-disabled-note"
+                tone="warning"
+                tip={
+                  source === 'persona' && scope === 'chat'
+                    ? `A persona “${persona?.name ?? ''}” desliga a chamada: o telefone fica desabilitado neste chat. Escolha “Ligada” para usar mesmo assim.`
+                    : source === 'global'
+                      ? 'Desligada em Configurações → Áudio: o telefone some dos chats sem override.'
+                      : `O telefone fica desabilitado ${scope === 'chat' ? 'neste chat' : 'nos chats desta persona (um chat pode religar)'}.`
+                }
+              >
+                {source === 'global' ? 'desligada no global' : 'telefone desabilitado'}
+              </Chip>
+            )}
+          </div>
+        )}
+        {!enabled && part && part !== 'main' && (
+          <p data-testid="voice-call-off-note" className="text-[12px] text-subtle">
+            A chamada de voz está desligada {where}: estes ajustes valem quando ela for ligada.
+          </p>
+        )}
         {enabled && (
           <>
-            <VoiceCallModelEditor
-              value={voice.model}
-              onChange={(model) => set({ model })}
-              scope={scope}
-              inherited={inheritedModel}
-            />
-            <ToggleRow
-              label="Tools próprias na chamada"
-              help="Desligado: as mesmas tools do chat. Ligado: só as tools marcadas abaixo valem nos turnos de voz (nenhuma marcada = a chamada não usa tools)."
-              checked={!!voice.tools?.enabledTools}
-              onChange={(on) =>
-                set({
-                  tools: on
-                    ? {
-                        enabledTools: [...cfg.enabledTools],
-                        maxToolOutputChars: voice.tools?.maxToolOutputChars ?? null
-                      }
-                    : null
-                })
-              }
-            />
-            {voice.tools?.enabledTools && (
-              <VoiceToolsList
-                cfg={cfg}
-                tools={voice.tools.enabledTools}
-                onChange={(enabledTools) =>
-                  set({
-                    tools: {
-                      enabledTools,
-                      maxToolOutputChars: voice.tools?.maxToolOutputChars ?? null
+            {show('main') && (
+              <VoiceCallModelEditor
+                value={voice.model}
+                onChange={(model) => set({ model })}
+                scope={scope}
+                inherited={inheritedModel}
+              />
+            )}
+            {show('tools') && (
+              <>
+                <ToggleRow
+                  label="Tools próprias na chamada"
+                  help="Desligado: as mesmas tools do chat. Ligado: só as tools marcadas abaixo valem nos turnos de voz (nenhuma marcada = a chamada não usa tools)."
+                  checked={!!voice.tools?.enabledTools}
+                  onChange={(on) =>
+                    set({
+                      tools: on
+                        ? {
+                            enabledTools: [...cfg.enabledTools],
+                            maxToolOutputChars: voice.tools?.maxToolOutputChars ?? null
+                          }
+                        : null
+                    })
+                  }
+                />
+                {voice.tools?.enabledTools && (
+                  <VoiceToolsList
+                    cfg={cfg}
+                    tools={voice.tools.enabledTools}
+                    onChange={(enabledTools) =>
+                      set({
+                        tools: {
+                          enabledTools,
+                          maxToolOutputChars: voice.tools?.maxToolOutputChars ?? null
+                        }
+                      })
                     }
-                  })
+                  />
+                )}
+              </>
+            )}
+            {show('main') && (
+              <EndCallField
+                value={voice.endCall ?? null}
+                inherited={
+                  scope === 'chat' && personaVoice?.endCall != null
+                    ? personaVoice.endCall
+                    : defaults.endCall
                 }
+                inheritedFrom={
+                  scope === 'chat' && personaVoice?.endCall != null
+                    ? 'Padrão da persona'
+                    : 'Padrão global'
+                }
+                onChange={(endCall) => set({ endCall })}
               />
             )}
-            <EndCallField
-              value={voice.endCall ?? null}
-              inherited={
-                scope === 'chat' && personaVoice?.endCall != null
-                  ? personaVoice.endCall
-                  : defaults.endCall
-              }
-              inheritedFrom={
-                scope === 'chat' && personaVoice?.endCall != null
-                  ? 'Padrão da persona'
-                  : 'Padrão global'
-              }
-              onChange={(endCall) => set({ endCall })}
-            />
-            <ToolPhrasesField
-              value={voice.toolPhrases ?? null}
-              inherited={
-                scope === 'chat' && personaVoice?.toolPhrases != null
-                  ? personaVoice.toolPhrases
-                  : defaults.toolPhrases.enabled
-              }
-              inheritedFrom={
-                scope === 'chat' && personaVoice?.toolPhrases != null
-                  ? 'Padrão da persona'
-                  : 'Padrão global'
-              }
-              onChange={(toolPhrases) => set({ toolPhrases })}
-            />
-            {/* frases próprias (1.18.0): ★ herda (persona no chat → global deste dispositivo) */}
-            <OwnPoolBlock
-              title="Frases de ferramenta desta voz"
-              testId="voice-call-own-tool-phrases"
-              own={!!voice.toolPhrasePool}
-              inheritedCount={inheritedToolPool.length}
-              inheritedFrom={
-                scope === 'chat' && personaVoice?.toolPhrasePool ? 'da persona' : 'do global'
-              }
-              onCustomize={() => set({ toolPhrasePool: inheritedToolPool.map((p) => ({ ...p })) })}
-              onInherit={() => set({ toolPhrasePool: null })}
-            >
-              <ToolPhrasePoolFields
-                pool={voice.toolPhrasePool ?? inheritedToolPool}
-                keepDefault
-                testIdPrefix="voice-call-own-tool-phrases"
-                onCommit={(pool) => pool && set({ toolPhrasePool: pool })}
-              />
-            </OwnPoolBlock>
-            <OwnPoolBlock
-              title="Preâmbulos desta voz"
-              testId="voice-call-own-fillers"
-              own={!!voice.fillerPool}
-              inheritedCount={inheritedFillerPool.length}
-              inheritedFrom={
-                scope === 'chat' && personaVoice?.fillerPool ? 'da persona' : 'do global'
-              }
-              onCustomize={() => set({ fillerPool: inheritedFillerPool.map((p) => ({ ...p })) })}
-              onInherit={() => set({ fillerPool: null })}
-            >
-              <FillerPoolFields
-                pool={voice.fillerPool ?? inheritedFillerPool}
-                keepDefault
-                testIdPrefix="voice-call-own-fillers"
-                onCommit={(pool) => pool && set({ fillerPool: pool })}
-              />
-            </OwnPoolBlock>
-            <VoicePromptModeField
-              value={voice.promptMode ?? null}
-              inherited={
-                scope === 'chat' && personaVoice?.promptMode ? personaVoice.promptMode : 'append'
-              }
-              inheritedFrom={
-                scope === 'chat' && personaVoice?.promptMode ? 'Padrão da persona' : 'Padrão global'
-              }
-              onChange={(promptMode) => set({ promptMode })}
-            />
-            {resolved.promptMode !== 'none' && (
-              <VoicePromptField
-                value={voice.voicePrompt ?? ''}
-                inheritedText={
-                  scope === 'chat' && !voice.voicePrompt
-                    ? (personaVoice?.voicePrompt ?? null)
-                    : null
+            {show('phrases') && (
+              <>
+                <ToolPhrasesField
+                  value={voice.toolPhrases ?? null}
+                  inherited={
+                    scope === 'chat' && personaVoice?.toolPhrases != null
+                      ? personaVoice.toolPhrases
+                      : defaults.toolPhrases.enabled
+                  }
+                  inheritedFrom={
+                    scope === 'chat' && personaVoice?.toolPhrases != null
+                      ? 'Padrão da persona'
+                      : 'Padrão global'
+                  }
+                  onChange={(toolPhrases) => set({ toolPhrases })}
+                />
+                {/* frases próprias (1.18.0): ★ herda (persona no chat → global deste dispositivo) */}
+                <OwnPoolBlock
+                  title="Frases de ferramenta desta voz"
+                  testId="voice-call-own-tool-phrases"
+                  own={!!voice.toolPhrasePool}
+                  inheritedCount={inheritedToolPool.length}
+                  inheritedFrom={
+                    scope === 'chat' && personaVoice?.toolPhrasePool ? 'da persona' : 'do global'
+                  }
+                  onCustomize={() =>
+                    set({ toolPhrasePool: inheritedToolPool.map((p) => ({ ...p })) })
+                  }
+                  onInherit={() => set({ toolPhrasePool: null })}
+                >
+                  <ToolPhrasePoolFields
+                    pool={voice.toolPhrasePool ?? inheritedToolPool}
+                    keepDefault
+                    testIdPrefix="voice-call-own-tool-phrases"
+                    onCommit={(pool) => pool && set({ toolPhrasePool: pool })}
+                  />
+                </OwnPoolBlock>
+                <OwnPoolBlock
+                  title="Preâmbulos desta voz"
+                  testId="voice-call-own-fillers"
+                  own={!!voice.fillerPool}
+                  inheritedCount={inheritedFillerPool.length}
+                  inheritedFrom={
+                    scope === 'chat' && personaVoice?.fillerPool ? 'da persona' : 'do global'
+                  }
+                  onCustomize={() =>
+                    set({ fillerPool: inheritedFillerPool.map((p) => ({ ...p })) })
+                  }
+                  onInherit={() => set({ fillerPool: null })}
+                >
+                  <FillerPoolFields
+                    pool={voice.fillerPool ?? inheritedFillerPool}
+                    keepDefault
+                    testIdPrefix="voice-call-own-fillers"
+                    onCommit={(pool) => pool && set({ fillerPool: pool })}
+                  />
+                </OwnPoolBlock>
+              </>
+            )}
+            {show('prompt') && (
+              <>
+                <VoicePromptModeField
+                  value={voice.promptMode ?? null}
+                  inherited={
+                    scope === 'chat' && personaVoice?.promptMode
+                      ? personaVoice.promptMode
+                      : 'append'
+                  }
+                  inheritedFrom={
+                    scope === 'chat' && personaVoice?.promptMode
+                      ? 'Padrão da persona'
+                      : 'Padrão global'
+                  }
+                  onChange={(promptMode) => set({ promptMode })}
+                />
+                {resolved.promptMode !== 'none' && (
+                  <VoicePromptField
+                    value={voice.voicePrompt ?? ''}
+                    inheritedText={
+                      scope === 'chat' && !voice.voicePrompt
+                        ? (personaVoice?.voicePrompt ?? null)
+                        : null
+                    }
+                    mode={resolved.promptMode}
+                    onCommit={(text) => set({ voicePrompt: text.trim() ? text : null })}
+                  />
+                )}
+              </>
+            )}
+            {show('tags') && (
+              <AudioTagsField
+                value={voice.audioTags ?? null}
+                inherited={
+                  scope === 'chat' && personaVoice?.audioTags != null
+                    ? personaVoice.audioTags
+                    : defaults.audioTags
                 }
-                mode={resolved.promptMode}
-                onCommit={(text) => set({ voicePrompt: text.trim() ? text : null })}
+                inheritedFrom={
+                  scope === 'chat' && personaVoice?.audioTags != null
+                    ? 'Padrão da persona'
+                    : 'Padrão global'
+                }
+                prompt={voice.audioTagsPrompt ?? null}
+                inheritedPrompt={
+                  (scope === 'chat' ? personaVoice?.audioTagsPrompt : null) ??
+                  defaults.audioTagsPrompt ??
+                  DEFAULT_AUDIO_TAGS_PROMPT
+                }
+                onChange={(audioTags) => set({ audioTags })}
+                onPromptChange={(audioTagsPrompt) => set({ audioTagsPrompt })}
               />
             )}
-            <AudioTagsField
-              value={voice.audioTags ?? null}
-              inherited={
-                scope === 'chat' && personaVoice?.audioTags != null
-                  ? personaVoice.audioTags
-                  : defaults.audioTags
-              }
-              inheritedFrom={
-                scope === 'chat' && personaVoice?.audioTags != null
-                  ? 'Padrão da persona'
-                  : 'Padrão global'
-              }
-              prompt={voice.audioTagsPrompt ?? null}
-              inheritedPrompt={
-                (scope === 'chat' ? personaVoice?.audioTagsPrompt : null) ??
-                defaults.audioTagsPrompt ??
-                DEFAULT_AUDIO_TAGS_PROMPT
-              }
-              onChange={(audioTags) => set({ audioTags })}
-              onPromptChange={(audioTagsPrompt) => set({ audioTagsPrompt })}
-            />
           </>
         )}
       </div>
@@ -564,15 +603,15 @@ function VoiceToolsList({
           testId="voice-call-tools-mode"
           tip={
             compactToolsOn(cfg)
-              ? 'Vão compactas como no chat (aba Tools → “Enviar tools compactadas”); o </> mostra o que vai.'
-              : 'Vão completas como no chat (aba Tools → “Enviar tools compactadas” desligado).'
+              ? 'Vão compactas como no chat (Tools → Envio e limites → “Enviar tools compactadas”); o </> mostra o que vai.'
+              : 'Vão completas como no chat (Tools → Envio e limites → “Enviar tools compactadas” desligado).'
           }
         >
           {compactToolsOn(cfg) ? 'compactas' : 'completas'}
           <span className="sr-only">
             {compactToolsOn(cfg)
-              ? ' — Vão compactas como no chat (aba Tools → “Enviar tools compactadas”).'
-              : ' — Vão completas como no chat (aba Tools → “Enviar tools compactadas” desligado).'}
+              ? ' — Vão compactas como no chat (Tools → Envio e limites → “Enviar tools compactadas”).'
+              : ' — Vão completas como no chat (Tools → Envio e limites → “Enviar tools compactadas” desligado).'}
           </span>
         </Chip>
       </div>

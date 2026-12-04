@@ -74,7 +74,7 @@ function EmptyChat({ chat }: { chat: Chat }): React.JSX.Element {
         </button>
         <button
           type="button"
-          onClick={() => setPanel(true, 'files')}
+          onClick={() => setPanel(true)}
           className="flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 font-mono text-muted hover:border-border-strong hover:text-fg"
         >
           <FolderOpen className="size-3 shrink-0" />
@@ -261,7 +261,7 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
               <p className="mt-1 pl-5.5 text-[11.5px] leading-snug text-subtle">
                 {judge
                   ? `Decide: ${smart.map((m) => ITEM_LABEL[m.item]).join(', ')}.`
-                  : 'Configure o modelo do Smart-Approve (aba Tools): sem modelo, esses itens pedem sua confirmação.'}
+                  : 'Configure o modelo do Smart-Approve (configurações do chat → Tools): sem modelo, esses itens pedem sua confirmação.'}
               </p>
             </div>
           )}
@@ -274,7 +274,7 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
               }}
               className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-[12px] text-accent-strong hover:bg-accent-soft"
             >
-              <Settings2 className="size-3.5" /> Ajustar neste chat (aba Tools)
+              <Settings2 className="size-3.5" /> Ajustar neste chat
             </button>
             <button
               type="button"
@@ -428,8 +428,9 @@ function SubBanner({ chat, session }: { chat: Chat; session: Session }): React.J
           className="max-w-[220px] min-w-0 text-[12px]"
           modelClassName="font-mono text-[11.5px] text-muted"
         />
+        {/* o anel do contexto logo depois do modelo, como na barra do composer */}
+        <ContextMeter chat={chat} session={session} className="-ml-1" />
         <div className="ml-auto flex shrink-0 items-center gap-1">
-          <ContextMeter chat={chat} session={session} />
           {isBusy(session.status) && (
             <Tip label="Parar este subagente (e os subagentes dele)">
               <button

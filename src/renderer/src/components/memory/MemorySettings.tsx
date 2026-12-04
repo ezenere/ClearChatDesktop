@@ -1,10 +1,9 @@
-// Configurações → Memórias (global): por categoria, as coleções (criar, renomear, descrição, ícone,
-// apagar) → memórias da coleção (lista com busca) → detalhe editável (título, resumo, tópicos,
-// "Sempre carregar", mover, origem, substitui/substituída). Chats e personas só selecionam/ativam
-// (aba Memória).
+// Configurações → Memórias (global), em páginas: categorias e coleções (criar, renomear, descrição,
+// ícone, apagar; busca em todas) › uma coleção (lista com busca) › uma memória (detalhe editável:
+// título, resumo, tópicos, "Sempre carregar", mover, origem, substitui/substituída). Chats e personas
+// só selecionam/ativam (seção Memória das configurações deles).
 import {
   ArrowDown,
-  ArrowLeft,
   ArrowUp,
   ArrowUpRight,
   ChevronRight,
@@ -43,7 +42,7 @@ import {
   splitMemoryLinks,
   UPDATED_BY_LABEL
 } from '../../lib/memory'
-import { useStore, type MemoryFocus } from '../../store'
+import { useStore } from '../../store'
 import { IconPicker } from '../presets/PresetIcon'
 import { AutoTextarea, Button, Switch } from '../ui/controls'
 import { Select } from '../ui/Select'
@@ -51,11 +50,18 @@ import { Chip } from '../ui/Chip'
 import { HelpTip, Tip } from '../ui/Tooltip'
 import { useMemoryCollections } from './hooks'
 import { CATEGORY_ICON, CollectionIcon } from './MemoryIcon'
-
-type View = { kind: 'home' } | { kind: 'collection'; id: string } | { kind: 'memory'; id: string }
+import { settingsTabShape } from '../../lib/settingsNav'
+import { SettingsPages } from '../SettingsPages'
+import { buildPages, type PageNode } from '../ui/pageNodes'
 
 /** Todas as memórias (para links [[slug]], substituições e busca global); recarrega em `memory-changed`. */
-function useAllMemories(): { all: Memory[]; loaded: boolean; reload: () => void } {
+function useAllMemories(): {
+  all: Memory[]
+  loaded: boolean
+  reload: () => void
+  /** Põe/atualiza uma memória já (ex.: a recém-criada, antes de a lista recarregar). */
+  put: (m: Memory) => void
+} {
   const tick = useStore((s) => s.memoryTick)
   const [all, setAll] = useState<Memory[]>([])
   const [loaded, setLoaded] = useState(false)
@@ -74,121 +80,107 @@ function useAllMemories(): { all: Memory[]; loaded: boolean; reload: () => void 
       alive = false
     }
   }, [tick, nonce])
-  return { all, loaded, reload: () => setNonce((n) => n + 1) }
-}
-
-/** (?) ao lado do título "Memórias" (era a linha de introdução da página). */
-export function MemoryHelp(): React.JSX.Element {
-  return (
-    <HelpTip label="Memórias">
-      Coleções globais, cada uma de uma categoria. Os chats e as personas escolhem quais o modelo lê
-      e em qual ele grava (aba <strong className="text-fg/85">Memória</strong> do painel). Tudo o
-      que você edita aqui vale para todos.
-    </HelpTip>
-  )
-}
-
-export function MemorySettings(): React.JSX.Element {
-  const cols = useMemoryCollections()
-  const loadCols = useStore((s) => s.loadMemoryCollections)
-  const focus = useStore((s) => s.memoryFocus)
-  const { all, loaded, reload } = useAllMemories()
-  const [view, setView] = useState<View>({ kind: 'home' })
-
-  // Link externo (tool card, extração, painel) → abre a coleção/memória pedida (ajuste no render,
-  // não em efeito); o foco é consumido logo depois.
-  const [seenFocus, setSeenFocus] = useState<MemoryFocus | null>(null)
-  if (focus && focus !== seenFocus) {
-    setSeenFocus(focus)
-    setView(
-      focus.memoryId
-        ? { kind: 'memory', id: focus.memoryId }
-        : focus.collectionId
-          ? { kind: 'collection', id: focus.collectionId }
-          : { kind: 'home' }
-    )
+  return {
+    all,
+    loaded,
+    reload: () => setNonce((n) => n + 1),
+    put: (m) => setAll((l) => [...l.filter((x) => x.id !== m.id), m])
   }
-  useEffect(() => {
-    if (focus) useStore.setState({ memoryFocus: null })
-  }, [focus])
-
-  const refresh = (): void => {
-    reload()
-    void loadCols()
-  }
-  const nav = {
-    home: () => setView({ kind: 'home' }),
-    collection: (id: string) => setView({ kind: 'collection', id }),
-    memory: (id: string) => setView({ kind: 'memory', id })
-  }
-
-  if (view.kind === 'memory') {
-    const m = all.find((x) => x.id === view.id)
-    if (!m)
-      return (
-        <Missing loaded={loaded} onBack={nav.home}>
-          Esta memória não existe mais (pode ter sido apagada).
-        </Missing>
-      )
-    return (
-      <MemoryDetail key={m.id} memory={m} cols={cols} all={all} nav={nav} onChanged={refresh} />
-    )
-  }
-  if (view.kind === 'collection') {
-    const c = cols.find((x) => x.id === view.id)
-    if (!c)
-      return (
-        <Missing loaded={cols.length > 0} onBack={nav.home}>
-          Esta coleção não existe mais.
-        </Missing>
-      )
-    return <CollectionView key={c.id} collection={c} all={all} nav={nav} onChanged={refresh} />
-  }
-  return <Home cols={cols} all={all} nav={nav} onChanged={refresh} />
 }
 
 type Nav = {
   home: () => void
   collection: (id: string) => void
-  memory: (id: string) => void
+  memory: (m: Memory) => void
 }
 
-function Missing({
-  loaded,
-  onBack,
-  children
-}: {
-  loaded: boolean
-  onBack: () => void
-  children: ReactNode
-}): React.JSX.Element {
-  return (
-    <div className="animate-fade-in">
-      <BackLink onClick={onBack}>Memórias</BackLink>
-      <p className="py-8 text-center text-[12.5px] text-subtle">
-        {loaded ? children : 'Carregando…'}
-      </p>
-    </div>
-  )
-}
+const loadingPage = (id: string): PageNode => ({
+  id,
+  title: '…',
+  render: () => <p className="py-8 text-center text-[12.5px] text-subtle">Carregando…</p>
+})
 
-function BackLink({
-  onClick,
-  children
-}: {
-  onClick: () => void
-  children: ReactNode
-}): React.JSX.Element {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      data-testid="memory-back"
-      className="mb-3 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-fg"
-    >
-      <ArrowLeft className="size-3.5" /> {children}
-    </button>
-  )
+/**
+ * Configurações → Memórias: categorias e coleções (com a busca em todas) › uma coleção (a lista) ›
+ * uma memória (o detalhe). Coleção e memória são páginas dinâmicas pelo id no caminho.
+ */
+export function MemoryPages(): React.JSX.Element {
+  const cols = useMemoryCollections()
+  const loadCols = useStore((s) => s.loadMemoryCollections)
+  const focus = useStore((s) => s.memoryFocus)
+  const path = useStore((s) => s.settingsPath)
+  const setPath = useStore((s) => s.setSettingsPath)
+  const toast = useStore((s) => s.toast)
+  const { all, loaded, reload, put } = useAllMemories()
+
+  // Link externo (chip da tool, extração, painel) → caminho da coleção/memória; o foco é consumido.
+  useEffect(() => {
+    if (!focus || (focus.memoryId && !loaded)) return
+    const m = focus.memoryId ? all.find((x) => x.id === focus.memoryId) : undefined
+    if (m) setPath([m.collectionId, m.id])
+    else {
+      if (focus.memoryId) toast('Esta memória não existe mais (pode ter sido apagada).', 'info')
+      setPath(focus.collectionId ? [focus.collectionId] : [])
+    }
+    useStore.setState({ memoryFocus: null })
+  }, [focus, loaded, all, setPath, toast])
+
+  // Memória movida para outra coleção: o caminho acompanha.
+  const [colSeg, memSeg] = path
+  useEffect(() => {
+    const m = memSeg ? all.find((x) => x.id === memSeg) : undefined
+    if (m && m.collectionId !== colSeg) setPath([m.collectionId, m.id])
+  }, [colSeg, memSeg, all, setPath])
+
+  const refresh = (): void => {
+    reload()
+    void loadCols()
+  }
+  const nav: Nav = {
+    home: () => setPath([]),
+    collection: (id) => setPath([id]),
+    memory: (m) => {
+      if (!all.some((x) => x.id === m.id)) put(m)
+      setPath([m.collectionId, m.id])
+    }
+  }
+
+  const memoryPage = (m: Memory): PageNode => ({
+    id: m.id,
+    title: m.title,
+    render: () => (
+      <MemoryDetail key={m.id} memory={m} cols={cols} all={all} nav={nav} onChanged={refresh} />
+    )
+  })
+  const collectionPage = (c: MemoryCollection): PageNode => ({
+    id: c.id,
+    title: c.name,
+    render: () => (
+      <CollectionView key={c.id} collection={c} all={all} nav={nav} onChanged={refresh} />
+    ),
+    child: (id) => {
+      const m = all.find((x) => x.id === id)
+      return m ? memoryPage(m) : loaded ? null : loadingPage(id)
+    }
+  })
+  const root = buildPages(settingsTabShape('memory'), {
+    '': {
+      help: (
+        <>
+          Coleções globais, cada uma de uma categoria. Os chats e as personas escolhem quais o
+          modelo lê e em qual ele grava (seção <strong className="text-fg/85">Memória</strong> das
+          configurações do chat e da persona). Tudo o que você edita aqui vale para todos.
+        </>
+      ),
+      links: 'none',
+      render: () => <Home cols={cols} all={all} nav={nav} onChanged={refresh} />,
+      child: (id) => {
+        const c = cols.find((x) => x.id === id)
+        return c ? collectionPage(c) : cols.length ? null : loadingPage(id)
+      }
+    }
+  })!
+  return <SettingsPages root={root} />
 }
 
 function SearchBox({
@@ -564,7 +556,6 @@ function CollectionView({
 
   return (
     <div data-testid="memory-collection-view" className="animate-fade-in">
-      <BackLink onClick={nav.home}>Memórias</BackLink>
       {editing ? (
         <CollectionForm
           category={c.category}
@@ -577,15 +568,14 @@ function CollectionView({
       ) : (
         <div className="flex items-start gap-3" onMouseLeave={() => setConfirm(false)}>
           <CollectionIcon collection={c} size="md" className="size-10 [&_svg]:size-5" />
-          <div className="min-w-0 flex-1">
-            <h3 className="truncate text-[15px] font-semibold tracking-tight">{c.name}</h3>
-            <p className="text-[11.5px] text-subtle">
+          <div className="min-w-0 flex-1 pt-0.5">
+            <p className="text-[12.5px] leading-snug text-muted">
+              {c.description || <span className="text-faint">Sem descrição</span>}
+            </p>
+            <p className="mt-0.5 text-[11.5px] text-subtle">
               {MEMORY_CATEGORY_LABELS[c.category]} · {own.length}{' '}
               {own.length === 1 ? 'memória' : 'memórias'}
             </p>
-            {c.description && (
-              <p className="mt-1 text-[12.5px] leading-snug text-muted">{c.description}</p>
-            )}
           </div>
           <div className="flex shrink-0 items-center gap-1">
             <Button
@@ -649,7 +639,7 @@ function CollectionView({
             setCreating(false)
             if (m) {
               onChanged()
-              nav.memory(m.id)
+              nav.memory(m)
             }
           }}
         />
@@ -677,7 +667,7 @@ function MemoryRows({
   list: Memory[]
   cols: MemoryCollection[]
   all: Memory[]
-  onOpen: (id: string) => void
+  onOpen: (m: Memory) => void
   showCollection?: boolean
 }): React.JSX.Element {
   return (
@@ -690,7 +680,7 @@ function MemoryRows({
             key={m.id}
             type="button"
             data-testid={`memory-row-${m.id}`}
-            onClick={() => onOpen(m.id)}
+            onClick={() => onOpen(m)}
             className="group flex w-full items-start gap-3 px-3.5 py-2.5 text-left first:rounded-t-xl last:rounded-b-xl hover:bg-hover/40"
           >
             <span className="min-w-0 flex-1">
@@ -823,7 +813,7 @@ function MemoryText({
 }: {
   text: string
   all: Memory[]
-  onOpen: (id: string) => void
+  onOpen: (m: Memory) => void
 }): React.JSX.Element {
   return (
     <>
@@ -837,7 +827,7 @@ function MemoryText({
             data-testid="memory-link"
             onClick={(e) => {
               e.stopPropagation()
-              onOpen(target.id)
+              onOpen(target)
             }}
             className="text-accent-strong underline decoration-accent/40 underline-offset-2 hover:decoration-accent"
           >
@@ -999,10 +989,6 @@ function MemoryDetail({
 
   return (
     <div data-testid="memory-detail" className="animate-fade-in">
-      <BackLink onClick={() => (col ? nav.collection(col.id) : nav.home())}>
-        {col ? col.name : 'Memórias'}
-      </BackLink>
-
       <div className="flex items-start gap-2" onMouseLeave={() => setConfirm(false)}>
         <div className="min-w-0 flex-1">
           <InlineEdit
@@ -1076,7 +1062,7 @@ function MemoryDetail({
               {supersedes ? (
                 <button
                   type="button"
-                  onClick={() => nav.memory(supersedes.id)}
+                  onClick={() => nav.memory(supersedes)}
                   className="text-accent-strong hover:underline"
                 >
                   {supersedes.title}
@@ -1094,7 +1080,7 @@ function MemoryDetail({
               Substituída por:{' '}
               <button
                 type="button"
-                onClick={() => nav.memory(supersededBy.id)}
+                onClick={() => nav.memory(supersededBy)}
                 className="text-accent-strong hover:underline"
               >
                 {supersededBy.title}

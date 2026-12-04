@@ -45,8 +45,14 @@ export function McpSection({
   cfg,
   patch,
   chatScope,
-  chatId
-}: CfgProps & { chatScope?: boolean; chatId?: string }): React.JSX.Element {
+  chatId,
+  part
+}: CfgProps & {
+  chatScope?: boolean
+  chatId?: string
+  /** Pedaço mostrado numa página das configurações (sem = tudo). */
+  part?: 'main' | 'details'
+}): React.JSX.Element {
   const views = useStore((s) => s.mcp)
   const loadMcp = useStore((s) => s.loadMcp)
   const openMcp = useStore((s) => s.openMcp)
@@ -75,83 +81,89 @@ export function McpSection({
       aside={<McpSendInfo cfg={cfg} views={list} entries={entries} view={tsView} />}
     >
       <div data-testid={chatScope ? 'mcp-panel' : 'preset-mcp'} className="space-y-3">
-        {list.length === 0 ? (
-          <div className="flex items-center gap-2 text-[12px] text-subtle">
-            Nenhum conector cadastrado.
-            <button
-              type="button"
-              onClick={() => openMcp()}
-              className="ml-auto inline-flex items-center gap-0.5 text-[11.5px] text-accent-strong hover:underline"
-            >
-              Adicionar <ArrowUpRight className="size-3" />
-            </button>
-          </div>
-        ) : (
-          <div className="-mx-1.5 space-y-px">
-            {list.map((v) => (
-              <ServerRow
-                key={v.server.id}
-                view={v}
-                choice={mcpChoiceOf(cfg, v.server.id)}
-                onChange={(c) => set(v.server.id, c)}
-                onOpen={() => openMcp(v.server.id)}
-              />
-            ))}
-          </div>
-        )}
-        {list.length > 0 && (
-          <div className="flex items-center text-[11.5px] text-subtle">
-            <span>
-              {anyOn ? (
-                <>
-                  <span className="text-fg/85 tabular-nums">{entries.length}</span>{' '}
-                  {entries.length === 1 ? 'tool vai' : 'tools vão'} {where}
-                </>
-              ) : (
-                `Nenhum conector ligado ${where}`
-              )}
-            </span>
-            <button
-              type="button"
-              onClick={() => openMcp()}
-              className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-accent-strong hover:underline"
-            >
-              Conectores <ArrowUpRight className="size-3" />
-            </button>
-          </div>
+        {part !== 'details' && (
+          <>
+            {list.length === 0 ? (
+              <div className="flex items-center gap-2 text-[12px] text-subtle">
+                Nenhum conector cadastrado.
+                <button
+                  type="button"
+                  onClick={() => openMcp()}
+                  className="ml-auto inline-flex items-center gap-0.5 text-[11.5px] text-accent-strong hover:underline"
+                >
+                  Adicionar <ArrowUpRight className="size-3" />
+                </button>
+              </div>
+            ) : (
+              <div className="-mx-1.5 space-y-px">
+                {list.map((v) => (
+                  <ServerRow
+                    key={v.server.id}
+                    view={v}
+                    choice={mcpChoiceOf(cfg, v.server.id)}
+                    onChange={(c) => set(v.server.id, c)}
+                    onOpen={() => openMcp(v.server.id)}
+                  />
+                ))}
+              </div>
+            )}
+            {list.length > 0 && (
+              <div className="flex items-center text-[11.5px] text-subtle">
+                <span>
+                  {anyOn ? (
+                    <>
+                      <span className="text-fg/85 tabular-nums">{entries.length}</span>{' '}
+                      {entries.length === 1 ? 'tool vai' : 'tools vão'} {where}
+                    </>
+                  ) : (
+                    `Nenhum conector ligado ${where}`
+                  )}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => openMcp()}
+                  className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-accent-strong hover:underline"
+                >
+                  Conectores <ArrowUpRight className="size-3" />
+                </button>
+              </div>
+            )}
+          </>
         )}
 
-        <CollapsibleSection
-          id="mcp-details"
-          level="sub"
-          title="Ajustes dos conectores"
-          summary={mcpDetailsSummary(cfg, views)}
-          focusIds={['mcp-subagentes']}
-        >
-          {list
-            .filter((v) => v.server.tools?.tools.length || v.server.tools?.instructions)
-            .map((v) => (
-              <ServerDetails
-                key={v.server.id}
-                view={v}
-                cfg={cfg}
-                patch={patch}
-                choice={mcpChoiceOf(cfg, v.server.id)}
-                onChange={(c) => set(v.server.id, c)}
-                mode={tsView?.mode}
-                entries={entries}
+        {part !== 'main' && (
+          <CollapsibleSection
+            id="mcp-details"
+            level="sub"
+            title="Ajustes dos conectores"
+            summary={mcpDetailsSummary(cfg, views)}
+            focusIds={['mcp-subagentes']}
+          >
+            {list
+              .filter((v) => v.server.tools?.tools.length || v.server.tools?.instructions)
+              .map((v) => (
+                <ServerDetails
+                  key={v.server.id}
+                  view={v}
+                  cfg={cfg}
+                  patch={patch}
+                  choice={mcpChoiceOf(cfg, v.server.id)}
+                  onChange={(c) => set(v.server.id, c)}
+                  mode={tsView?.mode}
+                  entries={entries}
+                />
+              ))}
+            <div data-section="mcp-subagentes" className={cn(!anyOn && 'opacity-55')}>
+              <ToggleRow
+                label="Conectores nos subagentes"
+                help="Subagentes recebem as mesmas tools dos conectores ligados (com a mesma aprovação)."
+                checked={cfg.mcpSubagents === true}
+                onChange={(mcpSubagents) => patch({ mcpSubagents })}
+                inherit={['mcpSubagents']}
               />
-            ))}
-          <div data-section="mcp-subagentes" className={cn(!anyOn && 'opacity-55')}>
-            <ToggleRow
-              label="Conectores nos subagentes"
-              help="Subagentes recebem as mesmas tools dos conectores ligados (com a mesma aprovação)."
-              checked={cfg.mcpSubagents === true}
-              onChange={(mcpSubagents) => patch({ mcpSubagents })}
-              inherit={['mcpSubagents']}
-            />
-          </div>
-        </CollapsibleSection>
+            </div>
+          </CollapsibleSection>
+        )}
       </div>
     </CollapsibleSection>
   )

@@ -155,8 +155,8 @@ export function VoiceCallButton({
             ? unavailable
             : off
               ? source === 'persona'
-                ? `Chamada de voz desligada pela persona “${persona?.name ?? ''}” — religue neste chat no painel → Chat → Chamada de voz (Ligada).`
-                : 'Chamada de voz desligada neste chat — religue no painel → Chat → Chamada de voz.'
+                ? `Chamada de voz desligada pela persona “${persona?.name ?? ''}” — religue neste chat em Configurações do chat → Voz → Chamada de voz (Ligada).`
+                : 'Chamada de voz desligada neste chat — religue em Configurações do chat → Voz → Chamada de voz.'
               : remote
                 ? `A chamada de voz roda no dispositivo que executa este chat (${host?.host?.name ?? 'outro dispositivo'}) — use-a por lá ou execute o chat aqui. O ditado continua disponível.`
                 : busy

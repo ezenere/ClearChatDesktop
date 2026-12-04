@@ -4,15 +4,17 @@
 // (não mexe em out/), abre `index.html?scenario=mcp` numa janela Electron mínima (userData isolado
 // na pasta do teste) e percorre:
 //   Configurações → Conectores (os 2 conectores de demonstração com estado certo: "playwright"
-//   local conectado, "notion" remoto pedindo login); expandido: tools com o que o servidor declara,
-//   dicas, aprovação por tool com ★ no padrão do conector (exceção ↔ voltar ao padrão), log;
-//   Desativar → "Ativar neste computador" com a confirmação do comando EXATO; Entrar (OAuth) →
-//   aguardando o navegador → conectado → Sair → Entrar → Cancelar; formulário (nome inválido, nome
-//   repetido, criar um stdio com variável mascarada → "não ativado"); Importar (config conhecida do
-//   Claude Desktop → prévia com nota do SSE e ignorados → importar 2); painel do chat → aba Tools →
-//   seção Conectores (fechada, resumo, liga o conector → config gravada, (</>) com
-//   `mcp__playwright__browser_navigate`, checklist de tools → `off`, instruções do servidor com o
-//   bloco exato, chip "não ativado aqui"); cards das tools `mcp__…` (cabeçalho "Conector … · tool",
+//   local conectado, "notion" remoto pedindo login, "Entrar" na linha); a linha abre a página do
+//   conector: tools com o que o servidor declara, dicas, aprovação por tool com ★ no padrão do
+//   conector (exceção ↔ voltar ao padrão), subpáginas Instruções / Ajustes deste computador / Log;
+//   Desativar → "Ativar neste computador" com a confirmação do comando EXATO; Entrar (OAuth) na
+//   linha → aguardando o navegador → conectado → Sair (na página) → Entrar → Cancelar; Novo
+//   conector (nome inválido, nome repetido, criar um stdio com variável mascarada → abre a página
+//   dele, "não ativado"); Importar conectores (config conhecida do Claude Desktop → prévia com nota
+//   do SSE e ignorados → importar 2 → volta à lista); um link de fora (`openMcp(id)`) abre a página
+//   do conector; configurações do chat → Tools › Conectores (resumo na linha, liga o conector →
+//   config gravada, (</>) com `mcp__playwright__browser_navigate`, Ajustes dos conectores:
+//   checklist de tools → `off`, instruções do servidor com o bloco exato, chip "não ativado aqui"); cards das tools `mcp__…` (cabeçalho "Conector … · tool",
 //   argumentos formatados, erro, pendente, registro "Conector"); card de aprovação de tool de
 //   conector; formulário do conector (elicitação) no lugar do campo de mensagem: erros por campo,
 //   enviar → valores tipados e resultado no chat; formulário sem chat (aviso flutuante) → Recusar.
@@ -24,6 +26,7 @@
 //   (SKIP_BUILD=1 reaproveita o build anterior)
 import type { ElectronApplication, Page } from 'playwright'
 import { launchElectron } from './launch.ts'
+import { closeChatConfig, openChatConfig, openSettings, openSubpages } from './uiHelpers.ts'
 import { execSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -71,7 +74,6 @@ async function step(name: string, fn: () => Promise<string | void>): Promise<voi
 }
 
 const settings = (): ReturnType<Page['locator']> => page.locator('[role="dialog"]')
-const panel = (): ReturnType<Page['locator']> => page.getByTestId('right-panel')
 const server = (name: string): ReturnType<Page['locator']> =>
   settings().locator(`[data-testid="mcp-server"][data-name="${name}"]`)
 const status = (name: string): Promise<string | null> =>
@@ -91,7 +93,7 @@ async function openConectores(): Promise<void> {
       .isVisible()
       .catch(() => false))
   )
-    await page.getByRole('button', { name: /^Configurações/ }).click()
+    await page.getByRole('button', { name: 'Configurações', exact: true }).click()
   await settings().getByRole('button', { name: 'Conectores', exact: true }).click()
   await settings().getByTestId('mcp-settings').waitFor()
 }
@@ -110,25 +112,6 @@ async function closeSettings(): Promise<void> {
 async function openChat(title: string): Promise<void> {
   await page.getByTestId('chat-item').filter({ hasText: title }).first().click()
   await page.getByTestId('chat-scroller').waitFor()
-}
-
-async function openPanelTab(chat: string, tab: string): Promise<void> {
-  await openChat(chat)
-  if (
-    !(await panel()
-      .isVisible()
-      .catch(() => false))
-  )
-    await page.getByRole('button', { name: 'Abrir painel' }).click()
-  await panel().getByRole('tab', { name: tab }).click()
-}
-
-/** Abre a seção recolhível `id` (CollapsibleSection) dentro de `scope`, se estiver fechada. */
-async function expand(scope: ReturnType<Page['locator']>, id: string): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
 }
 
 /**
@@ -168,6 +151,15 @@ const chatConfig = (chatId: string): Promise<any> =>
       (window as any).__clearStore.getState().chats.find((c: any) => c.id === id)?.config ?? null,
     chatId
   )
+
+/** Resumo da linha `page-link-<id>` da página aberta (o que a seção recolhida mostrava). */
+async function linkSummary(scope: ReturnType<Page['locator']>, id: string): Promise<string> {
+  return scope
+    .getByTestId(`page-link-${id}`)
+    .locator('xpath=..')
+    .getByTestId('page-link-summary')
+    .innerText()
+}
 
 async function main(): Promise<void> {
   rmSync(SHOTS, { recursive: true, force: true })
@@ -225,8 +217,10 @@ app.on('window-all-closed', () => app.quit())
     assert.equal(await status('notion'), 'needs-auth')
     assert.match(await server('notion').getByTestId('mcp-status').innerText(), /Precisa entrar/)
     assert.equal(await server('notion').getByTestId('mcp-transport').innerText(), 'remoto (HTTP)')
+    // na linha só o que destrava o uso (Entrar / Ativar); o resto fica na página do conector
     await server('notion').getByRole('button', { name: 'Entrar' }).waitFor()
-    await server('playwright').getByRole('button', { name: 'Desativar' }).waitFor()
+    assert.equal(await server('playwright').getByRole('button').count(), 1, 'só o botão que abre')
+    assert.equal(await settings().getByTestId('page-back').count(), 0, 'raiz sem "←"')
     await shot('01-conectores')
   })
 
@@ -241,12 +235,20 @@ app.on('window-all-closed', () => app.quit())
   })
 
   await step(
-    'expandido: tools declaradas, dicas, ★ no padrão e exceção por tool, log',
+    'página do conector: tools declaradas, dicas, ★ no padrão e exceção por tool, subpáginas',
     async () => {
-      const pw = server('playwright')
-      await pw.getByRole('button', { name: 'Expandir Navegador (Playwright)' }).click()
-      const body = pw.getByTestId('mcp-server-body')
+      await server('playwright').getByTestId('mcp-open').click()
+      const body = settings().getByTestId('mcp-server-body')
       await body.waitFor()
+      assert.match(
+        await settings().locator('#settings-panel-title').innerText(),
+        /^Conectores · Servidores MCP\s*Navegador \(Playwright\)$/
+      )
+      assert.equal(await settings().getByTestId('mcp-settings').count(), 0, 'a lista saiu')
+      await settings()
+        .getByTestId('page-back')
+        .and(settings().getByRole('button', { name: 'Voltar para Conectores · Servidores MCP' }))
+        .waitFor()
       const tools = await body
         .getByTestId('mcp-tool')
         .evaluateAll((els) => els.map((e) => e.getAttribute('data-tool')))
@@ -294,7 +296,46 @@ app.on('window-all-closed', () => app.quit())
             .mcp.find((v: any) => v.server.name === 'playwright').server.approval
       )
       assert.deepEqual(approval, { mode: 'ask', tools: { browser_snapshot: 'always' } })
-      assert.match(await body.getByTestId('mcp-log').innerText(), /Playwright MCP 0\.0\.41/)
+      // subpáginas com resumo: instruções, ajustes deste computador (stdio) e log
+      const links = settings().getByTestId('page-links')
+      const summary = (id: string): Promise<string> =>
+        links
+          .locator('div.group', { has: page.locator(`[data-page-link="${id}"]`) })
+          .getByTestId('page-link-summary')
+          .innerText()
+      assert.match(await summary('instructions'), /^\d+ caracteres$/)
+      assert.equal(await summary('override'), 'sem ajustes')
+      assert.equal(await summary('log'), '2 linhas')
+      await settings().getByTestId('page-link-instructions').click()
+      assert.match(
+        await settings().getByTestId('mcp-instructions').innerText(),
+        /Use browser_snapshot antes de clicar/
+      )
+      await settings().getByTestId('page-back').click()
+      await settings().getByTestId('page-link-log').click()
+      assert.match(await settings().getByTestId('mcp-log').innerText(), /Playwright MCP 0\.0\.41/)
+      await shot('02b-log')
+      await settings().getByTestId('page-back').click()
+      await settings().getByTestId('page-link-override').click()
+      const ov = settings().getByTestId('mcp-override')
+      await ov.waitFor()
+      await ov.getByRole('switch', { name: 'Outra pasta neste computador' }).click()
+      await ov.getByLabel('Pasta deste computador').fill('/srv/pw')
+      await ov.getByRole('button', { name: 'Salvar ajustes' }).click()
+      await settings().getByRole('button', { name: 'Remover ajustes' }).waitFor()
+      await ov.getByRole('button', { name: 'Remover ajustes' }).click()
+      await settings()
+        .getByRole('button', { name: 'Remover ajustes' })
+        .waitFor({ state: 'detached' })
+      assert.equal(
+        await ov
+          .getByRole('switch', { name: 'Outra pasta neste computador' })
+          .getAttribute('aria-checked'),
+        'false',
+        'remover limpa o rascunho'
+      )
+      await settings().getByTestId('page-back').click()
+      await body.waitFor()
     }
   )
 
@@ -318,8 +359,9 @@ app.on('window-all-closed', () => app.quit())
     await confirm.getByTestId('mcp-activate-apply').click()
     await waitState('playwright', 'ready')
     assert.equal(await pw.getByTestId('mcp-activate-confirm').count(), 0)
-    // recolhe para as próximas telas
-    await pw.getByRole('button', { name: 'Recolher Navegador (Playwright)' }).click()
+    // volta à lista para as próximas telas
+    await settings().getByTestId('page-back').click()
+    await settings().getByTestId('mcp-settings').waitFor()
   })
 
   await step('OAuth: Entrar → aguardando o navegador → conectado; Sair; Cancelar', async () => {
@@ -327,8 +369,10 @@ app.on('window-all-closed', () => app.quit())
     await no.getByRole('button', { name: 'Entrar' }).click()
     await no.getByTestId('mcp-login-waiting').waitFor()
     await shot('04-oauth-aguardando')
-    await no.getByRole('button', { name: 'Sair' }).waitFor({ timeout: 5000 })
     await waitState('notion', 'ready')
+    // conectado: o "Entrar" some da linha; "Sair" fica na página do conector
+    await no.getByRole('button', { name: 'Entrar' }).waitFor({ state: 'detached' })
+    await no.getByTestId('mcp-open').click()
     await no.getByRole('button', { name: 'Sair' }).click()
     await waitState('notion', 'needs-auth')
     await no.getByRole('button', { name: 'Entrar' }).click()
@@ -339,6 +383,8 @@ app.on('window-all-closed', () => app.quit())
     // entra de vez (o painel mais adiante vê o notion disponível)
     await no.getByRole('button', { name: 'Entrar' }).click()
     await no.getByRole('button', { name: 'Sair' }).waitFor({ timeout: 5000 })
+    await settings().getByTestId('page-back').click()
+    await settings().getByTestId('mcp-settings').waitFor()
   })
 
   await step(
@@ -347,6 +393,7 @@ app.on('window-all-closed', () => app.quit())
       await settings().getByRole('button', { name: 'Adicionar conector' }).click()
       const form = settings().getByTestId('mcp-form')
       await form.waitFor()
+      assert.match(await settings().locator('#settings-panel-title').innerText(), /Novo conector$/)
       await form.getByLabel('Título do conector').fill('Meus Arquivos')
       assert.equal(await form.getByLabel('Nome curto do conector').inputValue(), 'meus-arquivos')
       await form.getByLabel('Nome curto do conector').fill('Bad_Name')
@@ -369,7 +416,10 @@ app.on('window-all-closed', () => app.quit())
       await val.fill('segredo-123')
       assert.equal(await val.getAttribute('type'), 'password')
       await form.getByTestId('mcp-form-save').click()
+      // salvar abre a página do conector novo
       await server('meus-arquivos').waitFor()
+      await settings().getByTestId('mcp-server-body').waitFor()
+      assert.match(await settings().locator('#settings-panel-title').innerText(), /Meus Arquivos$/)
       await waitState('meus-arquivos', 'not-activated')
       await server('meus-arquivos').getByRole('button', { name: 'Ativar neste computador' }).click()
       const cmd = server('meus-arquivos').getByTestId('mcp-activate-command')
@@ -390,6 +440,14 @@ app.on('window-all-closed', () => app.quit())
       )
       assert.equal(saved.title, 'Meus Arquivos')
       assert.deepEqual(saved.transport.env, { FS_TOKEN: 'segredo-123' })
+      // Editar (cabeçalho) → formulário numa subpágina → Cancelar volta ao conector
+      await settings().getByRole('button', { name: 'Editar', exact: true }).click()
+      await settings().getByTestId('mcp-form').waitFor()
+      assert.match(await settings().locator('#settings-panel-title').innerText(), /Editar$/)
+      await settings().getByTestId('mcp-form').getByRole('button', { name: 'Cancelar' }).click()
+      await settings().getByTestId('mcp-server-body').waitFor()
+      await settings().getByTestId('page-back').click()
+      await settings().getByTestId('mcp-settings').waitFor()
     }
   )
 
@@ -409,87 +467,122 @@ app.on('window-all-closed', () => app.quit())
     assert.match(await imp.getByTestId('mcp-import-skipped').innerText(), /quebrado/)
     await shot('06-importar-previa')
     await imp.getByTestId('mcp-import-confirm').click()
+    // importar volta à lista
     await server('linear').waitFor()
     await waitState('filesystem', 'not-activated')
     assert.equal(await settings().getByTestId('mcp-import').count(), 0)
+    await settings().getByTestId('mcp-settings').waitFor()
   })
 
-  await step('painel → Tools → Conectores: liga, (</>) exato, tools, instruções', async () => {
-    await closeSettings()
-    await openPanelTab('Refatorar o parser de SSE', 'Tools')
-    const sec = panel().locator('[data-collapse-id="mcp"]')
-    await sec.waitFor()
-    assert.equal(await sec.getAttribute('data-open'), null, 'fechada por padrão')
-    assert.equal(await sec.getByTestId('collapse-summary').innerText(), 'desligados')
-    await expand(panel(), 'mcp')
-    const sw = sec.getByRole('switch', { name: 'Conector Navegador (Playwright)' })
-    await sw.click()
-    await page.waitForFunction(
+  await step('link de fora (openMcp) abre a página do conector', async () => {
+    const id = await page.evaluate(
       () =>
-        (window as any).__clearStore.getState().chats.find((c: any) => c.id === 'c1')?.config
-          .mcpServers?.mcp_demo_pw?.on === true
+        (window as any).__clearStore.getState().mcp.find((v: any) => v.server.name === 'notion')
+          .server.id
     )
-    // a config chega ao "main" (mock) depois do debounce
-    await page.waitForTimeout(700)
-    const saved = await page.evaluate(async () => {
-      const c = await (window as any).__clearMockApi.chats.get('c1')
-      return c.config.mcpServers
-    })
-    assert.deepEqual(saved, { mcp_demo_pw: { on: true } })
-    // stdio não ativado → esmaecido com o motivo
-    const mine = sec.locator('[data-testid="mcp-choice"][data-server="meus-arquivos"]')
-    assert.equal(await mine.getByTestId('mcp-reason').innerText(), 'não ativado aqui')
-    const info = await infoText(
-      sec.getByRole('button', { name: 'O que é enviado para a API' }).first()
+    await page.evaluate((i) => (window as any).__clearStore.getState().openMcp(i), id)
+    await settings().getByTestId('mcp-server-body').waitFor()
+    assert.match(await settings().locator('#settings-panel-title').innerText(), /Notion$/)
+    assert.equal(
+      await page.evaluate(() => (window as any).__clearStore.getState().mcpFocus),
+      null,
+      'foco consumido'
     )
-    assert.match(info, /mcp__playwright__browser_navigate/)
-    assert.match(info, /mcp__playwright__browser_take_screenshot/)
-    assert.match(info, /Instruções dos servidores: nenhuma ligada/)
-    await closeTips()
-    await expand(sec, 'mcp-details')
-    const list = sec.locator('[data-testid="mcp-details-server"][data-server="playwright"]')
-    await list.getByRole('switch', { name: 'Tool browser_click (Navegador (Playwright))' }).click()
-    await page.waitForFunction(
-      () =>
-        (window as any).__clearStore
-          .getState()
-          .chats.find((c: any) => c.id === 'c1')
-          ?.config.mcpServers?.mcp_demo_pw?.off?.includes('browser_click') === true
-    )
-    // instruções do servidor: desligadas por padrão, (</>) com o bloco exato
-    const instr = list.getByRole('switch', { name: 'Instruções do servidor' })
-    assert.equal(await instr.getAttribute('aria-checked'), 'false')
-    const block = await infoText(
-      list.getByRole('button', { name: 'O que é enviado para a API' }).first()
-    )
-    assert.match(block, /<mcp_server_instructions server="playwright">/)
-    assert.match(block, /Use browser_snapshot antes de clicar/)
-    await closeTips()
-    await instr.click()
-    await page.waitForFunction(
-      () =>
-        (window as any).__clearStore.getState().chats.find((c: any) => c.id === 'c1')?.config
-          .mcpServers?.mcp_demo_pw?.instructions === true
-    )
-    const after = await infoText(
-      sec.getByRole('button', { name: 'O que é enviado para a API' }).first()
-    )
-    assert.doesNotMatch(after, /mcp__playwright__browser_click/)
-    assert.match(after, /<mcp_server_instructions server="playwright">/)
-    await closeTips()
-    await page.waitForTimeout(200)
-    await sec.scrollIntoViewIfNeeded()
-    await shot('07-painel-conectores')
-    const cfg = await chatConfig('c1')
-    assert.deepEqual(cfg.mcpServers.mcp_demo_pw, {
-      on: true,
-      off: ['browser_click'],
-      instructions: true
-    })
-    // fechada: o resumo diz o que difere
-    await sec.getByTestId('collapse-mcp').click()
-    assert.equal(await sec.getByTestId('collapse-summary').innerText(), '1 ligado')
+    await settings().getByTestId('page-back').click()
+    await settings().getByTestId('mcp-settings').waitFor()
   })
+
+  await step(
+    'configurações do chat → Tools → Conectores: liga, (</>) exato, tools, instruções',
+    async () => {
+      await closeSettings()
+      await openChat('Refatorar o parser de SSE')
+      // (era a seção recolhível do painel, "fechada por padrão": agora é a página Tools › Conectores e
+      // o resumo fica na linha que abre a página)
+      const dlg = await openChatConfig(page, 'tools')
+      assert.equal(await linkSummary(dlg, 'mcp'), 'desligados')
+      await openSubpages(dlg, ['mcp'])
+      const sec = dlg.locator('[data-collapse-id="mcp"]')
+      await sec.waitFor()
+      const head = dlg.getByTestId('page-header-slot')
+      const sw = sec.getByRole('switch', { name: 'Conector Navegador (Playwright)' })
+      await sw.click()
+      await page.waitForFunction(
+        () =>
+          (window as any).__clearStore.getState().chats.find((c: any) => c.id === 'c1')?.config
+            .mcpServers?.mcp_demo_pw?.on === true
+      )
+      // a config chega ao "main" (mock) depois do debounce
+      await page.waitForTimeout(700)
+      const saved = await page.evaluate(async () => {
+        const c = await (window as any).__clearMockApi.chats.get('c1')
+        return c.config.mcpServers
+      })
+      assert.deepEqual(saved, { mcp_demo_pw: { on: true } })
+      // stdio não ativado → esmaecido com o motivo
+      const mine = sec.locator('[data-testid="mcp-choice"][data-server="meus-arquivos"]')
+      assert.equal(await mine.getByTestId('mcp-reason').innerText(), 'não ativado aqui')
+      // o (</>) da seção (sem título na página) fica no cabeçalho da página
+      const info = await infoText(
+        head.getByRole('button', { name: 'O que é enviado para a API' }).first()
+      )
+      assert.match(info, /mcp__playwright__browser_navigate/)
+      assert.match(info, /mcp__playwright__browser_take_screenshot/)
+      assert.match(info, /Instruções dos servidores: nenhuma ligada/)
+      await closeTips()
+      // Ajustes dos conectores: subpágina (era a subseção recolhível)
+      assert.equal(await linkSummary(dlg, 'details'), 'todas as tools · sem instruções')
+      await openSubpages(dlg, ['details'])
+      const list = dlg.locator('[data-testid="mcp-details-server"][data-server="playwright"]')
+      await list
+        .getByRole('switch', { name: 'Tool browser_click (Navegador (Playwright))' })
+        .click()
+      await page.waitForFunction(
+        () =>
+          (window as any).__clearStore
+            .getState()
+            .chats.find((c: any) => c.id === 'c1')
+            ?.config.mcpServers?.mcp_demo_pw?.off?.includes('browser_click') === true
+      )
+      // instruções do servidor: desligadas por padrão, (</>) com o bloco exato
+      const instr = list.getByRole('switch', { name: 'Instruções do servidor' })
+      assert.equal(await instr.getAttribute('aria-checked'), 'false')
+      const block = await infoText(
+        list.getByRole('button', { name: 'O que é enviado para a API' }).first()
+      )
+      assert.match(block, /<mcp_server_instructions server="playwright">/)
+      assert.match(block, /Use browser_snapshot antes de clicar/)
+      await closeTips()
+      await instr.click()
+      await page.waitForFunction(
+        () =>
+          (window as any).__clearStore.getState().chats.find((c: any) => c.id === 'c1')?.config
+            .mcpServers?.mcp_demo_pw?.instructions === true
+      )
+      const after = await infoText(
+        head.getByRole('button', { name: 'O que é enviado para a API' }).first()
+      )
+      assert.doesNotMatch(after, /mcp__playwright__browser_click/)
+      assert.match(after, /<mcp_server_instructions server="playwright">/)
+      await closeTips()
+      await page.waitForTimeout(200)
+      await shot('07-painel-conectores')
+      const cfg = await chatConfig('c1')
+      assert.deepEqual(cfg.mcpServers.mcp_demo_pw, {
+        on: true,
+        off: ['browser_click'],
+        instructions: true
+      })
+      // de volta: os resumos das linhas dizem o que difere
+      await dlg.getByTestId('page-back').click()
+      await dlg.locator('[data-page="mcp"]').waitFor()
+      assert.equal(await linkSummary(dlg, 'details'), '1 tool desligada · instruções de 1')
+      await dlg.getByTestId('page-back').click()
+      await dlg.locator('[data-testid="chat-config-content"]:not([data-path])').waitFor()
+      assert.equal(await linkSummary(dlg, 'mcp'), '1 ligado')
+      await closeChatConfig(page)
+    }
+  )
 
   await step('cards: tools mcp__… com "Conector … · tool", args, erro e pendente', async () => {
     await openChat('Preços com o navegador')
@@ -651,17 +744,13 @@ app.on('window-all-closed', () => app.quit())
   })
 
   await step('editor de persona: a mesma seção Conectores (sem herança)', async () => {
-    await page.getByRole('button', { name: /^Configurações/ }).click()
-    await settings().getByRole('button', { name: 'Personas', exact: true }).click()
-    await settings()
-      .getByRole('button', { name: /Editar/ })
-      .first()
-      .click()
-    await settings().getByRole('tab', { name: 'Tools' }).click()
-    await expand(settings(), 'mcp')
-    await settings().getByTestId('preset-mcp').waitFor()
+    const dlg = await openSettings(page, 'Personas')
+    await dlg.getByTestId('preset-open').first().click()
+    await dlg.getByTestId('preset-editor').waitFor()
+    await openSubpages(dlg, ['tools', 'mcp'])
+    await dlg.getByTestId('preset-mcp').waitFor()
     assert.equal(
-      await settings()
+      await dlg
         .getByTestId('preset-mcp')
         .getByRole('switch', { name: 'Conector Navegador (Playwright)' })
         .getAttribute('aria-checked'),

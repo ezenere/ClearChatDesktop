@@ -22,7 +22,13 @@ import { createServer, type IncomingMessage, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { elementShot } from './uiHelpers.ts'
+import {
+  closeChatConfig,
+  elementShot,
+  openChatConfig,
+  openSettings,
+  openSubpages
+} from './uiHelpers.ts'
 
 const AGENT = 'fake/agent'
 const ROOT = resolve(import.meta.dirname, '..')
@@ -275,20 +281,6 @@ async function openChatUi(title: string): Promise<void> {
   await page.getByTestId('composer-column').waitFor()
 }
 
-async function ensurePanelTab(tab: string): Promise<void> {
-  const t = page.getByTestId('right-panel').getByRole('tab', { name: tab, exact: true })
-  if (!(await t.count())) await page.getByRole('button', { name: 'Abrir painel' }).click()
-  await t.click()
-}
-
-/** Abre a seção recolhível `id` do painel/editor (CollapsibleSection), se estiver fechada. */
-async function expand(scope: ReturnType<Page['locator']>, id: string): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
-}
-
 // ---------------- passos ----------------
 
 async function main(): Promise<void> {
@@ -321,7 +313,7 @@ async function main(): Promise<void> {
       // com o provedor criado, recarrega a UI (sai do onboarding)
       await page.reload()
       await page.waitForFunction(() => !!(window as any).api, null, { timeout: 30_000 })
-      await page.getByRole('button', { name: 'Configurações' }).first().waitFor()
+      await page.getByRole('button', { name: 'Configurações', exact: true }).waitFor()
     }
   )
 
@@ -352,12 +344,15 @@ async function main(): Promise<void> {
   await step(
     'UI: Configurações → Skills (locais, sobrescrita, inválida, preview do SKILL.md)',
     async () => {
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
       const dlg = page.locator('[role="dialog"]')
       await dlg.getByRole('button', { name: 'Skills', exact: true }).click()
       await dlg.getByTestId('skills-settings').waitFor()
       await dlg.getByTestId('skills-location').first().waitFor()
       assert((await dlg.getByTestId('skills-location').count()) === 2, '2 locais')
+      // cada pasta é uma página com as skills dela; a extra tem a sobrescrita e a inválida
+      await dlg.getByTestId('skills-location').nth(1).getByTestId('skills-location-open').click()
+      await dlg.getByTestId('skills-folder').waitFor()
       await dlg.getByTestId('skill-shadowed').first().waitFor()
       assert(
         /sobrescrita por ~\/\.claude\/skills/.test(
@@ -369,6 +364,9 @@ async function main(): Promise<void> {
         /description/.test(await dlg.getByTestId('skill-error').first().innerText()),
         'erro da inválida'
       )
+      // de volta à lista; a pasta padrão tem a pdf, e cada skill é uma página com o SKILL.md
+      await dlg.getByTestId('page-back').click()
+      await dlg.getByTestId('skills-location').first().getByTestId('skills-location-open').click()
       await dlg.locator('[data-testid="skill-row"][data-skill="pdf"] > button').click()
       const prev = dlg.getByTestId('skill-preview')
       await prev.waitFor()
@@ -451,22 +449,22 @@ async function main(): Promise<void> {
     assert((await page.getByTestId('skill-picker-button').count()) === 0, 'sem lâmpada')
   })
 
-  await step('UI: seção Skills na aba Tools (checklist, prompt de apoio, subagentes)', async () => {
+  await step('UI: página Skills em Tools (checklist, prompt de apoio, subagentes)', async () => {
     await openChatUi('Skills em ação')
-    await ensurePanelTab('Tools')
-    // a seção Skills começa recolhida, com o resumo do que vale
-    const head = page.getByTestId('right-panel').locator('[data-collapse-id="skills"]')
+    const dlg = await openChatConfig(page, 'tools')
+    // a linha Skills (Tools) resume o que vale
+    const head = dlg.getByTestId('page-link-skills').locator('xpath=..')
     await waitFor(
       async () =>
-        /^ligadas · 4\/4 ativas$/.test(await head.getByTestId('collapse-summary').innerText()),
+        /^ligadas · 4\/4 ativas$/.test(await head.getByTestId('page-link-summary').innerText()),
       5000,
-      'resumo da seção Skills (descoberta assíncrona)'
+      'resumo da linha Skills (descoberta assíncrona)'
     )
-    await expand(page.getByTestId('right-panel'), 'skills')
-    const sec = page.getByTestId('skills-panel')
-    await sec.scrollIntoViewIfNeeded()
-    // checklist, prompt de apoio e subagentes ficam em "Ajustes das skills" (recolhido)
-    await expand(sec, 'skills-details')
+    await openSubpages(dlg, ['skills'])
+    await dlg.getByTestId('skills-panel').waitFor()
+    // checklist, prompt de apoio e subagentes ficam em Skills › Ajustes das skills
+    await openSubpages(dlg, ['settings'])
+    const sec = dlg.getByTestId('skills-panel')
     await sec.getByTestId('skills-checklist').waitFor()
     assert((await sec.locator('[data-skill]').count()) === 4, '4 skills na lista')
     // desliga "planilhas" neste chat
@@ -479,10 +477,11 @@ async function main(): Promise<void> {
       5000,
       'planilhas desligada salva'
     )
-    await expand(page.getByTestId('right-panel'), 'subagents')
-    const line = page.getByTestId('subagent-skills')
+    await shot('chat-skills-section', dlg)
+    await openChatConfig(page, 'tools/subagents')
+    const line = dlg.getByTestId('subagent-skills')
     assert(/desligadas/.test(await line.innerText()), 'linha de subagentes')
-    await shot('chat-skills-section', page.getByTestId('right-panel'))
+    await closeChatConfig(page)
   })
 
   await step(
@@ -594,25 +593,18 @@ async function main(): Promise<void> {
         )
       }
       await openChatUi('Sub true')
-      await ensurePanelTab('Tools')
-      await expand(page.getByTestId('right-panel'), 'subagents')
-      assert(
-        /ligadas/.test(await page.getByTestId('subagent-skills').innerText()),
-        'linha: ligadas'
-      )
+      const dlg = await openChatConfig(page, 'tools/subagents')
+      assert(/ligadas/.test(await dlg.getByTestId('subagent-skills').innerText()), 'linha: ligadas')
+      await closeChatConfig(page)
     }
   )
 
-  await step('persona: seção Skills no editor', async () => {
-    await page.getByRole('button', { name: 'Configurações' }).first().click()
-    const dlg = page.locator('[role="dialog"]')
-    await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
-    await dlg
-      .getByRole('button', { name: /Editar/ })
-      .first()
-      .click()
-    await dlg.getByRole('tab', { name: 'Tools' }).click()
-    await expand(dlg, 'skills')
+  await step('persona: página Skills no editor', async () => {
+    const dlg = await openSettings(page, 'Personas')
+    // Configurações › Personas › (persona) › Tools › Skills
+    await dlg.getByTestId('preset-open').first().click()
+    await dlg.getByTestId('preset-editor').waitFor()
+    await openSubpages(dlg, ['tools', 'skills'])
     await dlg.getByTestId('preset-skills').waitFor()
     await page.keyboard.press('Escape')
   })

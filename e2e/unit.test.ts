@@ -2,6 +2,7 @@
 // Testes unitários (sem Electron) de buildRequest, parsers de stream e tools em modo texto.
 // Rodar: npm run test:unit  (node --import ./e2e/ts-hooks.mjs --test e2e/unit.test.ts)
 import { test } from 'node:test'
+import { acceptsRequestExtras } from '../src/shared/providerKinds.ts'
 import assert from 'node:assert/strict'
 import { buildRequest, maskKey, maskRequest, sanitizeHistory } from '../src/main/agent/request.ts'
 import {
@@ -2355,6 +2356,17 @@ test('painel: resumos das seções recolhíveis mostram o que difere do padrão'
     true
   )
   assert.equal(req.text, '2 alterados · cache desligado · body extra')
+  // motores e assinatura ChatGPT: cache e body extra não valem (o request.ts omite)
+  assert.deepEqual(
+    (['openai', 'openrouter', 'anthropic', 'claude-code', 'antigravity', 'chatgpt'] as const).map(
+      acceptsRequestExtras
+    ),
+    [true, true, true, false, false, false]
+  )
+  assert.deepEqual(cfgSummary.requestSummary(base, false, false), {
+    text: 'não se aplica',
+    changed: false
+  })
   // compactação, raiz, assinatura
   assert.equal(cfgSummary.compactionSummary(base).changed, false)
   assert.equal(
@@ -2492,8 +2504,10 @@ import * as panelLayout from '../src/renderer/src/lib/panelLayout.ts'
 
 test('painel lateral: largura salva, máximo na linha (coluna/gaveta) e limites', () => {
   const { PANEL_DEFAULT_WIDTH: def, PANEL_MIN_WIDTH: min, PANEL_MAX_WIDTH: max } = panelLayout
-  assert.equal(panelLayout.PANEL_WIDTH_KEY, 'clearchat.panel.width')
-  assert.deepEqual([def, min, max], [384, 320, 720])
+  assert.equal(panelLayout.PANEL_WIDTH_KEY, 'clearchat.files.width')
+  // nasce do tamanho da barra de chats
+  assert.equal(def, panelLayout.SIDEBAR_WIDTH)
+  assert.deepEqual([def, min, max], [248, 220, 720])
   // localStorage: ausente/lixo/pequena → padrão; acima do teto → teto; arredonda
   for (const raw of [null, undefined, '', 'abc', 'NaN', '-5', '200', 'Infinity'])
     assert.equal(panelLayout.parsePanelWidth(raw), def, String(raw))
@@ -2502,11 +2516,11 @@ test('painel lateral: largura salva, máximo na linha (coluna/gaveta) e limites'
   // coluna: o que sobra depois do reservado (chat 380 + arquivo 280), entre mínimo e teto
   assert.equal(panelLayout.panelMaxWidth(1032, { overlay: false, reserved: 380 }), 652)
   assert.equal(panelLayout.panelMaxWidth(1032, { overlay: false, reserved: 660 }), 372)
-  assert.equal(panelLayout.panelMaxWidth(900, { overlay: false, reserved: 660 }), min)
+  assert.equal(panelLayout.panelMaxWidth(860, { overlay: false, reserved: 660 }), min)
   assert.equal(panelLayout.panelMaxWidth(2400, { overlay: false, reserved: 380 }), max)
   // gaveta: 85% da linha
   assert.equal(panelLayout.panelMaxWidth(600, { overlay: true, reserved: 380 }), 510)
-  assert.equal(panelLayout.panelMaxWidth(300, { overlay: true, reserved: 380 }), min)
+  assert.equal(panelLayout.panelMaxWidth(250, { overlay: true, reserved: 380 }), min)
   // linha ainda não medida → teto (não encolhe o painel no primeiro quadro)
   assert.equal(panelLayout.panelMaxWidth(0, { overlay: false, reserved: 380 }), max)
   assert.equal(panelLayout.clampPanelWidth(100, 652), min)

@@ -1,43 +1,98 @@
-// Configurações → Conectores (servidores MCP): lista com estado deste aparelho, ativar neste
-// computador (com o comando exato), entrar/sair (OAuth), reconectar, editar/apagar; expandido: as
-// tools (o que o servidor declara + aprovação por tool com ★ no padrão do conector), o padrão do
-// conector, ajustes deste computador e o log. Adicionar e importar no fim da lista.
+// Configurações → Conectores (servidores MCP), em páginas:
+//   Conectores — a lista com o estado deste aparelho; "Ativar neste computador" (com o comando
+//     exato) e "Entrar" (OAuth) direto na linha; a linha abre o conector. Adicionar conector (`new`)
+//     e Importar… (`import`) abrem subpáginas.
+//   <conector> — estado e ações (ativar/desativar, entrar/sair, reconectar; editar e apagar no
+//     cabeçalho), a aprovação padrão e as tools (o que o servidor declara + aprovação por tool com ★
+//     no padrão do conector). Mais específico em subpáginas: Instruções do servidor, Ajustes deste
+//     computador (stdio) e Log; Editar (`edit`) é o formulário.
+// Um link de fora ("Configurações → Conectores" de um card/painel, `mcpFocus`) abre o conector.
 import {
   ChevronRight,
   FileJson,
+  FileText,
   LogIn,
   LogOut,
   Pencil,
   Plug,
   Plus,
   RefreshCw,
+  ScrollText,
   ShieldAlert,
+  SlidersHorizontal,
   Trash2
 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { mcpLabel, type McpApprovalMode, type McpServerDef, type McpServerView } from '@shared/mcp'
 import { api } from '../../lib/api'
 import { cn } from '../../lib/format'
 import {
   mcpOverrideDraftOf,
   mcpOverrideOf,
+  mcpRunsHere,
   mcpToolTitle,
   mcpTransportLabel,
   type McpOverrideDraft
 } from '../../lib/mcp'
+import { settingsTabShape } from '../../lib/settingsNav'
 import { useStore } from '../../store'
-import { CollapsibleSection } from '../panel/fields'
 import { Chip } from '../ui/Chip'
-import { AutoTextarea, Button, IconButton, Spinner, Switch } from '../ui/controls'
-import { HelpTip } from '../ui/Tooltip'
+import { AutoTextarea, Button, Spinner, Switch } from '../ui/controls'
+import { buildPages, usePageNav, type PageNode } from '../ui/pageNodes'
+import { PageSection } from '../ui/pages'
+import { SettingsPages } from '../SettingsPages'
 import { KvRows, McpHintChips, McpModeSelector, McpStatusLine } from './McpControls'
 import { McpImport } from './McpImport'
 import { McpServerForm } from './McpServerForm'
+import { cancelMcpLogin, mcpLogin, useMcpLogin } from './mcpLogin'
 
-/** (?) ao lado do título da página. */
-export function McpHelp(): React.JSX.Element {
+/** Configurações → Conectores: a lista, um conector por subpágina, Novo conector e Importar. */
+export function McpPages(): React.JSX.Element {
+  const views = useStore((s) => s.mcp)
+  const loadMcp = useStore((s) => s.loadMcp)
+  const focus = useStore((s) => s.mcpFocus)
+  const go = useStore((s) => s.setSettingsPath)
+
+  useEffect(() => {
+    void loadMcp()
+  }, [loadMcp])
+
+  // link "Configurações → Conectores" vindo de um card/painel: abre a página daquele conector
+  useEffect(() => {
+    if (!focus) return
+    go([focus])
+    useStore.setState({ mcpFocus: null })
+  }, [focus, go])
+
+  const names = views?.map((v) => v.server.name) ?? []
+  const root = buildPages(settingsTabShape('mcp'), {
+    '': {
+      title: 'Conectores · Servidores MCP',
+      help: <McpHelpText />,
+      helpWide: true,
+      links: 'none',
+      render: () => <McpList />,
+      child: (id) => {
+        const v = views?.find((x) => x.server.id === id)
+        return v ? connectorPage(v, names, go) : null
+      }
+    },
+    new: {
+      help: 'Local (stdio): um programa que roda neste computador. Remoto (HTTP): um endereço, com cabeçalhos ou login OAuth.',
+      render: () => <McpServerForm taken={names} onDone={(v) => go(v ? [v.server.id] : [])} />
+    },
+    import: {
+      help: 'Lê o JSON de outro app (formato "mcpServers") e mostra o que vai entrar antes de gravar. Os locais ainda precisam ser ativados neste computador.',
+      render: () => <McpImport onDone={() => go([])} />
+    }
+  })!
+  return <SettingsPages root={root} />
+}
+
+/** (?) do título da aba. */
+function McpHelpText(): React.JSX.Element {
   return (
-    <HelpTip label="Conectores" wide>
+    <>
       <p>
         Servidores MCP (Model Context Protocol) dão ao agente ferramentas de outros programas e
         serviços. O modelo vê cada uma como <span className="font-mono">mcp__nome__tool</span>.
@@ -50,301 +105,211 @@ export function McpHelp(): React.JSX.Element {
       </p>
       <p>
         O cadastro sincroniza entre os aparelhos; a ativação, os ajustes e os logins ficam neste.
-        Cada chat ou persona liga os conectores na aba <span className="text-muted">Tools</span>.
+        Cada chat ou persona escolhe os conectores que usa (Tools → Conectores).
       </p>
-    </HelpTip>
+    </>
   )
 }
 
-export function McpSettings(): React.JSX.Element {
-  const views = useStore((s) => s.mcp)
-  const loadMcp = useStore((s) => s.loadMcp)
-  const focus = useStore((s) => s.mcpFocus)
-  const [open, setOpen] = useState<string | null>(null)
-  const [editing, setEditing] = useState<string | 'new' | null>(null)
-  const [importing, setImporting] = useState(false)
+const stdioNeedsActivation = (v: McpServerView): boolean =>
+  v.server.transport.type === 'stdio' &&
+  (v.status.unavailable === 'not-activated' || v.status.unavailable === 'command-changed')
 
-  useEffect(() => {
-    void loadMcp()
-  }, [loadMcp])
-
-  // link "Configurações → Conectores" vindo de um card/painel: abre aquele conector
-  useEffect(() => {
-    if (!focus) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- foco vindo de fora (link)
-    setOpen(focus)
-    useStore.setState({ mcpFocus: null })
-  }, [focus])
-
-  if (!views) return <Spinner />
-  const names = views.map((v) => v.server.name)
-  return (
-    <div data-testid="mcp-settings" className="space-y-2.5">
-      {views.length === 0 && editing !== 'new' && !importing && (
-        <p className="rounded-xl border border-dashed border-border px-3 py-3 text-[12.5px] text-subtle">
-          Nenhum conector ainda.
-        </p>
-      )}
-      {views.map((v) =>
-        editing === v.server.id ? (
-          <McpServerForm
-            key={v.server.id}
-            server={v.server}
-            taken={names.filter((n) => n !== v.server.name)}
-            onDone={() => setEditing(null)}
-          />
-        ) : (
-          <McpServerCard
-            key={v.server.id}
-            view={v}
-            open={open === v.server.id}
-            onToggle={() => setOpen((o) => (o === v.server.id ? null : v.server.id))}
-            onEdit={() => setEditing(v.server.id)}
-          />
-        )
-      )}
-      {editing === 'new' ? (
-        <McpServerForm
-          taken={names}
-          onDone={(view) => {
-            setEditing(null)
-            if (view) setOpen(view.server.id)
-          }}
-        />
-      ) : importing ? (
-        <McpImport onDone={() => setImporting(false)} />
-      ) : (
-        <div className="flex gap-2">
-          <button
-            type="button"
-            onClick={() => setEditing('new')}
-            className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
-          >
-            <Plus className="size-4" /> Adicionar conector
-          </button>
-          <button
-            type="button"
-            onClick={() => setImporting(true)}
-            className="flex h-11 items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong px-4 text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
-          >
-            <FileJson className="size-4" /> Importar…
-          </button>
-        </div>
-      )}
-    </div>
-  )
-}
-
-function McpServerCard({
-  view,
-  open,
-  onToggle,
-  onEdit
-}: {
-  view: McpServerView
-  open: boolean
-  onToggle: () => void
-  onEdit: () => void
-}): React.JSX.Element {
-  const s = view.server
+/** Ação com "ocupado" no botão; recarrega a lista no fim. */
+function useMcpAct(): {
+  busy: string | null
+  act: (key: string, fn: () => Promise<unknown>, err: string) => Promise<void>
+} {
   const run = useStore((st) => st.run)
   const loadMcp = useStore((st) => st.loadMcp)
-  const [confirmActivate, setConfirmActivate] = useState(false)
-  const [confirmDelete, setConfirmDelete] = useState(false)
   const [busy, setBusy] = useState<string | null>(null)
-  const [loggingIn, setLoggingIn] = useState(false)
-  const [loginError, setLoginError] = useState<string | null>(null)
-  const cancelled = useRef(false)
-  const ref = useRef<HTMLDivElement>(null)
-  const stdio = s.transport.type === 'stdio'
-  const needsActivation =
-    stdio &&
-    (view.status.unavailable === 'not-activated' || view.status.unavailable === 'command-changed')
-  const activated = stdio && !needsActivation
-  const runsHere = !view.status.unavailable
-
-  useEffect(() => {
-    if (open) ref.current?.scrollIntoView({ block: 'nearest' })
-  }, [open])
-
   const act = async (key: string, fn: () => Promise<unknown>, err: string): Promise<void> => {
     setBusy(key)
     await run(fn, err)
     await loadMcp()
     setBusy(null)
   }
-  const login = async (): Promise<void> => {
-    cancelled.current = false
-    setLoginError(null)
-    setLoggingIn(true)
-    const r = await run(() => api.mcp.login(s.id), 'Falha ao entrar')
-    setLoggingIn(false)
-    if (r && !r.ok && !cancelled.current) setLoginError(r.error)
-    await loadMcp()
-  }
+  return { busy, act }
+}
 
+// ── Lista ───────────────────────────────────────────────────────────────────
+
+function McpList(): React.JSX.Element {
+  const views = useStore((s) => s.mcp)
+  const { open } = usePageNav()
+  if (!views) return <Spinner />
+  return (
+    <div data-testid="mcp-settings" className="space-y-2.5">
+      {views.length === 0 && (
+        <p className="rounded-xl border border-dashed border-border px-3 py-3 text-[12.5px] text-subtle">
+          Nenhum conector ainda.
+        </p>
+      )}
+      {views.map((v) => (
+        <McpServerRow key={v.server.id} view={v} onOpen={() => open(v.server.id)} />
+      ))}
+      <div className="flex gap-2">
+        <button
+          type="button"
+          onClick={() => open('new')}
+          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
+        >
+          <Plus className="size-4" /> Adicionar conector
+        </button>
+        <button
+          type="button"
+          onClick={() => open('import')}
+          className="flex h-11 items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong px-4 text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
+        >
+          <FileJson className="size-4" /> Importar…
+        </button>
+      </div>
+    </div>
+  )
+}
+
+/** Linha da lista: nome, transporte e estado; "Ativar"/"Entrar" à direita; o resto abre a página. */
+function McpServerRow({
+  view,
+  onOpen
+}: {
+  view: McpServerView
+  onOpen: () => void
+}): React.JSX.Element {
+  const s = view.server
+  const { busy, act } = useMcpAct()
+  const [confirm, setConfirm] = useState(false)
+  const needsActivation = stdioNeedsActivation(view)
   return (
     <div
-      ref={ref}
       data-testid="mcp-server"
       data-name={s.name}
       data-state={view.status.unavailable ?? view.status.state}
-      className="group rounded-xl border border-border bg-bg/30"
-      onMouseLeave={() => setConfirmDelete(false)}
+      className="overflow-hidden rounded-xl border border-border bg-bg/30"
     >
-      <div className="flex items-center gap-3 px-3.5 py-2.5">
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-label={`${open ? 'Recolher' : 'Expandir'} ${mcpLabel(s)}`}
-          onClick={onToggle}
-          className="flex min-w-0 flex-1 items-center gap-3 text-left"
-        >
-          <ChevronRight
-            className={cn(
-              'size-3.5 shrink-0 text-faint transition-transform duration-150',
-              open && 'rotate-90'
-            )}
-          />
-          <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-elevated">
-            <Plug className="size-3.5 text-muted" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate text-[13px] font-medium text-fg">{mcpLabel(s)}</span>
-              {s.title && (
-                <span className="shrink-0 font-mono text-[11px] text-faint">{s.name}</span>
-              )}
-              <Chip testId="mcp-transport">{mcpTransportLabel(s)}</Chip>
-              {s.oauth && <Chip tip="Login OAuth por aparelho">OAuth</Chip>}
-            </span>
-            <McpStatusLine view={view} className="mt-0.5" />
-          </span>
-        </button>
-        <div className="flex shrink-0 items-center gap-1">
-          {needsActivation && (
-            <Button
-              size="sm"
-              variant={view.status.unavailable === 'command-changed' ? 'warning' : 'secondary'}
-              icon={<ShieldAlert className="size-3.5" />}
-              onClick={() => setConfirmActivate(true)}
+      <div className="group relative flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover">
+        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-elevated">
+          <Plug className="size-3.5 text-muted group-hover:text-fg" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-center gap-2">
+            {/* o botão cobre a linha toda (after:inset-0); as ações ficam por cima (z-10) */}
+            <button
+              type="button"
+              data-testid="mcp-open"
+              onClick={onOpen}
+              className="min-w-0 truncate text-left text-[13px] font-medium text-fg outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-accent/40 focus-visible:after:ring-inset"
             >
-              Ativar neste computador
-            </Button>
-          )}
-          {activated && (
-            <Button
-              size="sm"
-              variant="ghost"
-              loading={busy === 'deactivate'}
-              onClick={() =>
-                void act('deactivate', () => api.mcp.deactivate(s.id), 'Erro ao desativar')
-              }
-            >
-              Desativar
-            </Button>
-          )}
-          {s.oauth &&
-            (loggingIn ? (
-              <span className="flex items-center gap-1.5">
-                <span
-                  data-testid="mcp-login-waiting"
-                  className="flex items-center gap-1.5 text-[11.5px] text-accent-strong"
-                >
-                  <Spinner className="size-3 text-accent-strong" /> Aguardando o navegador…
-                </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    cancelled.current = true
-                    void run(() => api.mcp.cancelLogin(s.id))
-                  }}
-                >
-                  Cancelar
-                </Button>
-              </span>
-            ) : view.hasLogin ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                icon={<LogOut className="size-3.5" />}
-                loading={busy === 'logout'}
-                onClick={() => void act('logout', () => api.mcp.logout(s.id), 'Erro ao sair')}
-              >
-                Sair
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                variant={view.status.state === 'needs-auth' ? 'warning' : 'secondary'}
-                icon={<LogIn className="size-3.5" />}
-                onClick={() => void login()}
-              >
-                Entrar
-              </Button>
-            ))}
-          {runsHere && (
-            <IconButton
-              label="Reconectar"
-              size="sm"
-              disabled={busy === 'reconnect'}
-              onClick={() =>
-                void act('reconnect', () => api.mcp.reconnect(s.id), 'Erro ao reconectar')
-              }
-            >
-              <RefreshCw className={cn(busy === 'reconnect' && 'animate-spin')} />
-            </IconButton>
-          )}
-          <IconButton label="Editar" size="sm" onClick={onEdit}>
-            <Pencil />
-          </IconButton>
-          {confirmDelete ? (
-            <Button
-              size="sm"
-              variant="danger"
-              loading={busy === 'delete'}
-              onClick={() => void act('delete', () => api.mcp.delete(s.id), 'Erro ao apagar')}
-            >
-              Apagar?
-            </Button>
-          ) : (
-            <IconButton
-              label="Apagar conector"
-              size="sm"
-              className="hover:text-danger"
-              onClick={() => setConfirmDelete(true)}
-            >
-              <Trash2 />
-            </IconButton>
-          )}
+              {mcpLabel(s)}
+            </button>
+            {s.title && <span className="shrink-0 font-mono text-[11px] text-faint">{s.name}</span>}
+            <Chip testId="mcp-transport">{mcpTransportLabel(s)}</Chip>
+            {s.oauth && <Chip>OAuth</Chip>}
+          </div>
+          <McpStatusLine view={view} className="mt-0.5" />
         </div>
+        <div className="relative z-10 flex shrink-0 items-center gap-1">
+          {needsActivation && <ActivateButton view={view} onClick={() => setConfirm(true)} />}
+          <McpLoginButtons view={view} />
+        </div>
+        <ChevronRight aria-hidden className="size-4 shrink-0 text-faint group-hover:text-muted" />
       </div>
-
-      {loginError && (
-        <p
-          data-testid="mcp-login-error"
-          className="border-t border-danger/20 bg-danger/[0.04] px-3.5 py-1.5 text-[12px] text-danger"
-        >
-          {loginError}
-        </p>
-      )}
-
-      {confirmActivate && view.commandText && (
+      <McpLoginError id={s.id} />
+      {confirm && view.commandText && (
         <ActivateConfirm
           view={view}
           busy={busy === 'activate'}
-          onCancel={() => setConfirmActivate(false)}
+          onCancel={() => setConfirm(false)}
           onConfirm={() =>
             void act('activate', () => api.mcp.activate(s.id), 'Erro ao ativar').then(() =>
-              setConfirmActivate(false)
+              setConfirm(false)
             )
           }
         />
       )}
-
-      {open && <McpServerDetails view={view} />}
     </div>
+  )
+}
+
+function ActivateButton({
+  view,
+  onClick
+}: {
+  view: McpServerView
+  onClick: () => void
+}): React.JSX.Element {
+  return (
+    <Button
+      size="sm"
+      variant={view.status.unavailable === 'command-changed' ? 'warning' : 'secondary'}
+      icon={<ShieldAlert className="size-3.5" />}
+      onClick={onClick}
+    >
+      Ativar neste computador
+    </Button>
+  )
+}
+
+/** Entrar / aguardando o navegador + Cancelar / Sair (`logout`: só na página do conector). */
+function McpLoginButtons({
+  view,
+  logout
+}: {
+  view: McpServerView
+  logout?: boolean
+}): React.JSX.Element | null {
+  const s = view.server
+  const login = useMcpLogin(s.id)
+  const { busy, act } = useMcpAct()
+  if (!s.oauth) return null
+  if (login.waiting)
+    return (
+      <span className="flex items-center gap-1.5">
+        <span
+          data-testid="mcp-login-waiting"
+          className="flex items-center gap-1.5 text-[11.5px] text-accent-strong"
+        >
+          <Spinner className="size-3 text-accent-strong" /> Aguardando o navegador…
+        </span>
+        <Button size="sm" variant="ghost" onClick={() => cancelMcpLogin(s.id)}>
+          Cancelar
+        </Button>
+      </span>
+    )
+  if (view.hasLogin)
+    return logout ? (
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<LogOut className="size-3.5" />}
+        loading={busy === 'logout'}
+        onClick={() => void act('logout', () => api.mcp.logout(s.id), 'Erro ao sair')}
+      >
+        Sair
+      </Button>
+    ) : null
+  return (
+    <Button
+      size="sm"
+      variant={view.status.state === 'needs-auth' ? 'warning' : 'secondary'}
+      icon={<LogIn className="size-3.5" />}
+      onClick={() => void mcpLogin(s.id)}
+    >
+      Entrar
+    </Button>
+  )
+}
+
+function McpLoginError({ id }: { id: string }): React.JSX.Element | null {
+  const { error } = useMcpLogin(id)
+  if (!error) return null
+  return (
+    <p
+      data-testid="mcp-login-error"
+      className="border-t border-danger/20 bg-danger/[0.04] px-3.5 py-1.5 text-[12px] text-danger"
+    >
+      {error}
+    </p>
   )
 }
 
@@ -406,11 +371,145 @@ function ActivateConfirm({
   )
 }
 
-function McpServerDetails({ view }: { view: McpServerView }): React.JSX.Element {
+// ── Um conector ─────────────────────────────────────────────────────────────
+
+const overrideParts = (v: McpServerView): string[] => {
+  const o = v.local.override
+  return [
+    o?.args && 'argumentos',
+    o?.env &&
+      `${Object.keys(o.env).length} ${Object.keys(o.env).length === 1 ? 'variável' : 'variáveis'}`,
+    o?.cwd !== undefined && 'pasta'
+  ].filter(Boolean) as string[]
+}
+
+/** Página de um conector (filho dinâmico da lista) com as subpáginas dele. */
+function connectorPage(v: McpServerView, names: string[], go: (path: string[]) => void): PageNode {
+  const s = v.server
+  const instructions = s.tools?.instructions
+  const log = v.status.log
+  const parts = overrideParts(v)
+  const children: PageNode[] = []
+  if (instructions)
+    children.push({
+      id: 'instructions',
+      title: 'Instruções do servidor',
+      icon: FileText,
+      description: 'Como o servidor pede que as tools sejam usadas',
+      summary: `${instructions.length.toLocaleString('pt-BR')} caracteres`,
+      help: 'Texto que o servidor manda junto com as tools. Só vai ao modelo nos chats e personas que ligarem “Instruções do servidor” (Tools → Conectores).',
+      render: () => (
+        <pre
+          data-testid="mcp-instructions"
+          className="overflow-auto rounded-lg border border-border bg-bg/70 px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-fg/85"
+        >
+          {instructions}
+        </pre>
+      )
+    })
+  if (s.transport.type === 'stdio')
+    children.push({
+      id: 'override',
+      title: 'Ajustes deste computador',
+      icon: SlidersHorizontal,
+      description: 'Outros argumentos, variáveis ou pasta só aqui',
+      summary: { text: parts.length ? parts.join(' · ') : 'sem ajustes', changed: !!parts.length },
+      help: 'Caminhos que mudam entre máquinas: valem só neste computador (nunca sincronizam). Mudar o comando efetivo pede ativar de novo.',
+      render: () => <McpOverrideEditor key={s.id} view={v} />
+    })
+  if (log.length || v.status.error)
+    children.push({
+      id: 'log',
+      title: 'Log',
+      icon: ScrollText,
+      description: 'O que o servidor escreveu e os eventos da conexão',
+      summary: v.status.error
+        ? { text: 'com erro', changed: true }
+        : `${log.length} ${log.length === 1 ? 'linha' : 'linhas'}`,
+      help: 'Últimas linhas do stderr (local) e eventos da conexão, neste computador.',
+      render: () => <McpLog view={v} />
+    })
+  const edit: PageNode = {
+    id: 'edit',
+    title: 'Editar',
+    render: () => (
+      <McpServerForm
+        key={s.id}
+        server={s}
+        taken={names.filter((n) => n !== s.name)}
+        onDone={() => go([s.id])}
+      />
+    )
+  }
+  return {
+    id: s.id,
+    title: mcpLabel(s),
+    aside: <McpServerHeadActions view={v} />,
+    render: () => <McpServerPage view={v} />,
+    children,
+    // editar abre pelo botão do cabeçalho (não vira linha)
+    child: (seg) => (seg === 'edit' ? edit : null)
+  }
+}
+
+/** Editar / Apagar à direita do título da página do conector. */
+function McpServerHeadActions({ view }: { view: McpServerView }): React.JSX.Element {
+  const s = view.server
+  const { open, go } = usePageNav()
+  const { busy, act } = useMcpAct()
+  const [confirm, setConfirm] = useState(false)
+  return (
+    <div className="ml-auto flex items-center gap-1" onMouseLeave={() => setConfirm(false)}>
+      <Button
+        size="sm"
+        variant="ghost"
+        icon={<Pencil className="size-3.5" />}
+        onClick={() => open('edit')}
+      >
+        Editar
+      </Button>
+      {confirm ? (
+        <Button
+          size="sm"
+          variant="danger"
+          loading={busy === 'delete'}
+          onClick={() =>
+            void act('delete', () => api.mcp.delete(s.id), 'Erro ao apagar').then(() => go([]))
+          }
+        >
+          Apagar conector?
+        </Button>
+      ) : (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="hover:text-danger"
+          icon={<Trash2 className="size-3.5" />}
+          onClick={() => setConfirm(true)}
+        >
+          Apagar
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function McpServerPage({ view }: { view: McpServerView }): React.JSX.Element {
   const s = view.server
   const run = useStore((st) => st.run)
   const loadMcp = useStore((st) => st.loadMcp)
+  const { busy, act } = useMcpAct()
+  const [confirm, setConfirm] = useState(false)
+  const stdio = s.transport.type === 'stdio'
+  const needsActivation = stdioNeedsActivation(view)
+  const runsHere = mcpRunsHere(view)
   const tools = s.tools?.tools ?? []
+  const target = s.transport.type === 'stdio' ? view.commandText : s.transport.url
+  const info = [
+    s.tools?.server &&
+      `${s.tools.server.title || s.tools.server.name}${s.tools.server.version ? ` ${s.tools.server.version}` : ''}`,
+    view.status.protocolVersion && `protocolo ${view.status.protocolVersion}`
+  ].filter(Boolean) as string[]
   const saveApproval = (approval: McpServerDef['approval']): void =>
     void run(async () => {
       await api.mcp.update(s.id, { approval })
@@ -422,141 +521,192 @@ function McpServerDetails({ view }: { view: McpServerView }): React.JSX.Element 
     else next[tool] = m
     saveApproval({ mode: s.approval.mode, ...(Object.keys(next).length ? { tools: next } : {}) })
   }
-  const target = s.transport.type === 'stdio' ? view.commandText : s.transport.url
-  const info = [
-    s.tools?.server &&
-      `${s.tools.server.title || s.tools.server.name}${s.tools.server.version ? ` ${s.tools.server.version}` : ''}`,
-    view.status.protocolVersion && `protocolo ${view.status.protocolVersion}`
-  ].filter(Boolean) as string[]
+
   return (
-    <div
-      data-testid="mcp-server-body"
-      className="animate-fade-in space-y-3.5 border-t border-border/70 px-3.5 pt-3 pb-3.5"
-    >
-      <div className="flex flex-wrap items-center gap-2">
-        <code
-          className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-subtle"
-          title={target}
-        >
-          {target}
-        </code>
-        {info.map((i) => (
-          <Chip key={i}>{i}</Chip>
-        ))}
-      </div>
-
-      <div>
-        <div className="mb-1 flex items-center gap-1.5 text-[12px] text-fg/90">
-          Aprovação padrão
-          <HelpTip label="Aprovação padrão">
-            Vale para as tools deste conector sem exceção própria (a ★ nas tools marca este padrão).
-            Smart-Approve usa o juiz do chat; sem modelo, pergunta. As dicas do servidor nunca
-            liberam nada sozinhas.
-          </HelpTip>
+    <>
+      <div
+        data-testid="mcp-server"
+        data-name={s.name}
+        data-state={view.status.unavailable ?? view.status.state}
+        className="overflow-hidden rounded-xl border border-border bg-bg/30"
+      >
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-3">
+          <div className="min-w-0 flex-1 space-y-1.5">
+            <McpStatusLine view={view} />
+            <div className="flex flex-wrap items-center gap-1.5">
+              <Chip testId="mcp-transport">{mcpTransportLabel(s)}</Chip>
+              <Chip tip={`O modelo vê as tools deste conector como mcp__${s.name}__…`}>
+                <span className="font-mono">{s.name}</span>
+              </Chip>
+              {s.oauth && <Chip tip="Login OAuth por aparelho">OAuth</Chip>}
+              {info.map((i) => (
+                <Chip key={i}>{i}</Chip>
+              ))}
+            </div>
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1">
+            {needsActivation && <ActivateButton view={view} onClick={() => setConfirm(true)} />}
+            {stdio && !needsActivation && (
+              <Button
+                size="sm"
+                variant="ghost"
+                loading={busy === 'deactivate'}
+                onClick={() =>
+                  void act('deactivate', () => api.mcp.deactivate(s.id), 'Erro ao desativar')
+                }
+              >
+                Desativar
+              </Button>
+            )}
+            <McpLoginButtons view={view} logout />
+            {runsHere && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={
+                  <RefreshCw className={cn('size-3.5', busy === 'reconnect' && 'animate-spin')} />
+                }
+                disabled={busy === 'reconnect'}
+                onClick={() =>
+                  void act('reconnect', () => api.mcp.reconnect(s.id), 'Erro ao reconectar')
+                }
+              >
+                Reconectar
+              </Button>
+            )}
+          </div>
         </div>
-        <McpModeSelector
-          value={s.approval.mode}
-          onChange={(mode) => saveApproval({ ...s.approval, mode })}
-          label={`Aprovação padrão: ${mcpLabel(s)}`}
-          testId="mcp-default-mode"
-        />
-      </div>
-
-      <div>
-        <div className="mb-1.5 flex items-center gap-1.5 text-[12px] text-fg/90">
-          Tools
-          <span className="text-[11px] text-faint tabular-nums">{tools.length}</span>
-          {tools.length > 0 && (
-            <Chip tip="Nomes, títulos, descrições e dicas vêm do servidor — não confiáveis; vão ao modelo como o servidor mandou.">
-              declaradas pelo servidor
-            </Chip>
-          )}
-        </div>
-        {tools.length === 0 ? (
-          <p className="text-[12px] text-subtle">
-            Nenhuma tool vista ainda{runsHere(view) ? ' — reconecte para listar.' : '.'}
-          </p>
-        ) : (
-          <ul data-testid="mcp-tools" className="space-y-1.5">
-            {tools.map((t) => {
-              const own = s.approval.tools?.[t.name] ?? null
-              const title = mcpToolTitle(t)
-              return (
-                <li
-                  key={t.name}
-                  data-testid="mcp-tool"
-                  data-tool={t.name}
-                  className="rounded-lg border border-border/80 bg-surface/50 px-2.5 py-2"
-                >
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="font-mono text-[12px] text-fg/90">{t.name}</span>
-                    {title !== t.name && (
-                      <span className="truncate text-[12px] text-muted">{title}</span>
-                    )}
-                    <McpHintChips tool={t} />
-                    <div className="ml-auto w-[230px] max-w-full">
-                      <McpModeSelector
-                        size="sm"
-                        value={own}
-                        defaultMode={s.approval.mode}
-                        onChange={(m) => setToolMode(t.name, m)}
-                        label={`Aprovação: ${t.name}`}
-                        testId={`mcp-tool-mode-${t.name}`}
-                      />
-                    </div>
-                  </div>
-                  {t.description && (
-                    <p
-                      title={t.description}
-                      className="mt-1 line-clamp-2 border-l-2 border-border-strong/70 pl-2 text-[11.5px] leading-snug text-subtle"
-                    >
-                      {t.description}
-                    </p>
-                  )}
-                </li>
+        {target && (
+          <div className="border-t border-border/70 px-3.5 py-2">
+            <code title={target} className="block truncate font-mono text-[11.5px] text-subtle">
+              {target}
+            </code>
+          </div>
+        )}
+        <McpLoginError id={s.id} />
+        {confirm && view.commandText && (
+          <ActivateConfirm
+            view={view}
+            busy={busy === 'activate'}
+            onCancel={() => setConfirm(false)}
+            onConfirm={() =>
+              void act('activate', () => api.mcp.activate(s.id), 'Erro ao ativar').then(() =>
+                setConfirm(false)
               )
-            })}
-          </ul>
+            }
+          />
         )}
       </div>
 
-      {s.tools?.instructions && (
-        <CollapsibleSection
-          id={`mcp-instr-${s.id}`}
-          level="sub"
-          title="Instruções do servidor"
-          summary={`${s.tools.instructions.length.toLocaleString('pt-BR')} caracteres`}
-          help="Só vão ao modelo nos chats/personas que as ligarem (Tools → Conectores → Ajustes)."
+      <div data-testid="mcp-server-body">
+        <PageSection
+          first
+          title="Aprovação padrão"
+          help="Vale para as tools deste conector sem exceção própria (a ★ nas tools marca este padrão). Smart-Approve usa o juiz do chat; sem modelo, pergunta. As dicas do servidor nunca liberam nada sozinhas."
         >
-          <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-bg/70 px-3 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/85">
-            {s.tools.instructions}
-          </pre>
-        </CollapsibleSection>
+          <McpModeSelector
+            value={s.approval.mode}
+            onChange={(mode) => saveApproval({ ...s.approval, mode })}
+            label={`Aprovação padrão: ${mcpLabel(s)}`}
+            testId="mcp-default-mode"
+          />
+        </PageSection>
+
+        <PageSection
+          title={
+            <>
+              Tools{' '}
+              <span className="ml-0.5 text-[11px] font-normal text-faint tabular-nums">
+                {tools.length}
+              </span>
+            </>
+          }
+          aside={
+            tools.length > 0 && (
+              <Chip tip="Nomes, títulos, descrições e dicas vêm do servidor — não confiáveis; vão ao modelo como o servidor mandou.">
+                declaradas pelo servidor
+              </Chip>
+            )
+          }
+        >
+          {tools.length === 0 ? (
+            <p className="text-[12px] text-subtle">
+              Nenhuma tool vista ainda{runsHere ? ' — reconecte para listar.' : '.'}
+            </p>
+          ) : (
+            <ul data-testid="mcp-tools" className="space-y-1.5">
+              {tools.map((t) => {
+                const own = s.approval.tools?.[t.name] ?? null
+                const title = mcpToolTitle(t)
+                return (
+                  <li
+                    key={t.name}
+                    data-testid="mcp-tool"
+                    data-tool={t.name}
+                    className="rounded-lg border border-border/80 bg-surface/50 px-2.5 py-2"
+                  >
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-mono text-[12px] text-fg/90">{t.name}</span>
+                      {title !== t.name && (
+                        <span className="truncate text-[12px] text-muted">{title}</span>
+                      )}
+                      <McpHintChips tool={t} />
+                      <div className="ml-auto w-[230px] max-w-full">
+                        <McpModeSelector
+                          size="sm"
+                          value={own}
+                          defaultMode={s.approval.mode}
+                          onChange={(m) => setToolMode(t.name, m)}
+                          label={`Aprovação: ${t.name}`}
+                          testId={`mcp-tool-mode-${t.name}`}
+                        />
+                      </div>
+                    </div>
+                    {t.description && (
+                      <p
+                        title={t.description}
+                        className="mt-1 line-clamp-2 border-l-2 border-border-strong/70 pl-2 text-[11.5px] leading-snug text-subtle"
+                      >
+                        {t.description}
+                      </p>
+                    )}
+                  </li>
+                )
+              })}
+            </ul>
+          )}
+        </PageSection>
+      </div>
+    </>
+  )
+}
+
+/** Log do conector: o erro atual (se houver) e as linhas guardadas. */
+function McpLog({ view }: { view: McpServerView }): React.JSX.Element {
+  const { error, log } = view.status
+  return (
+    <div className="space-y-2.5">
+      {error && (
+        <p
+          data-testid="mcp-log-error"
+          className="rounded-lg border border-danger/25 bg-danger/[0.06] px-3 py-2 text-[12px] whitespace-pre-wrap text-danger"
+        >
+          {error}
+        </p>
       )}
-
-      {s.transport.type === 'stdio' && <McpOverrideEditor view={view} />}
-
-      {(view.status.log.length > 0 || view.status.error) && (
-        <div>
-          <div className="mb-1 text-[11px] text-subtle">Log</div>
-          <pre
-            data-testid="mcp-log"
-            className="max-h-36 overflow-auto rounded-lg border border-border bg-bg/80 px-2.5 py-1.5 font-mono text-[10.5px] leading-snug whitespace-pre-wrap text-muted"
-          >
-            {[
-              ...view.status.log.slice(-12),
-              ...(view.status.error && !view.status.log.length ? [view.status.error] : [])
-            ].join('\n')}
-          </pre>
-        </div>
+      {log.length > 0 && (
+        <pre
+          data-testid="mcp-log"
+          className="overflow-auto rounded-lg border border-border bg-bg/80 px-3 py-2 font-mono text-[11px] leading-snug whitespace-pre-wrap text-muted"
+        >
+          {log.join('\n')}
+        </pre>
       )}
     </div>
   )
 }
 
-const runsHere = (v: McpServerView): boolean => !v.status.unavailable
-
-/** "Ajustes deste computador" (stdio): argumentos, variáveis e pasta só deste aparelho. */
+/** Ajustes deste computador (stdio): argumentos, variáveis e pasta só deste aparelho. */
 function McpOverrideEditor({ view }: { view: McpServerView }): React.JSX.Element {
   const s = view.server
   const run = useStore((st) => st.run)
@@ -564,11 +714,8 @@ function McpOverrideEditor({ view }: { view: McpServerView }): React.JSX.Element
   const [d, setD] = useState<McpOverrideDraft>(() => mcpOverrideDraftOf(view.local.override))
   const [saving, setSaving] = useState(false)
   const o = view.local.override
-  const parts = [
-    o?.args && 'argumentos',
-    o?.env && `${Object.keys(o.env).length} variáveis`,
-    o?.cwd !== undefined && 'pasta'
-  ].filter(Boolean) as string[]
+  const t = s.transport.type === 'stdio' ? s.transport : null
+  const needsActivation = stdioNeedsActivation(view)
   const save = async (override: ReturnType<typeof mcpOverrideOf>): Promise<void> => {
     setSaving(true)
     await run(() => api.mcp.setOverride(s.id, override), 'Erro ao salvar os ajustes')
@@ -576,83 +723,117 @@ function McpOverrideEditor({ view }: { view: McpServerView }): React.JSX.Element
     setSaving(false)
   }
   return (
-    <CollapsibleSection
-      id={`mcp-override-${s.id}`}
-      level="sub"
-      title="Ajustes deste computador"
-      summary={{
-        text: parts.length ? parts.join(' · ') : 'sem ajustes',
-        changed: parts.length > 0
-      }}
-      help="Caminhos que mudam entre máquinas: valem só aqui (nunca sincronizam). Mudar o comando efetivo pede ativar de novo."
-    >
-      <div data-testid="mcp-override" className="space-y-2.5">
-        <div className="flex items-center gap-2 text-[12px] text-fg/90">
+    <div data-testid="mcp-override">
+      <PageSection
+        first
+        title="Comando neste computador"
+        help="O que roda aqui: o cadastro com os ajustes abaixo."
+        aside={
+          needsActivation && (
+            <Chip tone="warning" tip="Volte ao conector e use “Ativar neste computador”.">
+              precisa ativar de novo
+            </Chip>
+          )
+        }
+      >
+        <code className="block rounded-lg border border-border bg-bg/70 px-3 py-2 font-mono text-[11.5px] break-all whitespace-pre-wrap text-fg/85">
+          {view.commandText}
+        </code>
+      </PageSection>
+      <PageSection
+        title="Argumentos"
+        aside={
           <Switch
             size="sm"
             checked={d.useArgs}
             label="Outros argumentos neste computador"
             onChange={(useArgs) => setD({ ...d, useArgs })}
           />
-          Outros argumentos
-        </div>
-        {d.useArgs && (
+        }
+      >
+        {d.useArgs ? (
           <AutoTextarea
             value={d.args}
             aria-label="Argumentos deste computador (um por linha)"
+            placeholder="um por linha"
             spellCheck={false}
             minRows={2}
-            maxRows={6}
+            maxRows={8}
             onChange={(e) => setD({ ...d, args: e.target.value })}
             className="field font-mono text-[12px]"
           />
+        ) : (
+          <FromRegistry value={t?.args.join(' ') || '(nenhum)'} />
         )}
-        <div>
-          <div className="mb-1 text-[11.5px] text-subtle">Variáveis (somadas às do cadastro)</div>
-          <KvRows
-            rows={d.env}
-            what="variável deste computador"
-            keyPlaceholder="NOME"
-            valuePlaceholder="valor"
-            addLabel="Adicionar variável"
-            onChange={(env) => setD({ ...d, env })}
-          />
-        </div>
-        <div className="flex items-center gap-2 text-[12px] text-fg/90">
+      </PageSection>
+      <PageSection title="Variáveis" help="Somadas às do cadastro (as daqui vencem).">
+        <KvRows
+          rows={d.env}
+          what="variável deste computador"
+          keyPlaceholder="NOME"
+          valuePlaceholder="valor"
+          addLabel="Adicionar variável"
+          onChange={(env) => setD({ ...d, env })}
+        />
+      </PageSection>
+      <PageSection
+        title="Pasta"
+        aside={
           <Switch
             size="sm"
             checked={d.useCwd}
             label="Outra pasta neste computador"
             onChange={(useCwd) => setD({ ...d, useCwd })}
           />
-          Outra pasta
-          {d.useCwd && (
-            <input
-              value={d.cwd}
-              aria-label="Pasta deste computador"
-              placeholder="pasta pessoal"
-              spellCheck={false}
-              onChange={(e) => setD({ ...d, cwd: e.target.value })}
-              className="field h-7 min-w-0 flex-1 font-mono text-[12px]"
-            />
-          )}
-        </div>
-        <div className="flex justify-end gap-1.5">
-          {o && (
-            <Button size="sm" variant="ghost" onClick={() => void save(null)}>
-              Remover ajustes
-            </Button>
-          )}
+        }
+      >
+        {d.useCwd ? (
+          <input
+            value={d.cwd}
+            aria-label="Pasta deste computador"
+            placeholder="pasta pessoal"
+            spellCheck={false}
+            onChange={(e) => setD({ ...d, cwd: e.target.value })}
+            className="field h-8 w-full font-mono text-[12px]"
+          />
+        ) : (
+          <FromRegistry value={t?.cwd || 'pasta pessoal'} />
+        )}
+      </PageSection>
+      <div className="settings-section flex justify-end gap-1.5">
+        {o && (
           <Button
             size="sm"
-            variant="secondary"
-            loading={saving}
-            onClick={() => void save(mcpOverrideOf(d))}
+            variant="ghost"
+            onClick={() => {
+              setD(mcpOverrideDraftOf(undefined))
+              void save(null)
+            }}
           >
-            Salvar ajustes
+            Remover ajustes
           </Button>
-        </div>
+        )}
+        <Button
+          size="sm"
+          variant="primary"
+          loading={saving}
+          onClick={() => void save(mcpOverrideOf(d))}
+        >
+          Salvar ajustes
+        </Button>
       </div>
-    </CollapsibleSection>
+    </div>
+  )
+}
+
+/** Valor do cadastro (sincronizado) quando o ajuste daqui está desligado. */
+function FromRegistry({ value }: { value: string }): React.JSX.Element {
+  return (
+    <div className="flex min-w-0 items-center gap-2">
+      <Chip tip="Vem do cadastro do conector (igual em todos os aparelhos).">do cadastro</Chip>
+      <code title={value} className="truncate font-mono text-[11.5px] text-subtle">
+        {value}
+      </code>
+    </div>
   )
 }

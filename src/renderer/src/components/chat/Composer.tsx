@@ -1116,8 +1116,9 @@ export function Composer({
                       </div>
                     </>
                   ) : (
-                    // normal: [ clip | skills | host | </> · estado | … | modelo | contexto | gasto |
+                    // normal: [ clip | skills | host | </> · estado | … | modelo ◯ | gasto ◎ |
                     //           [ telefone | mic | ˅ ] | (parar) | enviar ]
+                    // (◯ contexto logo depois do modelo; ◎ cota da assinatura depois do gasto)
                     <>
                       {!blocked && (
                         <Tip label={attachTip}>
@@ -1174,8 +1175,12 @@ export function Composer({
                               session.depth > 0 ? session : null
                             )}
                             model={session.depth > 0 ? session.model : chat.config.model}
+                            chat={chat}
+                            sub={session.depth > 0}
                           />
                         )}
+                        {chat && <ContextMeter chat={chat} session={session} className="-ml-1" />}
+                        {chat && <SpendButton chat={chat} />}
                         {chat && (
                           <QuotaChip
                             providerId={sessionProviderId(
@@ -1184,8 +1189,6 @@ export function Composer({
                             )}
                           />
                         )}
-                        {chat && <ContextMeter chat={chat} session={session} />}
-                        {chat && <SpendButton chat={chat} />}
                         {!blocked && (
                           <span className="ml-1 flex shrink-0 empty:hidden">
                             <VoiceGroup

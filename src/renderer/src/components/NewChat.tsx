@@ -4,7 +4,6 @@ import {
   BookmarkPlus,
   FolderOpen,
   Cloud,
-  FolderPlus,
   Radio,
   RotateCcw
 } from 'lucide-react'
@@ -12,46 +11,33 @@ import { useMemo, useState } from 'react'
 import { normalizeAppSignatureId } from '@shared/appSignatures'
 import { supportsCacheControl } from '@shared/defaults'
 import { isChatProvider, providerKind } from '@shared/providerKinds'
-import { sameValue, sanitizePresetConfig, withoutCwd, type PresetConfig } from '@shared/presets'
+import { sanitizePresetConfig, withoutCwd, type PresetConfig } from '@shared/presets'
 import type { ChatConfig, Preset } from '@shared/types'
 import type { NewChatStorage } from '@shared/sync'
-import { AppSignatureField, AppSignatureInfo } from './AppSignatureField'
 import { api } from '../lib/api'
 import { compactPath, isMac } from '../lib/format'
 import { initialPresetId, newChatBase, presetProviderMissing, resolvePreset } from '../lib/presets'
 import { useStore } from '../store'
-import { ModelFieldInfo, RootInfo, SystemPromptInfo } from './apiDocs'
-import { NewFolderForm } from './panel/FilesTab'
+import { ModelFieldInfo, RootInfo } from './apiDocs'
 import { ModelInfoLine } from './panel/editors'
 import { PresetPicker } from './presets/PresetPicker'
 import { SavePresetDialog } from './presets/SavePresetDialog'
 import { Tip } from './ui/Tooltip'
-import { AutoTextarea, Button, Kbd, Label } from './ui/controls'
+import { Button, Kbd, Label } from './ui/controls'
 import { ModelPicker } from './ui/ModelPicker'
 
-type Custom = { referer: string; title: string }
-
-/** Campos visíveis no Novo chat (o resto vem da persona). */
+/**
+ * Campos visíveis no Novo chat (2026-12-04: só persona, modelo e pasta — system prompt e assinatura
+ * do app vêm da persona/"Novos chats" e se ajustam depois nas configurações do chat).
+ */
 interface Form {
   providerId: string
   model: string
-  systemPrompt: string
   cwd: string
-  appSignature: string
-  appSignatureCustom: Custom
 }
 
-const EMPTY_CUSTOM: Custom = { referer: '', title: '' }
-
 function formFrom(cfg: ChatConfig, cwd: string): Form {
-  return {
-    providerId: cfg.providerId,
-    model: cfg.model,
-    systemPrompt: cfg.systemPrompt,
-    cwd,
-    appSignature: normalizeAppSignatureId(cfg.appSignature),
-    appSignatureCustom: cfg.appSignatureCustom ?? EMPTY_CUSTOM
-  }
+  return { providerId: cfg.providerId, model: cfg.model, cwd }
 }
 
 /** Campos do formulário que diferem da persona resolvida (cwd só conta se a persona o define). */
@@ -59,13 +45,6 @@ function changedFields(form: Form, resolved: ChatConfig, preset: Preset | null):
   const out: (keyof Form)[] = []
   if (form.providerId !== resolved.providerId) out.push('providerId')
   if (form.model.trim() !== resolved.model.trim()) out.push('model')
-  if (form.systemPrompt !== resolved.systemPrompt) out.push('systemPrompt')
-  if (form.appSignature !== normalizeAppSignatureId(resolved.appSignature)) out.push('appSignature')
-  else if (
-    form.appSignature === 'custom' &&
-    !sameValue(form.appSignatureCustom, resolved.appSignatureCustom ?? EMPTY_CUSTOM)
-  )
-    out.push('appSignatureCustom')
   if (preset?.config.cwd && form.cwd !== preset.config.cwd) out.push('cwd')
   return out
 }
@@ -73,11 +52,7 @@ function changedFields(form: Form, resolved: ChatConfig, preset: Preset | null):
 /** Unidades da herança (@shared/chatInherit) que os campos mudados no formulário tornam próprias. */
 function changedUnits(changed: (keyof Form)[]): string[] {
   const out = new Set<string>()
-  for (const f of changed) {
-    if (f === 'providerId' || f === 'model') out.add('model')
-    else if (f === 'appSignature' || f === 'appSignatureCustom') out.add('appSignature')
-    else if (f === 'systemPrompt') out.add('systemPrompt')
-  }
+  for (const f of changed) if (f === 'providerId' || f === 'model') out.add('model')
   return [...out]
 }
 
@@ -113,7 +88,6 @@ export function NewChat(): React.JSX.Element {
   const set = (p: Partial<Form>): void => setForm((f) => ({ ...f, ...p }))
 
   const [creating, setCreating] = useState(false)
-  const [newFolder, setNewFolder] = useState(false)
   const [saveOpen, setSaveOpen] = useState(false)
 
   const changed = changedFields(form, resolved, preset)
@@ -129,14 +103,19 @@ export function NewChat(): React.JSX.Element {
     setForm(formFrom(resolve(p), p?.config.cwd ?? form.cwd))
   }
 
-  /** Campos visíveis como patch de ChatConfig. */
-  const visibleConfig = (): Partial<ChatConfig> => ({
-    providerId: form.providerId,
-    model: form.model.trim(),
-    systemPrompt: form.systemPrompt,
-    appSignature: form.appSignature,
-    ...(form.appSignature === 'custom' ? { appSignatureCustom: form.appSignatureCustom } : {})
-  })
+  /** Campos do formulário (+ system prompt e assinatura da persona/padrão) como patch de ChatConfig. */
+  const visibleConfig = (): Partial<ChatConfig> => {
+    const appSignature = normalizeAppSignatureId(resolved.appSignature)
+    return {
+      providerId: form.providerId,
+      model: form.model.trim(),
+      systemPrompt: resolved.systemPrompt,
+      appSignature,
+      ...(appSignature === 'custom' && resolved.appSignatureCustom
+        ? { appSignatureCustom: resolved.appSignatureCustom }
+        : {})
+    }
+  }
 
   const start = async (): Promise<void> => {
     if (!canStart || !provider) return
@@ -254,106 +233,30 @@ export function NewChat(): React.JSX.Element {
 
           <div>
             <Label
-              info={<SystemPromptInfo />}
-              hint={
-                form.systemPrompt !== resolved.systemPrompt && (
-                  <button
-                    type="button"
-                    onClick={() => set({ systemPrompt: resolved.systemPrompt })}
-                    className="inline-flex items-center gap-1 text-subtle hover:text-fg"
-                  >
-                    <RotateCcw className="size-3" />{' '}
-                    {preset ? 'Restaurar da persona' : 'Restaurar padrão'}
-                  </button>
-                )
-              }
+              info={<RootInfo />}
+              help="Workspace da sessão: o agente cria e edita arquivos e roda o shell aqui."
             >
-              System prompt
+              Diretório raiz
             </Label>
-            <AutoTextarea
-              value={form.systemPrompt}
-              onChange={(e) => set({ systemPrompt: e.target.value })}
-              minRows={6}
-              maxRows={16}
-              placeholder="Instruções para o modelo (opcional)"
-              className="field leading-relaxed"
-            />
-          </div>
-
-          <div className="grid grid-cols-[minmax(0,3fr)_minmax(0,2fr)] items-start gap-3">
-            <div>
-              <Label
-                info={<RootInfo />}
-                help="Workspace da sessão: o agente cria e edita arquivos e roda o shell aqui."
+            <button
+              type="button"
+              onClick={() => void pickDir()}
+              className="field group flex w-full min-w-0 items-center gap-2.5 text-left"
+            >
+              <FolderOpen className="size-4 shrink-0 text-subtle group-hover:text-accent-strong" />
+              <span
+                data-testid="new-chat-root"
+                className="min-w-0 flex-1 truncate font-mono text-[12.5px]"
+                title={form.cwd || undefined}
               >
-                Diretório raiz
-              </Label>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => void pickDir()}
-                  className="field group flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                >
-                  <FolderOpen className="size-4 shrink-0 text-subtle group-hover:text-accent-strong" />
-                  <span
-                    data-testid="new-chat-root"
-                    className="min-w-0 flex-1 truncate font-mono text-[12.5px]"
-                    title={form.cwd || undefined}
-                  >
-                    {form.cwd ? (
-                      compactPath(form.cwd, homeDir, 40)
-                    ) : (
-                      <span className="font-sans text-subtle">Escolher pasta…</span>
-                    )}
-                  </span>
-                  <span className="text-xs text-subtle group-hover:text-fg">Alterar</span>
-                </button>
-                <Tip label="Criar uma pasta nova (projeto novo) dentro da selecionada">
-                  <button
-                    type="button"
-                    aria-label="Nova pasta…"
-                    onClick={() => setNewFolder((v) => !v)}
-                    className="field flex w-auto shrink-0 items-center gap-1.5 px-2.5 text-xs text-subtle hover:text-fg"
-                  >
-                    <FolderPlus className="size-4" />
-                    <span className="max-[1179px]:hidden">Nova pasta…</span>
-                  </button>
-                </Tip>
-              </div>
-              {newFolder && (form.cwd || homeDir) && (
-                <div className="mt-2">
-                  <NewFolderForm
-                    parent={(form.cwd || homeDir)!}
-                    onCancel={() => setNewFolder(false)}
-                    onCreated={(p) => {
-                      setNewFolder(false)
-                      set({ cwd: p })
-                    }}
-                  />
-                </div>
-              )}
-            </div>
-            <div>
-              <Label
-                info={
-                  <AppSignatureInfo
-                    id={form.appSignature}
-                    custom={form.appSignatureCustom}
-                    side="top"
-                  />
-                }
-              >
-                Assinatura do app
-              </Label>
-              <AppSignatureField
-                value={form.appSignature}
-                custom={form.appSignatureCustom}
-                onChange={(p) => {
-                  if (p.appSignature !== undefined) set({ appSignature: p.appSignature })
-                  if (p.appSignatureCustom) set({ appSignatureCustom: p.appSignatureCustom })
-                }}
-              />
-            </div>
+                {form.cwd ? (
+                  compactPath(form.cwd, homeDir, 60)
+                ) : (
+                  <span className="font-sans text-subtle">Escolher pasta…</span>
+                )}
+              </span>
+              <span className="text-xs text-subtle group-hover:text-fg">Alterar</span>
+            </button>
           </div>
         </div>
 

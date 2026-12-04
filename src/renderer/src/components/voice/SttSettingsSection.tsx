@@ -43,6 +43,24 @@ import {
 import { useGpuStatus } from '../../lib/voice/gpu/useGpuStatus'
 import { GpuSttPanel } from './gpu/GpuBackendPanels'
 
+/** Ajuda da seção (e da página Configurações → Áudio › Transcrição). */
+export function SttHelp(): React.JSX.Element {
+  return (
+    <>
+      <p>
+        O áudio do ditado e da chamada de voz vira texto por um modelo de um provedor cadastrado em
+        Configurações → Provedores (OpenRouter, Groq, OpenAI ou um servidor local OpenAI-compatível
+        — localhost pode ficar sem chave) ou por um modelo local instalado em “Modelos locais” (CPU
+        ou GPU — o áudio não sai do computador).
+      </p>
+      <p>
+        A chave do provedor fica no processo principal e nunca chega à tela. Os modelos vêm da lista
+        do próprio provedor (OpenRouter: <C>/models?output_modalities=transcription</C>).
+      </p>
+    </>
+  )
+}
+
 export function SttSettingsSection({
   stt,
   language,
@@ -51,7 +69,8 @@ export function SttSettingsSection({
   runtime,
   onCommit,
   choice,
-  extra
+  extra,
+  bare
 }: {
   stt: SttSettings
   language: string
@@ -65,6 +84,8 @@ export function SttSettingsSection({
   choice?: { where: string }
   /** Controles extras depois do Modelo (o idioma da escolha da persona/chat). */
   extra?: ReactNode
+  /** A seção é a página inteira (título e ajuda no cabeçalho da página — `STT_HELP`). */
+  bare?: boolean
 }): React.JSX.Element {
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const mode = stt.mode
@@ -103,22 +124,10 @@ export function SttSettingsSection({
   return (
     <AudioSection
       title={choice ? `Transcrição ${choice.where}` : 'Transcrição (STT)'}
+      bare={bare}
       first={!!choice}
       testId={choice ? 'stt-choice-section' : 'stt-section'}
-      help={
-        <>
-          <p>
-            O áudio do ditado e da chamada de voz vira texto por um modelo de um provedor cadastrado
-            em Configurações → Provedores (OpenRouter, Groq, OpenAI ou um servidor local
-            OpenAI-compatível — localhost pode ficar sem chave) ou por um modelo local instalado em
-            “Modelos locais” (CPU ou GPU — o áudio não sai do computador).
-          </p>
-          <p>
-            A chave do provedor fica no processo principal e nunca chega à tela. Os modelos vêm da
-            lista do próprio provedor (OpenRouter: <C>/models?output_modalities=transcription</C>).
-          </p>
-        </>
-      }
+      help={<SttHelp />}
       info={
         usesApi ? (
           <SttApiInfo

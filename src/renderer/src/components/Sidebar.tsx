@@ -13,10 +13,12 @@ import {
 } from 'lucide-react'
 import { SyncIndicator } from './sync/ChatHost'
 import { LiveChatsSection } from './sync/LiveChats'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import type { Chat } from '@shared/types'
 import { cn, isMac, relativeTime } from '../lib/format'
 import { isBusy, useStore } from '../store'
+import { ChatContextMenu } from './ChatContextMenu'
+import { SIDEBAR_WIDTH } from '../lib/panelLayout'
 import { Logo } from './Logo'
 import { Kbd } from './ui/controls'
 import { Tip } from './ui/Tooltip'
@@ -55,7 +57,10 @@ export function Sidebar(): React.JSX.Element {
   }, [approvals, subFailures])
 
   return (
-    <aside className="flex w-[248px] shrink-0 flex-col border-r border-border bg-surface">
+    <aside
+      style={{ width: SIDEBAR_WIDTH }}
+      className="flex shrink-0 flex-col border-r border-border bg-surface"
+    >
       <div className="drag flex h-titlebar shrink-0 items-center gap-2 px-4">
         {/* macOS: os botões de fechar/minimizar ocupam o canto esquerdo — só a nuvem, à direita */}
         {!isMac && (
@@ -111,6 +116,9 @@ export function Sidebar(): React.JSX.Element {
         <UpdateNotice />
         <button
           type="button"
+          aria-label="Configurações"
+          aria-keyshortcuts={isMac ? 'Meta+Comma' : 'Control+Comma'}
+          data-testid="open-settings"
           onClick={() => setSettingsOpen(true)}
           className="group flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] text-muted transition-colors hover:bg-hover hover:text-fg"
         >
@@ -149,6 +157,8 @@ function ChatItem({
   const [editing, setEditing] = useState(false)
   const [title, setTitle] = useState(chat.title)
   const [confirmDelete, setConfirmDelete] = useState(false)
+  const [menu, setMenu] = useState(false)
+  const rowRef = useRef<HTMLDivElement>(null)
 
   if (editing) {
     const save = (): void => {
@@ -178,167 +188,197 @@ function ChatItem({
   }
 
   return (
-    <div
-      role="button"
-      tabIndex={0}
-      onClick={() => void openChat(chat.id)}
-      onKeyDown={(e) => e.key === 'Enter' && void openChat(chat.id)}
-      onMouseLeave={() => setConfirmDelete(false)}
-      onDoubleClick={() => {
-        setTitle(chat.title)
-        setEditing(true)
-      }}
-      data-testid="chat-item"
-      data-approval={approvals > 0 || undefined}
-      data-failed={failed || undefined}
-      className={cn(
-        'group relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13px] transition-colors',
-        active ? 'bg-active text-fg' : 'text-fg/75 hover:bg-hover hover:text-fg',
-        // pendência de aprovação: âmbar (vale para subagentes também)
-        approvals > 0 &&
-          !failed &&
-          'bg-warning/[0.09] text-fg shadow-[inset_0_0_0_1px_rgb(245_181_68/0.3)] hover:bg-warning/[0.14]',
-        approvals > 0 && !failed && active && 'bg-warning/[0.16]',
-        // subagente falhou e o chat ainda não foi aberto: vermelho
-        failed &&
-          'bg-danger/[0.08] text-fg shadow-[inset_0_0_0_1px_rgb(248_113_113/0.32)] hover:bg-danger/[0.13]'
-      )}
-    >
-      {failed ? (
-        <Tip
-          label={`${failures!.length === 1 ? `Subagente “${failures![0]}” falhou` : `${failures!.length} subagentes falharam`} — abra o chat para ver`}
-        >
-          <CircleX data-testid="chat-sub-failed" className="size-3.5 shrink-0 text-danger" />
-        </Tip>
-      ) : approvals > 0 ? (
-        <Tip
-          label={
-            approvals === 1 ? 'Aguardando sua aprovação' : `${approvals} aprovações aguardando você`
+    <>
+      <div
+        ref={rowRef}
+        role="button"
+        tabIndex={0}
+        aria-haspopup="menu"
+        onClick={() => {
+          setMenu(false)
+          void openChat(chat.id)
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void openChat(chat.id)
+          else if (e.key === 'ContextMenu' || (e.shiftKey && e.key === 'F10')) {
+            e.preventDefault()
+            setMenu(true)
           }
-        >
-          <Hand data-testid="chat-awaiting-approval" className="size-3.5 shrink-0 text-warning" />
-        </Tip>
-      ) : null}
-      <span className="min-w-0 flex-1 truncate">{chat.title || 'Novo chat'}</span>
-      {host?.mode === 'diverged' && (
-        <Tip label="Divergente: escolha qual versão manter">
-          <GitFork data-testid="chat-diverged" className="size-3.5 shrink-0 text-danger" />
-        </Tip>
-      )}
-      {host && host.mode !== 'off' && !host.live && !host.storage?.startsWith('live') && (
-        <Tip label="Salvo online (sincroniza com seus dispositivos)">
-          <Cloud data-testid="chat-cloud" className="size-3 shrink-0 text-faint" />
-        </Tip>
-      )}
-      {!host?.live && (host?.mode === 'remote' || host?.mode === 'host-offline') && (
-        <Tip
-          label={`Executando em ${host.host?.name ?? 'outro dispositivo'}${host.mode === 'host-offline' ? ' (offline)' : ''}`}
-        >
-          <MonitorSmartphone
-            className={cn(
-              'size-3 shrink-0',
-              host.mode === 'host-offline' ? 'text-faint' : 'text-accent-strong/80'
-            )}
-          />
-        </Tip>
-      )}
-      {approvals > 1 && (
-        <span className="shrink-0 rounded-full bg-warning/20 px-1.5 text-[10.5px] font-semibold text-warning tabular-nums group-hover:hidden">
-          {approvals}
-        </span>
-      )}
-      {status === 'running' && (
-        <Tip label="Executando">
-          <span
-            data-testid="chat-running"
-            className="size-1.5 shrink-0 animate-pulse-soft rounded-full bg-accent-strong"
-          />
-        </Tip>
-      )}
-      {status === 'input' && (
-        <Tip label="Aguardando sua resposta">
-          <span
-            data-testid="chat-awaiting-input"
-            className="size-1.5 shrink-0 rounded-full bg-warning shadow-[0_0_0_3px_rgb(245_181_68/0.15)]"
-          />
-        </Tip>
-      )}
-      {status === 'retry' && (
-        <Tip label="Aguardando sua decisão (falha de conexão)">
-          <span
-            data-testid="chat-awaiting-retry"
-            className="size-1.5 shrink-0 rounded-full bg-warning shadow-[0_0_0_3px_rgb(245_181_68/0.15)]"
-          />
-        </Tip>
-      )}
-      {!status && !failed && (
-        <span className="shrink-0 text-[11px] text-faint tabular-nums group-hover:hidden">
-          {relativeTime(chat.updatedAt)}
-        </span>
-      )}
-      <span
+        }}
+        // clique direito: Propriedades / Renomear / Apagar
+        onContextMenu={(e) => {
+          e.preventDefault()
+          setMenu(true)
+        }}
+        onMouseLeave={() => setConfirmDelete(false)}
+        onDoubleClick={() => {
+          setTitle(chat.title)
+          setEditing(true)
+        }}
+        data-testid="chat-item"
+        data-approval={approvals > 0 || undefined}
+        data-failed={failed || undefined}
         className={cn(
-          'absolute inset-y-0 right-1 hidden items-center gap-0.5 pl-6 group-hover:flex',
-          active
-            ? 'bg-gradient-to-l from-active via-active to-transparent'
-            : 'bg-gradient-to-l from-hover via-hover to-transparent'
+          'group relative flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13px] transition-colors',
+          active ? 'bg-active text-fg' : 'text-fg/75 hover:bg-hover hover:text-fg',
+          // pendência de aprovação: âmbar (vale para subagentes também)
+          approvals > 0 &&
+            !failed &&
+            'bg-warning/[0.09] text-fg shadow-[inset_0_0_0_1px_rgb(245_181_68/0.3)] hover:bg-warning/[0.14]',
+          approvals > 0 && !failed && active && 'bg-warning/[0.16]',
+          // subagente falhou e o chat ainda não foi aberto: vermelho
+          failed &&
+            'bg-danger/[0.08] text-fg shadow-[inset_0_0_0_1px_rgb(248_113_113/0.32)] hover:bg-danger/[0.13]'
         )}
       >
-        {confirmDelete ? (
-          <>
-            <Tip label="Confirmar exclusão">
+        {failed ? (
+          <Tip
+            label={`${failures!.length === 1 ? `Subagente “${failures![0]}” falhou` : `${failures!.length} subagentes falharam`} — abra o chat para ver`}
+          >
+            <CircleX data-testid="chat-sub-failed" className="size-3.5 shrink-0 text-danger" />
+          </Tip>
+        ) : approvals > 0 ? (
+          <Tip
+            label={
+              approvals === 1
+                ? 'Aguardando sua aprovação'
+                : `${approvals} aprovações aguardando você`
+            }
+          >
+            <Hand data-testid="chat-awaiting-approval" className="size-3.5 shrink-0 text-warning" />
+          </Tip>
+        ) : null}
+        <span className="min-w-0 flex-1 truncate">{chat.title || 'Novo chat'}</span>
+        {host?.mode === 'diverged' && (
+          <Tip label="Divergente: escolha qual versão manter">
+            <GitFork data-testid="chat-diverged" className="size-3.5 shrink-0 text-danger" />
+          </Tip>
+        )}
+        {host && host.mode !== 'off' && !host.live && !host.storage?.startsWith('live') && (
+          <Tip label="Salvo online (sincroniza com seus dispositivos)">
+            <Cloud data-testid="chat-cloud" className="size-3 shrink-0 text-faint" />
+          </Tip>
+        )}
+        {!host?.live && (host?.mode === 'remote' || host?.mode === 'host-offline') && (
+          <Tip
+            label={`Executando em ${host.host?.name ?? 'outro dispositivo'}${host.mode === 'host-offline' ? ' (offline)' : ''}`}
+          >
+            <MonitorSmartphone
+              className={cn(
+                'size-3 shrink-0',
+                host.mode === 'host-offline' ? 'text-faint' : 'text-accent-strong/80'
+              )}
+            />
+          </Tip>
+        )}
+        {approvals > 1 && (
+          <span className="shrink-0 rounded-full bg-warning/20 px-1.5 text-[10.5px] font-semibold text-warning tabular-nums group-hover:hidden">
+            {approvals}
+          </span>
+        )}
+        {status === 'running' && (
+          <Tip label="Executando">
+            <span
+              data-testid="chat-running"
+              className="size-1.5 shrink-0 animate-pulse-soft rounded-full bg-accent-strong"
+            />
+          </Tip>
+        )}
+        {status === 'input' && (
+          <Tip label="Aguardando sua resposta">
+            <span
+              data-testid="chat-awaiting-input"
+              className="size-1.5 shrink-0 rounded-full bg-warning shadow-[0_0_0_3px_rgb(245_181_68/0.15)]"
+            />
+          </Tip>
+        )}
+        {status === 'retry' && (
+          <Tip label="Aguardando sua decisão (falha de conexão)">
+            <span
+              data-testid="chat-awaiting-retry"
+              className="size-1.5 shrink-0 rounded-full bg-warning shadow-[0_0_0_3px_rgb(245_181_68/0.15)]"
+            />
+          </Tip>
+        )}
+        {!status && !failed && (
+          <span className="shrink-0 text-[11px] text-faint tabular-nums group-hover:hidden">
+            {relativeTime(chat.updatedAt)}
+          </span>
+        )}
+        <span
+          className={cn(
+            'absolute inset-y-0 right-1 hidden items-center gap-0.5 pl-6 group-hover:flex',
+            active
+              ? 'bg-gradient-to-l from-active via-active to-transparent'
+              : 'bg-gradient-to-l from-hover via-hover to-transparent'
+          )}
+        >
+          {confirmDelete ? (
+            <>
+              <Tip label="Confirmar exclusão">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    void deleteChat(chat.id)
+                  }}
+                  className="rounded-md p-1 text-danger hover:bg-danger/15"
+                >
+                  <Check className="size-3.5" />
+                </button>
+              </Tip>
               <button
                 type="button"
                 onClick={(e) => {
                   e.stopPropagation()
-                  void deleteChat(chat.id)
-                }}
-                className="rounded-md p-1 text-danger hover:bg-danger/15"
-              >
-                <Check className="size-3.5" />
-              </button>
-            </Tip>
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                setConfirmDelete(false)
-              }}
-              className="rounded-md p-1 text-subtle hover:bg-active hover:text-fg"
-            >
-              <X className="size-3.5" />
-            </button>
-          </>
-        ) : (
-          <>
-            <Tip label="Renomear">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setTitle(chat.title)
-                  setEditing(true)
+                  setConfirmDelete(false)
                 }}
                 className="rounded-md p-1 text-subtle hover:bg-active hover:text-fg"
               >
-                <Pencil className="size-3.5" />
+                <X className="size-3.5" />
               </button>
-            </Tip>
-            <Tip label="Apagar">
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setConfirmDelete(true)
-                }}
-                className="rounded-md p-1 text-subtle hover:bg-active hover:text-danger"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </Tip>
-          </>
-        )}
-      </span>
-    </div>
+            </>
+          ) : (
+            <>
+              <Tip label="Renomear">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setTitle(chat.title)
+                    setEditing(true)
+                  }}
+                  className="rounded-md p-1 text-subtle hover:bg-active hover:text-fg"
+                >
+                  <Pencil className="size-3.5" />
+                </button>
+              </Tip>
+              <Tip label="Apagar">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    setConfirmDelete(true)
+                  }}
+                  className="rounded-md p-1 text-subtle hover:bg-active hover:text-danger"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </Tip>
+            </>
+          )}
+        </span>
+      </div>
+      <ChatContextMenu
+        chat={chat}
+        anchor={rowRef}
+        open={menu}
+        onClose={() => setMenu(false)}
+        onRename={() => {
+          setTitle(chat.title)
+          setEditing(true)
+        }}
+      />
+    </>
   )
 }

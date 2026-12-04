@@ -1,6 +1,7 @@
 // Peças visuais compartilhadas pelas abas do painel e pelo editor de personas.
 import { AlertCircle, AlertTriangle, ChevronRight, RotateCcw } from 'lucide-react'
-import { useCallback, useId, useState, type ReactNode } from 'react'
+import { useCallback, useContext, useId, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { validateJson, type SectionSummary } from '../../lib/configSummary'
 import {
   SectionErrorContext,
@@ -8,9 +9,11 @@ import {
   type ReportSectionError
 } from '../../lib/sectionError'
 import { cn } from '../../lib/format'
+import { useFlatSections, type FlatSections } from '../../lib/flatSections'
 import { useStore } from '../../store'
+import { PageHeaderSlot } from '../ui/pageNodes'
 import { Switch } from '../ui/controls'
-import { HelpTip } from '../ui/Tooltip'
+import { HelpTip, Tip } from '../ui/Tooltip'
 import { InheritMark } from './inherit'
 
 // ---------------- seção recolhível ----------------
@@ -52,7 +55,145 @@ export interface CollapsibleSectionProps {
  * lembrado (trocar de aba ou de chat recolhe — lib/collapse). O conteúdo só é montado aberto; um
  * erro (prop `error` ou `useSectionError` de um campo dentro) a mantém aberta.
  */
-export function CollapsibleSection({
+export function CollapsibleSection(props: CollapsibleSectionProps): React.JSX.Element {
+  const flat = useFlatSections()
+  return flat ? <FlatSection {...props} flat={flat} /> : <Collapsible {...props} />
+}
+
+/** Mesmo erro dos campos de dentro (lib/sectionError), propagado para a seção de fora. */
+function useChildErrors(error?: string | null): {
+  err: string | null
+  report: ReportSectionError
+} {
+  const [childErrors, setChildErrors] = useState<Record<string, string>>({})
+  const report = useCallback<ReportSectionError>(
+    (key, err) =>
+      setChildErrors((cur) => {
+        if ((cur[key] ?? null) === err) return cur
+        const next = { ...cur }
+        if (err) next[key] = err
+        else delete next[key]
+        return next
+      }),
+    []
+  )
+  const err = error || Object.values(childErrors)[0] || null
+  useSectionError(err)
+  return { err, report }
+}
+
+function ErrorBadge({ err }: { err: string }): React.JSX.Element {
+  return (
+    <span
+      data-testid="collapse-error"
+      title={err}
+      className="inline-flex shrink-0 items-center gap-1 rounded bg-danger/12 px-1.5 py-px text-[10.5px] font-medium tracking-normal text-danger normal-case"
+    >
+      <AlertCircle className="size-3" />
+      {err.length > 28 ? 'inválido' : err}
+    </span>
+  )
+}
+
+function WarnIcon({ warning }: { warning: string }): React.JSX.Element {
+  return (
+    <span data-testid="collapse-warning" title={warning} className="inline-flex shrink-0">
+      <AlertTriangle aria-hidden className="size-3 text-warning/90" />
+      <span className="sr-only">{warning}</span>
+    </span>
+  )
+}
+
+/**
+ * A seção numa página aninhada (lib/flatSections): sempre aberta. Com `titles`, um título 13px e os
+ * ícones ao lado; sem, os ícones vão para o cabeçalho da página (a página é a seção). Uma `sub` vira
+ * um subtítulo pequeno, também aberta.
+ */
+function FlatSection({
+  flat,
+  id,
+  title,
+  children,
+  aside,
+  help,
+  section,
+  error,
+  warning,
+  level = 'section',
+  inherit,
+  inheritClosed = false
+}: CollapsibleSectionProps & { flat: FlatSections }): React.JSX.Element | null {
+  const { err, report } = useChildErrors(error)
+  const slot = useContext(PageHeaderSlot)
+  const hidden =
+    !!flat.hide?.includes(id) || (level === 'section' && !!flat.only && !flat.only.includes(id))
+  if (hidden) return null
+  const icons = (
+    <>
+      {err && <ErrorBadge err={err} />}
+      {!err && warning && <WarnIcon warning={warning} />}
+      {/* `inheritClosed`: cada campo já tem a marca (a seção aqui está sempre aberta) */}
+      {inherit && !inheritClosed && <InheritMark units={inherit} />}
+    </>
+  )
+  const body = (
+    <SectionErrorContext.Provider value={report}>{children}</SectionErrorContext.Provider>
+  )
+  if (level === 'sub' && !flat.pages?.includes(id))
+    return (
+      <div data-section={section} data-collapse-id={id} data-flat className="space-y-2 pt-1">
+        <div className="flex min-h-6 items-center gap-1.5">
+          <h4 className="text-[12px] font-medium text-muted">{title}</h4>
+          {help && <HelpTip label={title}>{help}</HelpTip>}
+          {icons}
+          {aside && <div className="ml-auto flex shrink-0 items-center gap-1.5">{aside}</div>}
+        </div>
+        <div className="space-y-2">{body}</div>
+      </div>
+    )
+  if (!flat.titles || level === 'sub' || flat.untitled?.includes(id)) {
+    const head = (
+      <>
+        {help && <HelpTip label={title}>{help}</HelpTip>}
+        {icons}
+        {aside}
+      </>
+    )
+    return (
+      <section
+        data-section={section}
+        data-collapse-id={id}
+        data-flat
+        className="space-y-3 [&+&]:settings-divided"
+      >
+        {slot ? (
+          createPortal(head, slot)
+        ) : (
+          <div className="flex items-center justify-end gap-1.5 empty:hidden">{head}</div>
+        )}
+        {body}
+      </section>
+    )
+  }
+  return (
+    <section
+      data-section={section}
+      data-collapse-id={id}
+      data-flat
+      className="space-y-3 [&+&]:settings-divided"
+    >
+      <div className="flex min-h-6 items-center gap-1.5">
+        <h3 className="text-[13px] font-medium text-fg">{title}</h3>
+        {help && <HelpTip label={title}>{help}</HelpTip>}
+        {icons}
+        {aside && <div className="ml-auto flex shrink-0 items-center gap-1.5">{aside}</div>}
+      </div>
+      {body}
+    </section>
+  )
+}
+
+function Collapsible({
   id,
   title,
   children,
@@ -71,22 +212,9 @@ export function CollapsibleSection({
   const [saved, setSaved] = useState(defaultOpen)
   const focus = useStore((s) => s.configFocus)
   const focusMatch = !!focus && (focus === section || !!focusIds?.includes(focus))
-  const [childErrors, setChildErrors] = useState<Record<string, string>>({})
-  const report = useCallback<ReportSectionError>(
-    (key, err) =>
-      setChildErrors((cur) => {
-        if ((cur[key] ?? null) === err) return cur
-        const next = { ...cur }
-        if (err) next[key] = err
-        else delete next[key]
-        return next
-      }),
-    []
-  )
-  const err = error || Object.values(childErrors)[0] || null
-  const open = saved || focusMatch || !!err
   // propaga o erro para a seção de fora (sub dentro de seção)
-  useSectionError(err)
+  const { err, report } = useChildErrors(error)
+  const open = saved || focusMatch || !!err
   // focusConfig abriu a seção: fica aberta depois que o foco passa (ajuste no render)
   if (focusMatch && !saved) setSaved(true)
 
@@ -98,22 +226,8 @@ export function CollapsibleSection({
     if (err) return // corrigir o erro antes de recolher
     setSaved(!open)
   }
-  const errorBadge = err && (
-    <span
-      data-testid="collapse-error"
-      title={err}
-      className="inline-flex shrink-0 items-center gap-1 rounded bg-danger/12 px-1.5 py-px text-[10.5px] font-medium tracking-normal text-danger normal-case"
-    >
-      <AlertCircle className="size-3" />
-      {err.length > 28 ? 'inválido' : err}
-    </span>
-  )
-  const warnIcon = !err && warning && (
-    <span data-testid="collapse-warning" title={warning} className="inline-flex shrink-0">
-      <AlertTriangle aria-hidden className="size-3 text-warning/90" />
-      <span className="sr-only">{warning}</span>
-    </span>
-  )
+  const errorBadge = err && <ErrorBadge err={err} />
+  const warnIcon = !err && warning && <WarnIcon warning={warning} />
   const summaryEl = !open && sum && (
     <span
       data-testid="collapse-summary"
@@ -299,30 +413,50 @@ export function NumberInput({
     setPrev(value)
     setText(value == null ? '' : String(value))
   }
+  // fora do intervalo: os callers não gravam (ou limitam) — o campo avisa em vez de parecer aceito
+  // (2026-12-04: "23"/"20" em "Falas do agente" sumiam sem Salvar); sair do campo volta ao valor
+  const typed = int ? parseInt(text, 10) : parseFloat(text)
+  const outOfRange =
+    !disabled &&
+    !Number.isNaN(typed) &&
+    ((min != null && typed < min) || (max != null && typed > max))
+  const range =
+    min != null && max != null
+      ? `De ${min} a ${max}`
+      : min != null
+        ? `Mínimo ${min}`
+        : `Máximo ${max}`
   return (
-    <input
-      type="number"
-      value={text}
-      step={step}
-      min={min}
-      max={max}
-      disabled={disabled}
-      aria-label={label}
-      placeholder={placeholder}
-      onChange={(e) => {
-        setText(e.target.value)
-        if (!e.target.value.trim()) {
-          onClear?.()
-          return
-        }
-        const n = int ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
-        if (!Number.isNaN(n)) onCommit(n)
-      }}
-      className={cn(
-        'field h-7 px-2 py-0 text-right font-mono text-[12px] tabular-nums disabled:opacity-40 [&::-webkit-inner-spin-button]:opacity-40',
-        wide ? 'w-[110px]' : 'w-[92px]'
-      )}
-    />
+    <Tip label={<span className="text-danger">{range} — não salvo</span>} open={outOfRange}>
+      <input
+        type="number"
+        value={text}
+        step={step}
+        min={min}
+        max={max}
+        disabled={disabled}
+        aria-label={label}
+        aria-invalid={outOfRange || undefined}
+        placeholder={placeholder}
+        onChange={(e) => {
+          setText(e.target.value)
+          if (!e.target.value.trim()) {
+            onClear?.()
+            return
+          }
+          const n = int ? parseInt(e.target.value, 10) : parseFloat(e.target.value)
+          if (!Number.isNaN(n)) onCommit(n)
+        }}
+        onBlur={() => {
+          if (outOfRange) setText(value == null ? '' : String(value))
+        }}
+        className={cn(
+          'field h-7 px-2 py-0 text-right font-mono text-[12px] tabular-nums disabled:opacity-40 [&::-webkit-inner-spin-button]:opacity-40',
+          outOfRange && 'border-danger/70 focus:border-danger',
+          wide ? 'w-[110px]' : 'w-[92px]'
+        )}
+      />
+    </Tip>
   )
 }
 
@@ -348,7 +482,8 @@ export function ExtraBodyEditor({
         value={text}
         spellCheck={false}
         aria-label="Body extra (JSON)"
-        placeholder={'{\n  "provider": { "order": ["anthropic"] }\n}'}
+        // exemplo, não valor: o "Nenhum" deixa claro que está vazio
+        placeholder={'Nenhum — exemplo:\n{ "provider": { "order": ["anthropic"] } }'}
         onChange={(e) => {
           const t = e.target.value
           setText(t)

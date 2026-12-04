@@ -1,5 +1,5 @@
 // E2E contra o MOCK de UI (Playwright + `e2e/launch.ts`, sem backend/GPU/chave) do "Modo avançado (GPU
-// local)" — agora dentro de Configurações → Áudio → "Modelos locais" (sub-tela com "← Áudio";
+// local)" — agora dentro de Configurações → Áudio → "Modelos locais" (subpágina com "← Áudio";
 // `components/voice/gpu/`, mock em `dev/mockGpu.ts`): fora da página principal e sempre aberta na
 // sub-tela; sem motor instalado nenhum grupo "Local (GPU)" no seletor de Modelo (instalado, o motor
 // aparece lá e escolher define backend + motor); hardware só com os fatos (sem banner de veredito — a compat fica em cada
@@ -29,6 +29,7 @@ import { mkdirSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
+import { openSubpages } from './uiHelpers.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const BASE = resolve(process.env.CLEARCHAT_E2E_DIR || join(tmpdir(), 'clearchat-gpumode'))
@@ -82,10 +83,13 @@ async function openAudio(scenario: string): Promise<void> {
     location.search = `?scenario=${s}`
   }, scenario)
   await page.waitForLoadState('domcontentloaded')
-  await page.getByRole('button', { name: /^Configurações/ }).waitFor()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).waitFor()
   await page.waitForTimeout(400)
-  await page.getByRole('button', { name: /^Configurações/ }).click()
-  await dialog().getByRole('button', { name: 'Áudio', exact: true }).click()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+  await dialog()
+    .getByTestId('settings-nav')
+    .getByRole('button', { name: 'Áudio', exact: true })
+    .click()
   await tid('audio-settings').waitFor()
   await page.waitForTimeout(400)
 }
@@ -96,7 +100,7 @@ async function openChat(scenario: string): Promise<void> {
     location.search = `?scenario=${s}`
   }, scenario)
   await page.waitForLoadState('domcontentloaded')
-  await page.getByRole('button', { name: /^Configurações/ }).waitFor()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).waitFor()
   await page.waitForTimeout(400)
   await page
     .getByTestId('chat-item')
@@ -109,18 +113,26 @@ async function openChat(scenario: string): Promise<void> {
 
 const inLocal = async (): Promise<boolean> => (await tid('audio-local-models').count()) > 0
 
-/** Abre a sub-tela "Modelos locais" (onde mora o Modo avançado). */
-async function toLocal(): Promise<void> {
-  if (await inLocal()) return
-  await tid('audio-local-models-open').click()
-  await tid('audio-local-models').waitFor()
+/**
+ * Subpágina do Áudio (2026-12-04: Transcrição `stt`, Fala `tts` e Modelos locais `local` são
+ * páginas): clica na aba Áudio (volta à página do Áudio) e na linha da subpágina.
+ */
+async function toAudio(seg: 'stt' | 'tts' | 'local'): Promise<void> {
+  const here = page.locator(`[data-testid="settings-content"][data-path="${seg}"]`)
+  if ((await here.count()) > 0) return
+  await dialog()
+    .getByTestId('settings-nav')
+    .getByRole('button', { name: 'Áudio', exact: true })
+    .click()
+  await page.locator('[data-testid="audio-settings"][data-view="main"]').waitFor()
+  await openSubpages(dialog(), [seg])
 }
 
-/** Volta para a página principal de Áudio ("← Áudio"). */
-async function toMain(): Promise<void> {
-  if (!(await inLocal())) return
-  await tid('audio-local-back').click()
-  await tid('stt-section').waitFor()
+/** Abre a subpágina "Modelos locais" (onde mora o Modo avançado). */
+async function toLocal(): Promise<void> {
+  if (await inLocal()) return
+  await toAudio('local')
+  await tid('audio-local-models').waitFor()
 }
 
 /** Abre "Modelos locais" e espera o status da GPU (a seção fica sempre aberta lá). */
@@ -130,9 +142,9 @@ async function expandGpu(): Promise<void> {
   await page.waitForTimeout(250)
 }
 
-/** Grupos do seletor de modelo (cabeçalhos) na página principal. */
+/** Grupos do seletor de modelo (cabeçalhos) na subpágina Fala/Transcrição. */
 async function pickerGroups(testId: string): Promise<string[]> {
-  await toMain()
+  await toAudio(testId === 'tts-model' ? 'tts' : 'stt')
   await tid(testId).click()
   const list = page.getByRole('listbox', { name: 'Modelos' })
   await list.locator('[data-testid="model-group"]').first().waitFor({ timeout: 4000 })
@@ -146,7 +158,7 @@ async function pickerGroups(testId: string): Promise<string[]> {
 
 /** Escolhe um motor do grupo "Local (GPU)" no seletor de Modelo (Fala ou Transcrição). */
 async function pickGpu(testId: 'tts-model' | 'stt-model', model?: string): Promise<void> {
-  await toMain()
+  await toAudio(testId === 'tts-model' ? 'tts' : 'stt')
   await scrollTo(testId === 'tts-model' ? 'tts-section' : 'stt-section')
   await tid(testId).click()
   const list = page.getByRole('listbox', { name: 'Modelos' })
@@ -278,9 +290,11 @@ app.on('window-all-closed', () => app.quit())
     async () => {
       await openAudio('gpu-ok')
       assert.equal(await tid('gpu-mode-section').count(), 0, 'Modo avançado na página principal')
-      assert.equal(await tid('tts-gpu-hint').count(), 0, 'dica antiga do provedor GPU')
-      const tts = await pickerGroups('tts-model')
       const stt = await pickerGroups('stt-model')
+      assert.equal(await tid('gpu-mode-section').count(), 0, 'Modo avançado na Transcrição')
+      const tts = await pickerGroups('tts-model')
+      assert.equal(await tid('gpu-mode-section').count(), 0, 'Modo avançado na Fala')
+      assert.equal(await tid('tts-gpu-hint').count(), 0, 'dica antiga do provedor GPU')
       assert(!tts.some((g) => /Local \(GPU\)/.test(g)), `Fala: ${tts.join(' | ')}`)
       assert(!stt.some((g) => /Local \(GPU\)/.test(g)), `Transcrição: ${stt.join(' | ')}`)
       await scrollTo('tts-section')
@@ -483,8 +497,8 @@ app.on('window-all-closed', () => app.quit())
       await tid('gpu-clone-save').click()
       await tid('gpu-clone-form').waitFor({ state: 'detached', timeout: 4000 })
       await tid('gpu-user-voice-user-1').waitFor()
-      // aparece no grupo "Minhas vozes" do seletor de voz do painel de Fala (página principal)
-      await toMain()
+      // aparece no grupo "Minhas vozes" do seletor de voz da Fala
+      await toAudio('tts')
       await scrollTo('tts-section')
       await tid('gpu-voice').click()
       await tid('gpu-voice-group-user').getByTestId('gpu-voice-user-1').waitFor({ timeout: 3000 })
@@ -499,7 +513,7 @@ app.on('window-all-closed', () => app.quit())
   )
 
   await step('Passos do OmniVoice: 32 grava e reflete nos dois controles', async () => {
-    await toMain()
+    await toAudio('tts')
     await tid('tts-gpu-steps-32').click()
     await page.waitForTimeout(300)
     await toLocal()
@@ -512,7 +526,7 @@ app.on('window-all-closed', () => app.quit())
     )
     await tid('gpu-omnivoice-steps-16').click()
     await page.waitForTimeout(300)
-    await toMain()
+    await toAudio('tts')
     await waitFor(
       async () => (await attr('tts-gpu-steps-16', 'aria-checked')) === 'true',
       3000,
@@ -616,7 +630,7 @@ app.on('window-all-closed', () => app.quit())
         3000,
         'OmniVoice removido'
       )
-      await toMain()
+      await toAudio('tts')
       // a seleção continua no OmniVoice (marcado "não instalado" no seletor) com a prontidão
       await tid('tts-model-local-missing').waitFor()
       const ready = await tid('tts-gpu-readiness').innerText()
@@ -861,8 +875,11 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'gpu-call: servidor só leitura — "em uso por", "Parar agora" → parado; "Entendi" não repete',
     async () => {
-      await page.getByRole('button', { name: /^Configurações/ }).click()
-      await dialog().getByRole('button', { name: 'Áudio', exact: true }).click()
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+      await dialog()
+        .getByTestId('settings-nav')
+        .getByRole('button', { name: 'Áudio', exact: true })
+        .click()
       await tid('audio-settings').waitFor()
       await expandGpu()
       await scrollTo('gpu-runtime')
@@ -895,8 +912,11 @@ app.on('window-all-closed', () => app.quit())
       )
       await tid('voice-call-end').click()
       await tid('voice-call-dock').waitFor({ state: 'detached', timeout: 3000 })
-      await page.getByRole('button', { name: /^Configurações/ }).click()
-      await dialog().getByRole('button', { name: 'Áudio', exact: true }).click()
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
+      await dialog()
+        .getByTestId('settings-nav')
+        .getByRole('button', { name: 'Áudio', exact: true })
+        .click()
       await tid('audio-settings').waitFor()
       await expandGpu()
       await tid('gpu-server-stop').click()
@@ -1076,7 +1096,7 @@ app.on('window-all-closed', () => app.quit())
         await tid('gpu-engine-params-whisper-large-v3-turbo-count').innerText(),
         /2 alterados/
       )
-      await toMain()
+      await toAudio('stt')
       await tid('stt-gpu-params-toggle').click()
       await tid('stt-gpu-params-restore').click()
       await waitFor(

@@ -1,5 +1,7 @@
-// Configurações → Conta: entrar (servidor oficial ou self-host), estado do sync, dispositivos,
-// senha de criptografia, chave de recuperação, skills na nuvem e sair. Ver docs/SYNC_PROTOCOL.md.
+// Configurações → Conta, em páginas. Sem conta pronta: entrar (servidor oficial ou self-host), numa
+// página só. Pronta: a conta, Sincronizar agora, problemas, Skills (abre a aba) e Bloquear/Sair; em
+// subpáginas com resumo: Dispositivos, Notificações no celular e Segurança (senha de criptografia,
+// chave de recuperação). Ver docs/SYNC_PROTOCOL.md.
 import {
   Check,
   CircleAlert,
@@ -19,7 +21,7 @@ import {
   TriangleAlert,
   X
 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { SyncDevice, SyncStatus } from '@shared/sync'
 import { api, errorMessage } from '../../lib/api'
 import { cn, relativeTime } from '../../lib/format'
@@ -30,6 +32,10 @@ import { HelpTip, Tip } from '../ui/Tooltip'
 import { SecretInput } from '../ProviderForm'
 import { AccountFlow } from './AccountFlow'
 import { connectionLabel } from '../../lib/sync'
+import { settingsTabShape } from '../../lib/settingsNav'
+import { buildPages } from '../ui/pageNodes'
+import { PageLinkRow, PageLinks, PageSection } from '../ui/pages'
+import { SettingsPages } from '../SettingsPages'
 
 const TONE: Record<string, string> = {
   ok: 'bg-success',
@@ -38,47 +44,24 @@ const TONE: Record<string, string> = {
   err: 'bg-danger'
 }
 
-function Section({
-  title,
-  children,
-  action,
-  help
-}: {
-  title: string
-  children: React.ReactNode
-  action?: React.ReactNode
-  /** Ajuda estática da seção → (?) ao lado do título. */
-  help?: React.ReactNode
-}): React.JSX.Element {
-  return (
-    <section className="settings-section space-y-2">
-      <div className="flex items-center gap-2">
-        <h3 className="text-[11px] font-medium tracking-wide text-subtle uppercase">{title}</h3>
-        {help && (
-          <HelpTip label={title} className="-ml-1">
-            {help}
-          </HelpTip>
-        )}
-        <span className="ml-auto">{action}</span>
-      </div>
-      {children}
-    </section>
-  )
-}
-
 function DeviceIcon({ d }: { d: SyncDevice }): React.JSX.Element {
   const Icon = d.client === 'mobile' ? Smartphone : d.client === 'web' ? Monitor : Laptop
   return <Icon className="size-3.5 text-muted" />
 }
 
-function DevicesList({ status }: { status: SyncStatus }): React.JSX.Element {
+interface SyncDevices {
+  list: SyncDevice[] | null
+  error: string | null
+  reload: () => Promise<void>
+}
+
+/** Dispositivos da conta (carrega com a conta pronta e a cada mudança de conexão). */
+function useSyncDevices(status: SyncStatus | null): SyncDevices {
   const [list, setList] = useState<SyncDevice[] | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [editing, setEditing] = useState<string | null>(null)
-  const [name, setName] = useState('')
-  const [confirm, setConfirm] = useState<string | null>(null)
-  const run = useStore((s) => s.run)
-  const load = useCallback(async () => {
+  const ready = status?.phase === 'ready'
+  const connection = status?.connection
+  const reload = useCallback(async () => {
     try {
       setList(await api.sync.devices())
       setError(null)
@@ -87,16 +70,37 @@ function DevicesList({ status }: { status: SyncStatus }): React.JSX.Element {
     }
   }, [])
   useEffect(() => {
+    if (!ready) return
     // eslint-disable-next-line react-hooks/set-state-in-effect -- carga assíncrona da lista
-    void load()
-  }, [load, status.connection])
+    void reload()
+  }, [reload, ready, connection])
+  return { list, error, reload }
+}
+
+function devicesSummary({ list, error }: SyncDevices): string | null {
+  if (error) return 'lista indisponível'
+  if (!list) return null
+  const online = list.filter((d) => d.online).length
+  return `${list.length} ${list.length === 1 ? 'dispositivo' : 'dispositivos'} · ${online} online`
+}
+
+function DevicesList({ devices }: { devices: SyncDevices }): React.JSX.Element {
+  const { list, error, reload: load } = devices
+  const [editing, setEditing] = useState<string | null>(null)
+  const [name, setName] = useState('')
+  const [confirm, setConfirm] = useState<string | null>(null)
+  const run = useStore((s) => s.run)
   if (error) return <p className="text-[12px] text-subtle">Lista indisponível: {error}</p>
   if (!list) return <Spinner className="size-3.5" />
   return (
-    <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-bg/30">
+    <div
+      data-testid="sync-devices"
+      className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-bg/30"
+    >
       {list.map((d) => (
         <div
           key={d.id}
+          data-testid="sync-device"
           className="group flex items-center gap-3 px-3.5 py-2.5"
           onMouseLeave={() => setConfirm(null)}
         >
@@ -357,7 +361,8 @@ function RecoveryKey(): React.JSX.Element {
   )
 }
 
-function SkillsSummary(): React.JSX.Element {
+/** Linha "Skills" (abre Configurações → Skills → Skills na nuvem). */
+function SkillsLink(): React.JSX.Element {
   const tick = useStore((s) => s.skillsTick)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
   const [n, setN] = useState<{ cloud: number; here: number } | null>(null)
@@ -367,61 +372,30 @@ function SkillsSummary(): React.JSX.Element {
       .catch(() => setN(null))
   }, [tick])
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-border bg-bg/30 px-3.5 py-2.5">
-      <Lightbulb className="size-4 shrink-0 text-subtle" />
-      <div className="min-w-0 flex-1 text-[12.5px]">
-        <div className="text-fg/90">
-          {n
-            ? `${n.cloud} skill${n.cloud === 1 ? '' : 's'} na nuvem · ${n.here} sincronizada${n.here === 1 ? '' : 's'} daqui`
-            : 'Skills'}
-        </div>
-        <div className="text-[11px] text-subtle">
-          Opcional: nada de skills é enviado sem você ligar “Sincronizar” em cada uma.
-        </div>
-      </div>
-      <Button size="sm" onClick={() => setSettingsOpen(true, 'skills')}>
-        Gerenciar
-      </Button>
+    <div className="overflow-hidden rounded-xl border border-border bg-elevated/40">
+      <PageLinkRow
+        node={{
+          id: 'skills',
+          title: 'Skills',
+          icon: Lightbulb,
+          description: 'Na aba Skills — nenhuma sobe sem você ligar “Sincronizar” nela',
+          summary: n ? `${n.cloud} na nuvem · ${n.here} daqui` : null
+        }}
+        onOpen={() => setSettingsOpen(true, 'skills/cloud')}
+      />
     </div>
   )
 }
 
-export function AccountSettings(): React.JSX.Element {
-  const status = useStore((s) => s.sync)
+/** Conta pronta: o cartão da conta, problemas, as subpáginas, Skills e Bloquear/Sair. */
+function AccountHome({ status }: { status: SyncStatus }): React.JSX.Element {
   const refreshSync = useStore((s) => s.refreshSync)
   const run = useStore((s) => s.run)
   const [syncing, setSyncing] = useState(false)
   const [confirmLogout, setConfirmLogout] = useState(false)
-  const [, force] = useState(0)
-
-  useEffect(() => {
-    void refreshSync()
-    const t = setInterval(() => force((x) => x + 1), 30_000)
-    return () => clearInterval(t)
-  }, [refreshSync])
-
-  if (!status) return <Spinner className="size-4" />
-
-  if (status.phase !== 'ready')
-    return (
-      <div className="space-y-4" data-testid="account-tab">
-        <div className="rounded-2xl border border-border bg-bg/30 p-4">
-          <AccountFlow />
-        </div>
-        <div className="flex items-center gap-1.5">
-          <Chip
-            tone="success"
-            tip="Zero-knowledge: tudo é cifrado (AES-256-GCM) neste computador com uma chave que só existe nos seus dispositivos. O servidor guarda apenas dados cifrados e o e-mail da conta."
-          >
-            cifrado ponta a ponta
-          </Chip>
-        </div>
-      </div>
-    )
-
   const conn = connectionLabel(status)
   return (
-    <div className="space-y-6" data-testid="account-tab">
+    <div className="space-y-5" data-testid="account-tab">
       <div className="flex items-start gap-3.5 rounded-2xl border border-border bg-bg/30 p-4">
         <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-accent/30 bg-accent-soft text-[17px] font-semibold text-accent-strong uppercase">
           {(status.account?.name || status.account?.email || '?').slice(0, 1)}
@@ -482,72 +456,10 @@ export function AccountSettings(): React.JSX.Element {
         </div>
       )}
 
-      <Section
-        title="Dispositivos"
-        help="Cada chat roda num dispositivo (o host); os outros viram controle remoto enquanto ele está online."
-      >
-        <DevicesList status={status} />
-      </Section>
+      <PageLinks />
+      <SkillsLink />
 
-      <Section
-        title="Notificações no celular"
-        help="O aviso vai cifrado de ponta a ponta para o app do celular (o servidor não lê o conteúdo). Vale para os chats que este computador executa."
-      >
-        {/* mesmo layout do ToggleRow (rótulo + (?) à esquerda, Switch à direita), com `disabled` */}
-        <div className="flex items-start gap-3" data-testid="push-notify">
-          <div className="min-w-0 flex-1">
-            <div className="text-[13px] text-fg/90">
-              Avisar no celular quando eu estiver ausente ou quando o pedido vier do celular
-              <HelpTip label="Avisar no celular" className="ml-1.5 -translate-y-px">
-                Aprovações, perguntas e respostas prontas. Ausente = tela bloqueada ou sem uso há 5
-                minutos.
-              </HelpTip>
-            </div>
-            {!status.push.available && (
-              <Chip tip="Este servidor não tem notificações push configuradas.">
-                indisponível neste servidor
-              </Chip>
-            )}
-          </div>
-          <div className="pt-0.5">
-            <Switch
-              checked={status.push.enabled}
-              disabled={!status.push.available}
-              label="Avisar no celular"
-              onChange={(on) => {
-                void run(async () => {
-                  await api.sync.setPushNotify(on)
-                  await refreshSync()
-                })
-              }}
-            />
-          </div>
-        </div>
-      </Section>
-
-      <Section title="Segurança">
-        <div className="flex flex-wrap gap-2">
-          <PasswordChange />
-          <RecoveryKey />
-        </div>
-        <div>
-          <Chip
-            tip={
-              status.remember
-                ? 'A chave de decifragem está guardada no chaveiro deste computador.'
-                : 'A chave de decifragem fica só na memória: o app pede a senha a cada abertura.'
-            }
-          >
-            {status.remember ? 'chave no chaveiro' : 'chave só na memória'}
-          </Chip>
-        </div>
-      </Section>
-
-      <Section title="Skills">
-        <SkillsSummary />
-      </Section>
-
-      <div className="settings-section settings-divided flex flex-wrap items-center gap-2">
+      <div className="settings-divided flex flex-wrap items-center gap-2">
         <Button
           variant="ghost"
           icon={<Lock className="size-3.5" />}
@@ -597,6 +509,67 @@ export function AccountSettings(): React.JSX.Element {
   )
 }
 
+/** "Avisar no celular" (mesmo layout do ToggleRow, com `disabled` quando o servidor não tem push). */
+function PushNotify({ status }: { status: SyncStatus }): React.JSX.Element {
+  const refreshSync = useStore((s) => s.refreshSync)
+  const run = useStore((s) => s.run)
+  return (
+    <div className="flex items-start gap-3" data-testid="push-notify">
+      <div className="min-w-0 flex-1">
+        <div className="text-[13px] text-fg/90">
+          Avisar no celular quando eu estiver ausente ou quando o pedido vier do celular
+          <HelpTip label="Avisar no celular" className="ml-1.5 -translate-y-px">
+            Aprovações, perguntas e respostas prontas. Ausente = tela bloqueada ou sem uso há 5
+            minutos.
+          </HelpTip>
+        </div>
+        {!status.push.available && (
+          <Chip tip="Este servidor não tem notificações push configuradas.">
+            indisponível neste servidor
+          </Chip>
+        )}
+      </div>
+      <div className="pt-0.5">
+        <Switch
+          checked={status.push.enabled}
+          disabled={!status.push.available}
+          label="Avisar no celular"
+          onChange={(on) => {
+            void run(async () => {
+              await api.sync.setPushNotify(on)
+              await refreshSync()
+            })
+          }}
+        />
+      </div>
+    </div>
+  )
+}
+
+function Security(): React.JSX.Element {
+  return (
+    <>
+      <PageSection
+        first
+        title="Senha de criptografia"
+        help="Protege a chave que cifra os seus dados. Trocar a senha não troca essa chave: os outros dispositivos continuam funcionando."
+      >
+        <div>
+          <PasswordChange />
+        </div>
+      </PageSection>
+      <PageSection
+        title="Chave de recuperação"
+        help="Abre a conta se você esquecer a senha (depois pede uma senha nova). É mostrada uma vez só; gerar outra invalida a anterior."
+      >
+        <div>
+          <RecoveryKey />
+        </div>
+      </PageSection>
+    </>
+  )
+}
+
 function Problem({ text }: { text: string }): React.JSX.Element {
   return (
     <p className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/[0.07] px-2.5 py-2 text-[12px] text-danger">
@@ -604,4 +577,80 @@ function Problem({ text }: { text: string }): React.JSX.Element {
       {text}
     </p>
   )
+}
+
+/** Configurações → Conta: entrar (sem conta pronta) ou a conta com as subpáginas. */
+export function AccountPages(): React.JSX.Element {
+  const status = useStore((s) => s.sync)
+  const refreshSync = useStore((s) => s.refreshSync)
+  const [, force] = useState(0)
+  const ready = status?.phase === 'ready' ? status : null
+  const devices = useSyncDevices(ready)
+
+  useEffect(() => {
+    void refreshSync()
+    // "última sincronização há N min" / "visto há N min" andam sozinhos
+    const t = setInterval(() => force((x) => x + 1), 30_000)
+    return () => clearInterval(t)
+  }, [refreshSync])
+
+  const root = buildPages(settingsTabShape('account'), {
+    '': {
+      aside: (
+        <Chip
+          tone="success"
+          tip="Zero-knowledge: tudo é cifrado (AES-256-GCM) neste computador com uma chave que só existe nos seus dispositivos. O servidor guarda apenas dados cifrados e o e-mail da conta."
+        >
+          cifrado ponta a ponta
+        </Chip>
+      ),
+      links: 'none',
+      render: (): ReactNode =>
+        !status ? (
+          <Spinner className="size-4" />
+        ) : ready ? (
+          <AccountHome status={ready} />
+        ) : (
+          <div data-testid="account-tab" className="rounded-2xl border border-border bg-bg/30 p-4">
+            <AccountFlow />
+          </div>
+        )
+    },
+    devices: ready && {
+      icon: Laptop,
+      description: 'Onde a conta está conectada — renomear ou desconectar',
+      summary: devicesSummary(devices),
+      help: 'Cada chat roda num dispositivo (o host); os outros viram controle remoto enquanto ele está online.',
+      render: () => <DevicesList devices={devices} />
+    },
+    notifications: ready && {
+      icon: Smartphone,
+      description: 'Aprovações, perguntas e respostas prontas enquanto você está longe',
+      summary: !ready.push.available
+        ? 'indisponível neste servidor'
+        : ready.push.enabled
+          ? 'ligadas'
+          : { text: 'desligadas', changed: true },
+      help: 'O aviso vai cifrado de ponta a ponta para o app do celular (o servidor não lê o conteúdo). Vale para os chats que este computador executa.',
+      render: () => <PushNotify status={ready} />
+    },
+    security: ready && {
+      icon: KeyRound,
+      description: 'Senha de criptografia e chave de recuperação',
+      summary: ready.remember ? 'chave no chaveiro' : 'chave só na memória',
+      aside: (
+        <Chip
+          tip={
+            ready.remember
+              ? 'A chave de decifragem está guardada no chaveiro deste computador.'
+              : 'A chave de decifragem fica só na memória: o app pede a senha a cada abertura.'
+          }
+        >
+          {ready.remember ? 'chave no chaveiro' : 'chave só na memória'}
+        </Chip>
+      ),
+      render: () => <Security />
+    }
+  })!
+  return <SettingsPages root={root} />
 }

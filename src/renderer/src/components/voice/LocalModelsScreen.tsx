@@ -1,12 +1,12 @@
-// Configurações → Áudio → "Modelos locais" (sub-tela com "← Áudio", no padrão do "editar" das
-// Personas): TODA a configuração dos modelos que rodam no computador — CPU (catálogo do
+// Configurações → Áudio › "Modelos locais" (subpágina — o caminho e o "← Áudio" vêm do cabeçalho
+// da página, components/ui/pages): TODA a configuração dos modelos que rodam no computador — CPU (catálogo do
 // whisper.cpp/Vosk/Nemotron e do Kokoro com pesos e vozes: baixar, remover, progresso, estado em
 // disco, e a prontidão dos runtimes) e GPU (o Modo avançado inteiro: hardware, runtime, motores
 // "Voz (TTS)"/"Transcrição (STT)" com parâmetros e "Minhas vozes"). Instalados, os modelos aparecem
 // no seletor de Modelo da página principal (grupos "Local (CPU)" e "Local (GPU)"); escolher qual
-// usar fica lá. Aberta pelo botão ao lado do título "Áudio", pela busca ("kokoro", "gpu"…) e pelos
-// links "instale em Modelos locais" (`setSettingsOpen(true, 'audio:local')`).
-import { ArrowLeft, Check, TriangleAlert } from 'lucide-react'
+// usar fica lá. Aberta pela linha "Modelos locais" da página Áudio, pela busca ("kokoro", "gpu"…) e
+// pelos links "instale em Modelos locais" (`setSettingsOpen(true, 'audio/local')`).
+import { Check, TriangleAlert } from 'lucide-react'
 import type { VoiceModelInfo, VoiceRuntimeStatus } from '@shared/ipc'
 import type { SttSettings, TtsSettings } from '@shared/voice'
 import type { LocalModelAction } from '../../lib/voice/modelList'
@@ -26,8 +26,7 @@ export function LocalModelsScreen({
   modelError,
   runtime,
   onModelAction,
-  onDismissModelError,
-  onBack
+  onDismissModelError
 }: {
   stt: SttSettings
   tts: TtsSettings
@@ -39,7 +38,6 @@ export function LocalModelsScreen({
   runtime: VoiceRuntimeStatus | null
   onModelAction: (model: VoiceModelInfo, action: LocalModelAction['action']) => void
   onDismissModelError: () => void
-  onBack: () => void
 }): React.JSX.Element {
   const sttInstalled = models.filter((m) => m.kind === 'stt' && m.state === 'installed').length
   const ttsInstalled = models.some(
@@ -48,18 +46,6 @@ export function LocalModelsScreen({
   )
   return (
     <div className="space-y-5" data-testid="audio-local-models">
-      <div>
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="audio-local-back"
-          aria-label="Voltar para Áudio"
-          className="mb-3 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-fg"
-        >
-          <ArrowLeft className="size-3.5" /> Áudio
-        </button>
-      </div>
-
       <AudioSection
         title="No computador (CPU)"
         first

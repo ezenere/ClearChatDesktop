@@ -218,7 +218,7 @@ async function main(): Promise<void> {
         .catch(() => false))
     )
       await page.getByRole('button', { name: 'Abrir painel' }).click()
-    await page.getByTestId('right-panel').getByRole('tab', { name: 'Arquivos' }).click()
+    // o painel direito é só a árvore de arquivos (2026-12-04: sem abas)
     await page.getByTestId('files-entry').first().waitFor()
   }
 
@@ -281,7 +281,7 @@ async function main(): Promise<void> {
       const tip = page.getByRole('tooltip').filter({ hasText: 'Arquivo selecionado' })
       await tip.waitFor({ timeout: 3000 })
       assert.ok((await tip.innerText()).includes(LINE('README.md')), 'tooltip com o texto exato')
-      // painel de configurações fechado: a barra tem espaço e o chip mostra o nome
+      // painel fechado: a barra tem espaço e o chip mostra o nome
       await page
         .getByTestId('top-bar')
         .getByRole('button', { name: 'Fechar painel', exact: true })

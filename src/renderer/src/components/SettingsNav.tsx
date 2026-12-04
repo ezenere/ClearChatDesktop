@@ -16,9 +16,9 @@ import {
   type LucideIcon
 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { filterSettingsNav, type SettingsNavSub } from '../lib/settingsNav'
+import { filterSettingsNav } from '../lib/settingsNav'
 import { cn } from '../lib/format'
-import type { SettingsTab, SettingsTarget } from '../store'
+import type { SettingsTab } from '../store'
 import { useEscapeLayer } from './ui/escape'
 import { Tip } from './ui/Tooltip'
 
@@ -50,6 +50,22 @@ function useCompact(): boolean {
   )
 }
 
+/** O que a barra mostra (a busca de Configurações ou a das configurações do chat). */
+export interface NavView {
+  groups: {
+    group: { id: string; label: string }
+    matches: {
+      item: { id: string; label: string }
+      keyword?: string
+      /** A busca casou numa subpágina: clicar abre ela. */
+      sub?: { target: string; label: string }
+    }[]
+  }[]
+  best: { id: string } | null
+  bestSub: { target: string } | null
+  total: number
+}
+
 /**
  * Barra lateral de Configurações: busca "Procurar" + grupos de abas (ícone + rótulo). Os itens são
  * `button` dentro de um `nav` com `aria-current="page"` no ativo e nome acessível = rótulo (os testes e
@@ -59,13 +75,27 @@ function useCompact(): boolean {
 export function SettingsNav({
   tab,
   onSelect,
-  panelId
+  panelId,
+  filter = filterSettingsNav,
+  icons = ICONS,
+  navLabel = 'Seções das configurações',
+  searchLabel = 'Procurar nas configurações',
+  clearLabel = 'Limpar busca das configurações',
+  testPrefix = 'settings'
 }: {
-  tab: SettingsTab
-  /** Aba (ou sub-tela achada pela busca — ex.: 'audio:local'). */
-  onSelect: (t: SettingsTarget) => void
+  tab: string
+  /** Aba ou subpágina achada pela busca (ex.: 'audio/local'). */
+  onSelect: (target: string) => void
   /** id da área de conteúdo (`aria-controls`). */
   panelId: string
+  /** Itens e busca (padrão: as abas de Configurações). */
+  filter?: (query: string) => NavView
+  icons?: Record<string, LucideIcon>
+  navLabel?: string
+  searchLabel?: string
+  clearLabel?: string
+  /** Prefixo dos data-testid (`settings-search`, `config-search`…). */
+  testPrefix?: string
 }): React.JSX.Element {
   const compact = useCompact()
   const [query, setQuery] = useState('')
@@ -75,7 +105,7 @@ export function SettingsNav({
   const asideRef = useRef<HTMLElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const full = !compact || expanded
-  const { groups, best, bestSub, total } = useMemo(() => filterSettingsNav(query), [query])
+  const { groups, best, bestSub, total } = useMemo(() => filter(query), [filter, query])
 
   // Esc: 1º limpa a busca; no compacto, 2º recolhe a barra; depois fecha o modal (camada do Modal)
   useEscapeLayer(compact && expanded, () => setExpanded(false))
@@ -93,7 +123,7 @@ export function SettingsNav({
     return () => window.removeEventListener('mousedown', onDown)
   }, [compact, expanded])
 
-  const select = (id: SettingsTab, sub?: SettingsNavSub | null): void => {
+  const select = (id: string, sub?: { target: string } | null): void => {
     onSelect(sub?.target ?? id)
     if (compact && expanded) {
       setExpanded(false)
@@ -124,7 +154,7 @@ export function SettingsNav({
     <div className={cn('relative shrink-0', compact ? 'w-14' : 'w-[200px]')}>
       <aside
         ref={asideRef}
-        data-testid="settings-sidebar"
+        data-testid={`${testPrefix}-sidebar`}
         data-compact={compact || undefined}
         data-expanded={(compact && expanded) || undefined}
         className={cn(
@@ -153,14 +183,14 @@ export function SettingsNav({
                   }
                 }}
                 placeholder="Procurar"
-                aria-label="Procurar nas configurações"
-                data-testid="settings-search"
+                aria-label={searchLabel}
+                data-testid={`${testPrefix}-search`}
                 className="h-8 w-full rounded-lg border border-border bg-bg/60 pr-7 pl-8 text-[12.5px] text-fg outline-none placeholder:text-subtle focus:border-accent/50"
               />
               {query && (
                 <button
                   type="button"
-                  aria-label="Limpar busca das configurações"
+                  aria-label={clearLabel}
                   onClick={() => {
                     setQuery('')
                     inputRef.current?.focus()
@@ -176,7 +206,7 @@ export function SettingsNav({
               <button
                 type="button"
                 aria-label="Procurar"
-                data-testid="settings-search-toggle"
+                data-testid={`${testPrefix}-search-toggle`}
                 onClick={() => setExpanded(true)}
                 className="flex size-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg"
               >
@@ -188,14 +218,14 @@ export function SettingsNav({
 
         <nav
           ref={navRef}
-          aria-label="Seções das configurações"
-          data-testid="settings-nav"
+          aria-label={navLabel}
+          data-testid={`${testPrefix}-nav`}
           onKeyDown={onNavKey}
           className={cn('min-h-0 flex-1 overflow-y-auto pb-3', full ? 'px-2' : 'px-2.5')}
         >
           {total === 0 && (
             <p
-              data-testid="settings-search-empty"
+              data-testid={`${testPrefix}-search-empty`}
               className="px-2.5 py-3 text-xs leading-relaxed text-subtle"
             >
               Nenhuma configuração encontrada
@@ -212,7 +242,7 @@ export function SettingsNav({
               )}
               <div className={cn('space-y-px', !full && gi === 0 && 'pt-1')}>
                 {matches.map(({ item, keyword, sub }) => {
-                  const Icon = ICONS[item.id]
+                  const Icon = icons[item.id] ?? Search
                   const active = tab === item.id
                   const isBest = !!query && best?.id === item.id
                   const btn = (

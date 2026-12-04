@@ -51,6 +51,7 @@ import {
   type PickerRow
 } from '../../lib/modelPicker'
 import { useStore } from '../../store'
+import { ProviderQuota } from '../chat/QuotaChip'
 import { Popover } from './layers'
 import { Spinner } from './controls'
 import { Tip } from './Tooltip'
@@ -352,6 +353,8 @@ export function ModelPicker({
                   : r.total
                 : ''}
             </span>
+            {/* assinatura (Claude Code / Antigravity) funcionando: os anéis da cota, para referência */}
+            {!source && <ProviderQuota providerId={r.providerId} />}
             <span className="ml-auto flex shrink-0 items-center">
               {r.status === 'loading' || r.status === 'idle' ? (
                 <Spinner className="size-3" />

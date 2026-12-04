@@ -17,6 +17,13 @@
 import type { ElectronApplication, Locator, Page } from 'playwright'
 import { launchElectron } from './launch.ts'
 import {
+  chatConfigDialog,
+  closeChatConfig,
+  openChatConfig,
+  openSettings,
+  openSubpages
+} from './uiHelpers.ts'
+import {
   createWriteStream,
   existsSync,
   mkdirSync,
@@ -124,6 +131,8 @@ const CWD = join(BASE, 'cwd')
 const SHOTS = join(BASE, 'shots')
 const STOP_AFTER = process.argv[2] ?? ''
 const MODEL = process.env.E2E_MODEL || 'openai/gpt-4.1-nano'
+/** Outro modelo para personalizar a persona no Novo chat (o único campo dela na tela). */
+const OTHER_MODEL = process.env.E2E_OTHER_MODEL || 'openai/gpt-4.1-mini'
 const ALT_MODEL = process.env.E2E_ALT_MODEL || 'openai/gpt-4o-mini'
 // Modo texto (<tool_call> no content): GLM (z-ai/*) trata <tool_call> como token especial e vários
 // provedores upstream o engolem (content vazio) — use outro modelo nesse passo.
@@ -314,7 +323,9 @@ async function currentState(): Promise<{ chat: any; sid: string; msgs: any[] }> 
 }
 
 async function openPreview(): Promise<any> {
-  await page.getByRole('button', { name: 'Ver request' }).click()
+  // "Ver request" fica no cabeçalho do painel de arquivos (fecha as configurações do chat antes)
+  const aside = await ensureFiles()
+  await aside.getByRole('button', { name: 'Ver request' }).click()
   const dlg = page.getByRole('dialog')
   await dlg.getByText('POST', { exact: true }).waitFor({ timeout: 10_000 })
   await sleep(200)
@@ -331,28 +342,27 @@ async function closeModal(): Promise<void> {
   await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 5000 })
 }
 
-type PanelTab = 'Modelo' | 'Chat' | 'Tools' | 'Arquivos'
+/**
+ * Configurações do chat (modal; era o painel direito com abas) na página `path` — ex.: 'model',
+ * 'model/params', 'tools/sending', 'chat/compaction'. Devolve o diálogo.
+ */
+const config = (path: string): Promise<Locator> => openChatConfig(page, path)
 
-const panelTab = (tab: PanelTab): Locator =>
-  page.getByTestId('right-panel').getByRole('tab', { name: tab, exact: true })
-
-async function ensurePanel(tab: PanelTab): Promise<void> {
-  if (!(await panelTab(tab).count()))
-    await page.getByRole('button', { name: 'Abrir painel' }).click()
-  await panelTab(tab).click()
+/** Painel lateral (só arquivos) aberto; fecha antes as configurações do chat, se estiverem por cima. */
+async function ensureFiles(): Promise<Locator> {
+  if (await chatConfigDialog(page).isVisible()) await closeChatConfig(page)
+  const aside = page.getByTestId('right-panel')
+  if (!(await aside.isVisible()))
+    await page.getByRole('banner').getByRole('button', { name: 'Abrir painel' }).click()
+  await aside.waitFor()
+  return aside
 }
 
-/** Abre a seção recolhível `id` do painel/editor (CollapsibleSection), se estiver fechada. */
-async function expand(scope: Locator, id: string): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
-}
-
-/** Linha de uma persona na aba Personas das Configurações. */
+/** Linha de uma persona em Configurações › Personas (o nome é o botão `preset-open` da linha). */
 const presetRow = (name: string): Locator =>
-  page.getByTestId('preset-row').filter({ has: page.locator(`span:text-is("${name}")`) })
+  page
+    .getByTestId('preset-row')
+    .filter({ has: page.locator(`[data-testid="preset-open"]:text-is("${name}")`) })
 
 async function tooltipText(trigger: Locator): Promise<string> {
   await trigger.hover()
@@ -395,90 +405,99 @@ async function main(): Promise<void> {
     assert(providers.length === 1 && providers[0].baseUrl.includes('openrouter'), 'provider salvo')
   })
 
-  await step('novo chat (modelo, system prompt, diretório raiz) → Começar', async () => {
-    await pickModel(page.getByRole('combobox'), MODEL)
-    await page
-      .getByRole('combobox')
-      .getByText(MODEL)
-      .first()
-      .waitFor({ timeout: 5000 })
-      .catch(() => {})
-    const sp = page.getByPlaceholder('Instruções para o modelo (opcional)')
-    await sp.fill(
-      'Você é um assistente de testes. Seja muito conciso e use as ferramentas quando pedido.'
-    )
-    await page.getByRole('button', { name: /Alterar/ }).click()
-    await page.getByText(CWD.split('/').pop()!, { exact: false }).first().waitFor({ timeout: 5000 })
-    await shot('new-chat')
-    await page.getByRole('button', { name: 'Começar' }).click()
-    await composer().waitFor({ timeout: 15_000 })
-    await page.getByText('Pronto para conversar').waitFor()
-    await shot('empty-chat')
-    const { chat } = await currentState()
-    assert(chat.config.model === MODEL, `modelo ${chat.config.model}`)
-    assert(chat.config.cwd === CWD, `cwd ${chat.config.cwd}`)
-    assert(chat.config.systemPrompt.startsWith('Você é um assistente de testes'), 'system prompt')
-  })
+  await step(
+    'novo chat (modelo, diretório raiz) → Começar; system prompt nas configurações',
+    async () => {
+      await pickModel(page.getByRole('combobox'), MODEL)
+      await page
+        .getByRole('combobox')
+        .getByText(MODEL)
+        .first()
+        .waitFor({ timeout: 5000 })
+        .catch(() => {})
+      // o Novo chat só tem persona, modelo e pasta (2026-12-04)
+      assert(
+        (await page.getByPlaceholder('Instruções para o modelo (opcional)').count()) === 0,
+        'sem system prompt no Novo chat'
+      )
+      await page.getByRole('button', { name: /Alterar/ }).click()
+      await page
+        .getByText(CWD.split('/').pop()!, { exact: false })
+        .first()
+        .waitFor({ timeout: 5000 })
+      await shot('new-chat')
+      await page.getByRole('button', { name: 'Começar' }).click()
+      await composer().waitFor({ timeout: 15_000 })
+      // o system prompt do chat se ajusta nas configurações do chat › Modelo
+      const cfgModel = await config('model')
+      await cfgModel
+        .getByLabel('System prompt', { exact: true })
+        .fill(
+          'Você é um assistente de testes. Seja muito conciso e use as ferramentas quando pedido.'
+        )
+      await closeChatConfig(page)
+      await page.getByText('Pronto para conversar').waitFor()
+      await shot('empty-chat')
+      const { chat } = await currentState()
+      assert(chat.config.model === MODEL, `modelo ${chat.config.model}`)
+      assert(chat.config.cwd === CWD, `cwd ${chat.config.cwd}`)
+      assert(chat.config.systemPrompt.startsWith('Você é um assistente de testes'), 'system prompt')
+    }
+  )
 
   await step(
-    'painel: abas Modelo · Chat · Tools · Arquivos, Ver request de qualquer aba',
+    'configurações do chat: Modelo · Chat · Tools (modal com subpáginas), Arquivos no painel, Ver request',
     async () => {
-      const aside = page.getByTestId('right-panel')
-      await ensurePanel('Modelo')
-      // tudo recolhido por padrão (o modelo inclusive); abertas aqui, ficam lembradas no resto
-      for (const id of ['model', 'system-prompt', 'params', 'request']) await expand(aside, id)
-      await aside.getByRole('combobox').waitFor({ timeout: 5000 })
-      await aside.getByLabel('System prompt', { exact: true }).waitFor()
-      await aside.getByRole('switch', { name: 'Enviar temperature' }).waitFor()
-      await aside.getByRole('switch', { name: 'Token caching' }).waitFor()
-      await aside.getByTestId('model-info').getByText(/ctx/).waitFor({ timeout: 15_000 })
+      // Modelo: modelo e system prompt na página; parâmetros e request em subpáginas
+      const cfg = await config('model')
+      await cfg.getByRole('combobox').waitFor({ timeout: 5000 })
+      await cfg.getByLabel('System prompt', { exact: true }).waitFor()
+      await cfg.getByTestId('model-info').getByText(/ctx/).waitFor({ timeout: 15_000 })
       assert(
-        (await aside.getByRole('switch', { name: 'Enviar tools nativas' }).count()) === 0,
+        (await cfg.getByRole('switch', { name: 'Enviar tools nativas' }).count()) === 0,
         'Modelo sem tools'
       )
       await shot('tab-modelo')
-      await ensurePanel('Chat')
-      // o título é editado no cabeçalho do chat (não há mais campo na aba Chat)
-      assert((await aside.getByLabel('Título do chat').count()) === 0, 'sem título na aba')
+      await openSubpages(cfg, ['params'])
+      await cfg.getByRole('switch', { name: 'Enviar temperature' }).waitFor()
+      await cfg.getByTestId('page-back').click()
+      await openSubpages(cfg, ['request'])
+      await cfg.getByRole('switch', { name: 'Token caching' }).waitFor()
+      await config('chat')
+      // o título é editado no cabeçalho do chat (não há campo nas configurações do chat)
+      assert((await cfg.getByLabel('Título do chat').count()) === 0, 'sem título na aba')
       await page.getByTestId('chat-title').waitFor()
-      for (const t of [
-        'Persona',
-        'Contexto',
-        'Janela e compactação',
-        'Diretório raiz',
-        'Assinatura do app'
-      ])
-        await aside.locator('h3', { hasText: t }).waitFor({ timeout: 3000 })
-      for (const id of ['chat-persona', 'context', 'root']) await expand(aside, id)
-      await aside.getByTestId('chat-root').waitFor()
-      await aside.getByRole('switch', { name: 'Bloco de ambiente' }).waitFor()
-      await aside.getByRole('button', { name: 'Salvar como persona' }).waitFor()
+      for (const t of ['Persona', 'Contexto', 'Diretório raiz'])
+        await cfg.locator('h3', { hasText: t }).waitFor({ timeout: 3000 })
+      // Janela e compactação / Raiz e ambiente / Assinatura do app viraram subpáginas
+      for (const id of ['compaction', 'root', 'signature'])
+        await cfg.getByTestId(`page-link-${id}`).waitFor({ timeout: 3000 })
+      await cfg.getByTestId('chat-root').waitFor()
+      await cfg.getByRole('button', { name: 'Salvar como persona' }).waitFor()
       await shot('tab-chat')
-      await ensurePanel('Tools')
+      await openSubpages(cfg, ['root'])
+      await cfg.getByRole('switch', { name: 'Bloco de ambiente' }).waitFor()
+      // Tools: Envio e limites; Subagentes
       // (o antigo "Auto-aprovar tudo" saiu: aprovações agora são por modo/listas globais)
-      for (const id of ['tools-list', 'skills', 'tools-sending', 'subagents', 'limits'])
-        await expand(aside, id)
+      await config('tools/sending')
       for (const n of ['Enviar tools nativas', 'Texto das tools no system prompt'])
-        await aside.getByRole('switch', { name: n }).waitFor({ timeout: 3000 })
-      await aside.getByLabel('System prompt dos subagentes').waitFor()
-      await aside
+        await cfg.getByRole('switch', { name: n }).waitFor({ timeout: 3000 })
+      await cfg
         .getByRole('spinbutton', { name: 'Saída máxima por ferramenta (caracteres)' })
         .waitFor()
       await shot('tab-tools')
-      // "Ver request" no cabeçalho do painel: funciona de qualquer aba
+      await config('tools/subagents')
+      await cfg.getByLabel('System prompt dos subagentes').waitFor()
+      // "Ver request" no cabeçalho do painel de arquivos
       const { body } = await openPreview()
-      assert(body.model === MODEL && Array.isArray(body.tools), 'preview pela aba Tools')
+      assert(body.model === MODEL && Array.isArray(body.tools), 'preview')
       await closeModal()
-      await ensurePanel('Arquivos')
+      const aside = await ensureFiles()
       await aside.getByText('readme.txt').waitFor({ timeout: 5000 })
-      // a aba é lembrada (localStorage) ao fechar/reabrir o painel
-      await ensurePanel('Tools')
+      // fechar/reabrir o painel (a aba lembrada em localStorage saiu: o painel só tem arquivos)
       await page.getByRole('button', { name: 'Fechar painel' }).first().click()
       await page.getByRole('button', { name: 'Abrir painel' }).click()
-      assert((await panelTab('Tools').getAttribute('aria-selected')) === 'true', 'aba lembrada')
-      const stored = await page.evaluate(() => localStorage.getItem('clearchat.panelTab'))
-      assert(stored === 'tools', `localStorage ${stored}`)
-      await ensurePanel('Modelo')
+      await aside.getByText('readme.txt').waitFor({ timeout: 5000 })
     }
   )
 
@@ -496,11 +515,11 @@ async function main(): Promise<void> {
     // título do chat = primeira mensagem
     const { chat } = await currentState()
     assert(chat.title.startsWith('Use write_file'), `título ${chat.title}`)
-    // medidor de contexto: "Nk / Mk · P%" (janela do modelo via /models)
+    // medidor de contexto: só o anel; os números no aria-label (janela do modelo via /models)
     const meter = page.getByTestId('context-meter')
     await meter.waitFor({ timeout: 10_000 })
-    const mt = await meter.innerText()
-    assert(/\d.*\/.*\d.*%/.test(mt), `medidor: ${mt}`)
+    const mt = (await meter.getAttribute('aria-label')) ?? ''
+    assert(/\d.* de .*\d.*%/.test(mt), `medidor: ${mt}`)
     // card de tool mostra o tamanho aproximado do resultado
     await toolCards('Ler arquivo').first().getByTestId('tool-size').waitFor({ timeout: 5000 })
     await shot('write-read')
@@ -636,8 +655,7 @@ async function main(): Promise<void> {
       await shot('attach-lightbox')
       await page.keyboard.press('Escape')
       await lb.waitFor({ state: 'detached', timeout: 3000 })
-      // Ver request: base64 encurtado + nota
-      await ensurePanel('Chat')
+      // Ver request (cabeçalho do painel de arquivos): base64 encurtado + nota
       const { body, dlg } = await openPreview()
       const sent = body.messages.findLast((m: any) => m.role === 'user').content
       assert(
@@ -793,25 +811,26 @@ async function main(): Promise<void> {
     // conversa direta com o subagente: composer próprio
     await page.locator('textarea[placeholder="Mensagem ao subagente…"]').waitFor({ timeout: 5000 })
     await page.getByText('readme.txt').first().waitFor({ timeout: 5000 })
-    await page.getByText('Este subagente usa').waitFor({ timeout: 5000 })
     await sleep(500) // deixa as animações de entrada terminarem
     await shot('subsession')
+    // a nota do subagente fica no topo das configurações do chat
+    const cfg = await config('model')
+    await cfg.getByText('Este subagente usa').waitFor({ timeout: 5000 })
+    await closeChatConfig(page)
     await page.getByRole('button', { name: 'Voltar à principal' }).click()
     await composer().waitFor({ timeout: 5000 })
   })
 
   await step('editar modelo/system prompt/params no meio do chat → Ver request', async () => {
-    await ensurePanel('Modelo')
-    const aside = page.locator('aside')
-    await pickModel(aside.getByRole('combobox'), ALT_MODEL)
-    await expand(aside, 'system-prompt')
-    await expand(aside, 'params')
-    const sp = aside.getByLabel('System prompt', { exact: true })
+    const cfg = await config('model')
+    await pickModel(cfg.getByRole('combobox'), ALT_MODEL)
+    const sp = cfg.getByLabel('System prompt', { exact: true })
     await sp.click()
     await sp.press('End')
     await sp.pressSequentially(' [editado-e2e]')
-    await aside.getByRole('switch', { name: 'Enviar temperature' }).click()
-    const temp = aside.getByRole('spinbutton', { name: 'temperature', exact: true })
+    await openSubpages(cfg, ['params'])
+    await cfg.getByRole('switch', { name: 'Enviar temperature' }).click()
+    const temp = cfg.getByRole('spinbutton', { name: 'temperature', exact: true })
     await temp.fill('0.3')
     await shot('config-edited')
     const { body } = await openPreview()
@@ -822,23 +841,24 @@ async function main(): Promise<void> {
     assert(sys.includes('[editado-e2e]'), 'system editado no preview')
     await closeModal()
     // volta ao modelo barato e desliga temperature
-    await pickModel(aside.getByRole('combobox'), MODEL)
-    await aside.getByRole('switch', { name: 'Enviar temperature' }).click()
+    await config('model')
+    await pickModel(cfg.getByRole('combobox'), MODEL)
+    await openSubpages(cfg, ['params'])
+    await cfg.getByRole('switch', { name: 'Enviar temperature' }).click()
     const { body: b2 } = await openPreview()
     assert(b2.model === MODEL && b2.temperature === undefined, 'voltou')
     await closeModal()
   })
 
   await step('modo texto (tools nativas off + texto no prompt) roda tool', async () => {
-    const aside = page.locator('aside')
+    const cfg = chatConfigDialog(page)
     if (TEXT_MODEL !== MODEL) {
-      await ensurePanel('Modelo')
-      await pickModel(aside.getByRole('combobox'), TEXT_MODEL)
+      await config('model')
+      await pickModel(cfg.getByRole('combobox'), TEXT_MODEL)
     }
-    await ensurePanel('Tools')
-    await expand(aside, 'tools-sending')
-    await aside.getByRole('switch', { name: 'Enviar tools nativas' }).click()
-    await aside.getByRole('switch', { name: 'Texto das tools no system prompt' }).click()
+    await config('tools/sending')
+    await cfg.getByRole('switch', { name: 'Enviar tools nativas' }).click()
+    await cfg.getByRole('switch', { name: 'Texto das tools no system prompt' }).click()
     try {
       const { body } = await openPreview()
       assert(!('tools' in body), 'sem campo tools')
@@ -871,27 +891,25 @@ async function main(): Promise<void> {
       await shot('text-mode')
     } finally {
       // restaura mesmo se falhar (senão os passos seguintes herdam o modo texto)
-      await ensurePanel('Tools')
-      await expand(aside, 'tools-sending')
-      await aside.getByRole('switch', { name: 'Enviar tools nativas' }).click()
-      await aside.getByRole('switch', { name: 'Texto das tools no system prompt' }).click()
+      await config('tools/sending')
+      await cfg.getByRole('switch', { name: 'Enviar tools nativas' }).click()
+      await cfg.getByRole('switch', { name: 'Texto das tools no system prompt' }).click()
       if (TEXT_MODEL !== MODEL) {
-        await ensurePanel('Modelo')
-        await pickModel(aside.getByRole('combobox'), MODEL)
+        await config('model')
+        await pickModel(cfg.getByRole('combobox'), MODEL)
       }
+      await closeChatConfig(page)
     }
   })
 
   await step('assinatura do app none/cline nos headers do Ver request', async () => {
-    await ensurePanel('Chat')
-    const aside = page.locator('aside')
-    await expand(aside, 'signature')
-    const sel = aside.locator('section', { hasText: 'Assinatura do app' }).locator('button.field')
-    await sel.click()
-    await page
-      .locator('button', { hasText: /^Nenhuma/ })
-      .last()
-      .click()
+    // Configurações do chat › Chat › Assinatura do app (o "Ver request" fecha o modal)
+    const sign = async (option: RegExp): Promise<void> => {
+      const cfg = await config('chat/signature')
+      await cfg.locator('[data-collapse-id="signature"]').locator('button.field').click()
+      await page.locator('button', { hasText: option }).last().click()
+    }
+    await sign(/^Nenhuma/)
     let { headers } = await openPreview()
     assert(
       !('X-Title' in headers) && !('HTTP-Referer' in headers),
@@ -899,11 +917,7 @@ async function main(): Promise<void> {
     )
     assert(/…/.test(headers.Authorization) && !headers.Authorization.includes(KEY), 'key mascarada')
     await closeModal()
-    await sel.click()
-    await page
-      .locator('button', { hasText: /^Cline/ })
-      .last()
-      .click()
+    await sign(/^Cline/)
     ;({ headers } = await openPreview())
     assert(headers['X-Title'] === 'Cline', `cline: ${JSON.stringify(headers)}`)
     await shot('preview-cline')
@@ -911,8 +925,7 @@ async function main(): Promise<void> {
   })
 
   await step('Arquivos: raiz, navegação + Usar como raiz + preview + nova pasta', async () => {
-    await ensurePanel('Arquivos')
-    const aside = page.getByTestId('right-panel')
+    const aside = await ensureFiles()
     await aside.getByText('notes.txt').waitFor({ timeout: 5000 })
     // breadcrumb começa na raiz (confinado): nada acima dela
     const crumbs = await aside.locator('nav button').allInnerTexts()
@@ -952,8 +965,7 @@ async function main(): Promise<void> {
   })
 
   await step('configurações: editar provider', async () => {
-    await page.getByRole('button', { name: 'Configurações' }).first().click()
-    const dlg = page.getByRole('dialog')
+    const dlg = await openSettings(page, 'Provedores')
     await dlg.getByRole('button', { name: 'Editar' }).first().click()
     const name = dlg.locator('input.field').first()
     await name.fill('OpenRouter E2E')
@@ -975,7 +987,7 @@ async function main(): Promise<void> {
     'dois provedores: grupos, recolher, busca em ambos, modelo do grupo 2 → Ver request/pílula',
     async () => {
       // adiciona o provedor falso (local) e um quebrado (porta fechada) pela UI
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
       const dlg = page.getByRole('dialog')
       await dlg.getByRole('button', { name: 'Provedores', exact: true }).click()
       for (const [name, url, key] of [
@@ -999,8 +1011,8 @@ async function main(): Promise<void> {
       fakeId = ps.find((p) => p.name === 'Local Fake').id
       orId = ps.find((p) => p.name.startsWith('OpenRouter')).id
 
-      await ensurePanel('Modelo')
-      const aside = page.getByTestId('right-panel')
+      // seletor de modelo nas configurações do chat › Modelo ("Ver request" fecha o modal)
+      const aside = await config('model')
       assert(
         (await aside.getByText('Provedor', { exact: true }).count()) === 0,
         'sem seletor de provedor separado'
@@ -1086,6 +1098,7 @@ async function main(): Promise<void> {
       assert(hit.auth === `Bearer ${FAKE_KEY}`, 'key do provedor falso')
       assert(hit.body.model === MODEL && hit.body.stream === true, 'model/stream')
       // reabrir: o OpenRouter continua recolhido (lembrado) e o grupo da seleção aberto
+      await config('model')
       await aside.getByRole('combobox').click()
       await group('OpenRouter').waitFor()
       assert(
@@ -1203,9 +1216,9 @@ async function main(): Promise<void> {
   await step(
     'Novos chats: modelo padrão (par) · persona com provedor apagado → aviso · provedor apagado = não definido',
     async () => {
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
-      const dlg = page.getByRole('dialog')
-      await dlg.getByRole('button', { name: 'Novos chats', exact: true }).click()
+      const dlg = await openSettings(page, 'Novos chats')
+      const nav = (label: string): Promise<void> =>
+        dlg.getByTestId('settings-nav').getByRole('button', { name: label, exact: true }).click()
       assert((await dlg.getByText('Provedor padrão').count()) === 0, 'sem "Provedor padrão"')
       await dlg
         .getByRole('combobox')
@@ -1217,19 +1230,20 @@ async function main(): Promise<void> {
       assert((await read('settings.get', 'defaultProviderId')) === fakeId, 'defaultProviderId')
       assert((await read('settings.get', 'defaultModel')) === FAKE_MODEL, 'defaultModel')
       await shot('settings-default-model')
-      // persona com o modelo do provedor falso
-      await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
+      // persona com o modelo do provedor falso (Personas › Nova persona › Modelo)
+      await nav('Personas')
       await dlg.getByRole('button', { name: 'Nova persona' }).click()
       const ed = dlg.getByTestId('preset-editor')
       await ed.getByLabel('Nome da persona').fill('Fake persona')
-      await expand(ed, 'model')
-      await ed.getByText('padrão de “Novos chats”').waitFor()
-      await pickModel(ed.getByRole('combobox'), 'fake/other-2', 'Local Fake')
-      await ed.getByText('desta persona', { exact: true }).waitFor()
-      await ed.getByRole('button', { name: 'Criar persona' }).click()
-      // criar fica no editor (o rodapé some); volta à lista pelo "← Personas"
-      await ed.getByTestId('preset-editor-footer').waitFor({ state: 'detached', timeout: 5000 })
-      await ed.getByRole('button', { name: 'Personas', exact: true }).click()
+      await openSubpages(dlg, ['model'])
+      await dlg.getByText('padrão de “Novos chats”').waitFor()
+      await pickModel(dlg.getByRole('combobox'), 'fake/other-2', 'Local Fake')
+      await dlg.getByText('desta persona', { exact: true }).waitFor()
+      const footer = dlg.getByTestId('preset-editor-footer')
+      await footer.getByRole('button', { name: 'Criar persona' }).click()
+      // criar fica no editor (o rodapé some); volta à lista pelo caminho "Personas › …"
+      await footer.waitFor({ state: 'detached', timeout: 5000 })
+      await dlg.getByTestId('page-crumb').filter({ hasText: 'Personas' }).click()
       await presetRow('Fake persona').waitFor({ timeout: 5000 })
       const fp = (await read<any[]>('presets.list')).find((x) => x.name === 'Fake persona')
       assert(
@@ -1245,8 +1259,7 @@ async function main(): Promise<void> {
         .getByText('Local Fake')
         .waitFor({ timeout: 5000 })
       // apaga os provedores falso e quebrado
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
-      await dlg.getByRole('button', { name: 'Provedores', exact: true }).click()
+      await openSettings(page, 'Provedores')
       for (const name of ['Local Fake', 'Quebrado']) {
         const row = dlg
           .locator('div.group')
@@ -1256,7 +1269,7 @@ async function main(): Promise<void> {
         await row.getByRole('button', { name: 'Remover?' }).click()
         await row.waitFor({ state: 'detached', timeout: 5000 })
       }
-      await dlg.getByRole('button', { name: 'Novos chats', exact: true }).click()
+      await nav('Novos chats')
       await dlg
         .getByRole('combobox')
         .getByText(/Não definido/)
@@ -1270,8 +1283,7 @@ async function main(): Promise<void> {
       await page.getByRole('combobox').getByText('Escolha um modelo…').waitFor()
       await shot('preset-provider-missing')
       // limpa: apaga a persona e volta à "Padrão"
-      await page.getByRole('button', { name: 'Configurações' }).first().click()
-      await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
+      await openSettings(page, 'Personas')
       const row = presetRow('Fake persona')
       await row.hover()
       await row.getByRole('button', { name: 'Apagar' }).click()
@@ -1287,7 +1299,7 @@ async function main(): Promise<void> {
   )
 
   await step('editar (nova versão) / apagar mensagem, regenerar', async () => {
-    await ensurePanel('Modelo')
+    await ensureFiles()
     // editar a primeira mensagem do usuário = NOVA VERSÃO (a original continua salva) + o agente roda
     const firstUser = page.locator('div.group\\/msg').filter({ hasText: 'Use write_file' }).first()
     await firstUser.hover()
@@ -1344,14 +1356,18 @@ async function main(): Promise<void> {
   await step(
     'contexto: banner (janela pequena) → Compactar → divisor + resumo → Ver request',
     async () => {
-      await ensurePanel('Modelo')
-      const aside = page.locator('aside')
-      await page.getByTestId('context-meter').click() // abre a aba Chat e rola até Contexto
-      assert((await panelTab('Chat').getAttribute('aria-selected')) === 'true', 'aba Chat')
-      await expand(aside, 'compaction')
-      await aside.getByRole('switch', { name: 'Definir janela manualmente' }).click()
-      const win = aside.getByRole('spinbutton', { name: 'Janela de contexto (tokens)' })
+      // o medidor abre as configurações do chat em Chat (ou já em Janela e compactação)
+      await page.getByTestId('context-meter').click()
+      const cfg = chatConfigDialog(page)
+      await cfg
+        .locator('[data-testid="chat-config-content"][data-tab="chat"]')
+        .waitFor({ timeout: 5000 })
+      if (!(await cfg.locator('[data-page="compaction"]').count()))
+        await openSubpages(cfg, ['compaction'])
+      await cfg.getByRole('switch', { name: 'Definir janela manualmente' }).click()
+      const win = cfg.getByRole('spinbutton', { name: 'Janela de contexto (tokens)' })
       await win.fill('1000')
+      await closeChatConfig(page) // o banner fica no chat, atrás do modal
       const banner = page.getByTestId('compact-banner')
       await banner.waitFor({ timeout: 10_000 })
       const bt = await banner.innerText()
@@ -1380,8 +1396,9 @@ async function main(): Promise<void> {
       )
       assert(/role: "user"/.test(info) && /início do histórico/.test(info), `(i) resumo: ${info}`)
       assert((await banner.count()) === 0, 'banner some após compactar')
-      const mt = await page.getByTestId('context-meter').innerText()
-      assert(mt.trim().startsWith('~'), `medidor estimado: ${mt}`)
+      const meter = page.getByTestId('context-meter')
+      const mt = (await meter.getAttribute('aria-label')) ?? ''
+      assert((await meter.getAttribute('data-estimated')) === 'true', `medidor estimado: ${mt}`)
       await shot('compacted')
       // Ver request: system + resumo apenas
       const { body } = await openPreview()
@@ -1396,7 +1413,9 @@ async function main(): Promise<void> {
       assert((await page.getByTestId('compacted-old').count()) === 0, 'parte antiga recolhida')
       await page.getByTestId('compaction-divider').getByRole('button', { name: 'Mostrar' }).click()
       await page.getByTestId('compacted-old').waitFor({ timeout: 3000 })
-      await aside.getByRole('switch', { name: 'Definir janela manualmente' }).click()
+      const win2 = await config('chat/compaction')
+      await win2.getByRole('switch', { name: 'Definir janela manualmente' }).click()
+      await closeChatConfig(page)
       // conversa continua depois da compactação
       await sendMessage('Responda apenas: POS-COMPACTACAO')
       await waitIdle()
@@ -1405,9 +1424,11 @@ async function main(): Promise<void> {
   )
 
   await step('erro HTTP persistido ((i) "não é enviado à API")', async () => {
-    await ensurePanel('Modelo')
-    const aside = page.locator('aside')
-    await pickModel(aside.getByRole('combobox'), 'invalid-vendor/modelo-que-nao-existe')
+    await pickModel(
+      (await config('model')).getByRole('combobox'),
+      'invalid-vendor/modelo-que-nao-existe'
+    )
+    await closeChatConfig(page)
     await sendMessage('isto deve falhar')
     await waitIdle(30_000)
     const err = page.locator('div.group\\/msg', { has: page.locator('.text-danger') }).last()
@@ -1421,12 +1442,13 @@ async function main(): Promise<void> {
     assert(!JSON.stringify(body.messages).includes(msgs.at(-1).meta.error), 'erro fora da request')
     await closeModal()
     await shot('error-persisted')
-    await pickModel(aside.getByRole('combobox'), MODEL)
+    await pickModel((await config('model')).getByRole('combobox'), MODEL)
+    await closeChatConfig(page)
     await sleep(600)
   })
 
   await step('reinício: chats e mensagens persistem', async () => {
-    await ensurePanel('Chat') // a aba do painel sobrevive ao reinício
+    await ensureFiles() // o painel (só arquivos) sobrevive ao reinício
     const before = await currentState()
     await app.close()
     await launch()
@@ -1439,41 +1461,26 @@ async function main(): Promise<void> {
       after.msgs.length === before.msgs.length,
       `msgs ${before.msgs.length} → ${after.msgs.length}`
     )
-    assert((await panelTab('Chat').getAttribute('aria-selected')) === 'true', 'aba lembrada')
+    // (não há mais aba lembrada: o painel só tem arquivos)
+    await page.getByTestId('right-panel').waitFor({ timeout: 5000 })
     await shot('after-restart')
   })
 
-  await step('Novo chat → Nova pasta… vira o diretório raiz', async () => {
-    await page.getByRole('button', { name: 'Novo chat' }).first().click()
-    await page.getByRole('heading', { name: 'Novo chat' }).waitFor({ timeout: 10_000 })
-    await page.getByRole('button', { name: /Alterar/ }).click() // diálogo → pasta do e2e
-    await page.getByTestId('new-chat-root').getByText('cwd').waitFor({ timeout: 5000 })
-    await page.getByRole('button', { name: 'Nova pasta…' }).click()
-    await page.getByLabel('Nome da nova pasta').fill('projeto-ui')
-    await shot('new-folder')
-    await page.getByRole('button', { name: 'Criar', exact: true }).click()
-    await page
-      .getByTestId('new-chat-root')
-      .getByText(/projeto-ui/)
-      .waitFor({ timeout: 5000 })
-    assert(existsSync(join(CWD, 'projeto-ui')), 'pasta criada no disco')
-    await pickModel(page.getByRole('combobox'), MODEL)
-    await page.getByRole('button', { name: 'Começar' }).click()
-    await composer().waitFor({ timeout: 10_000 })
-    const chats = await read<any[]>('chats.list')
-    assert(
-      chats.some((c) => c.config.cwd === join(CWD, 'projeto-ui')),
-      'chat com raiz na pasta nova'
-    )
-    await ensurePanel('Arquivos')
-    await page
-      .getByTestId('right-panel')
-      .locator('nav button')
-      .first()
-      .getByText('projeto-ui')
-      .waitFor({ timeout: 5000 })
-    await shot('new-folder-chat')
-  })
+  await step(
+    'Novo chat: só "Alterar" na pasta (sem Nova pasta…, system prompt e assinatura)',
+    async () => {
+      await page.getByRole('button', { name: 'Novo chat' }).first().click()
+      await page.getByRole('heading', { name: 'Novo chat' }).waitFor({ timeout: 10_000 })
+      assert(
+        (await page.getByRole('button', { name: 'Nova pasta…' }).count()) === 0,
+        'sem Nova pasta…'
+      )
+      assert((await page.getByText('Assinatura do app').count()) === 0, 'sem assinatura do app')
+      await page.getByRole('button', { name: /Alterar/ }).click() // diálogo → pasta do e2e
+      await page.getByTestId('new-chat-root').getByText('cwd').waitFor({ timeout: 5000 })
+      await shot('new-chat-fields')
+    }
+  )
 
   let revisorId = ''
 
@@ -1494,10 +1501,8 @@ async function main(): Promise<void> {
     await page.getByRole('button', { name: /Alterar/ }).click() // diálogo → pasta do e2e
     await page.getByTestId('new-chat-root').getByText('cwd').waitFor({ timeout: 5000 })
     assert((await picker.getByText('Personalizado').count()) === 0, 'pasta não personaliza')
-    await pickModel(page.getByRole('combobox'), MODEL)
-    await page
-      .getByPlaceholder('Instruções para o modelo (opcional)')
-      .fill('Você é o revisor do e2e. Responda em uma linha.')
+    // personaliza trocando o modelo (o único campo da persona no Novo chat)
+    await pickModel(page.getByRole('combobox'), OTHER_MODEL)
     await picker.getByText('Personalizado').waitFor({ timeout: 3000 })
     await picker.getByText('a partir de Padrão').waitFor()
     await shot('preset-customized')
@@ -1524,42 +1529,41 @@ async function main(): Promise<void> {
     assert(p, 'persona salva')
     revisorId = p.id
     assert(p.icon === 'code' && p.description === 'Persona criada pelo e2e', 'ícone/descrição')
-    assert(p.config.model === MODEL, `modelo ${p.config.model}`)
-    assert(p.config.systemPrompt.startsWith('Você é o revisor do e2e'), 'system prompt')
+    assert(p.config.model === OTHER_MODEL, `modelo ${p.config.model}`)
     assert(!('cwd' in p.config), 'sem cwd')
     await shot('preset-saved')
   })
 
-  await step('persona: começar chat a partir dela + salvar do painel (aba Chat)', async () => {
+  await step('persona: começar chat a partir dela + salvar do modal do chat', async () => {
     await page.getByRole('button', { name: 'Começar' }).click()
     await composer().waitFor({ timeout: 10_000 })
     const chats = await read<any[]>('chats.list')
     const chat = chats.find((c) => c.config.presetId === revisorId)
     assert(chat, 'chat lembra a persona de origem')
-    assert(chat.config.systemPrompt.startsWith('Você é o revisor do e2e'), 'system do chat')
-    assert(chat.config.model === MODEL, 'modelo do chat')
-    await ensurePanel('Chat')
-    const aside = page.getByTestId('right-panel')
+    assert(chat.config.model === OTHER_MODEL, 'modelo do chat')
+    const aside = await config('chat')
     await aside.getByTestId('chat-preset').getByText('Revisor E2E').waitFor({ timeout: 5000 })
+    await closeChatConfig(page)
     // título editável no cabeçalho do chat (clique → campo)
     await page.getByTestId('chat-title').click()
     await page.getByLabel('Título do chat').fill('Chat da persona E2E')
     await page.getByLabel('Título do chat').press('Enter')
     await page.locator('nav').getByText('Chat da persona E2E').waitFor({ timeout: 5000 })
     // ajusta um parâmetro e salva o chat como outra persona, com o diretório raiz
-    await ensurePanel('Modelo')
-    await expand(aside, 'params')
+    await config('model/params')
     await aside.getByRole('switch', { name: 'Enviar temperature' }).click()
     await aside.getByRole('spinbutton', { name: 'temperature', exact: true }).fill('0.4')
-    await ensurePanel('Chat')
+    await config('chat')
     await aside.getByRole('button', { name: 'Salvar como persona' }).click()
-    const dlg = page.getByRole('dialog')
+    // o diálogo de salvar abre por cima das configurações do chat
+    const dlg = page.getByRole('dialog', { name: 'Salvar como persona' })
     await dlg.getByRole('radio', { name: 'Atualizar “Revisor E2E”' }).waitFor()
     await dlg.getByLabel('Nome da persona').fill('Do painel E2E')
     await dlg.getByRole('switch', { name: 'Incluir diretório raiz' }).click()
     await dlg.getByRole('button', { name: 'Salvar persona' }).click()
     await dlg.waitFor({ state: 'detached', timeout: 5000 })
     await aside.getByTestId('chat-preset').getByText('Do painel E2E').waitFor({ timeout: 5000 })
+    await closeChatConfig(page)
     const p = (await read<any[]>('presets.list')).find((x) => x.name === 'Do painel E2E')
     assert(p, 'persona do painel salva')
     assert(p.config.params.temperature === 0.4, `params ${JSON.stringify(p.config.params)}`)
@@ -1575,22 +1579,24 @@ async function main(): Promise<void> {
   })
 
   await step('persona: editar nas Configurações (Modelo + Tools)', async () => {
-    await page.getByRole('button', { name: 'Configurações' }).first().click()
-    const dlg = page.getByRole('dialog')
-    await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
+    const dlg = await openSettings(page, 'Personas')
     await presetRow('Padrão').waitFor({ timeout: 5000 })
-    await presetRow('Revisor E2E').getByRole('button', { name: 'Editar' }).click()
+    // a linha inteira abre a persona (o botão "Editar" saiu)
+    await presetRow('Revisor E2E').getByTestId('preset-open').click()
     const ed = dlg.getByTestId('preset-editor')
     await ed.getByLabel('Nome da persona').fill('Revisor E2E 2')
-    await expand(ed, 'system-prompt')
-    await ed.getByLabel('System prompt', { exact: true }).fill('System editado nas configurações.')
+    // ‹persona› › Modelo (o rascunho vale para todas as subpáginas)
+    await openSubpages(dlg, ['model'])
+    await dlg.getByLabel('System prompt', { exact: true }).fill('System editado nas configurações.')
     await shot('preset-editor')
-    await ed.getByRole('tab', { name: 'Tools' }).click()
-    await ed.getByRole('switch', { name: 'Terminal (shell)' }).first().click()
+    await dlg.getByTestId('page-back').click()
+    await openSubpages(dlg, ['tools', 'list'])
+    await dlg.getByRole('switch', { name: 'Terminal (shell)' }).first().click()
     await shot('preset-editor-tools')
-    await ed.getByRole('button', { name: 'Salvar persona' }).click()
-    await ed.getByTestId('preset-editor-footer').waitFor({ state: 'detached', timeout: 5000 })
-    await ed.getByRole('button', { name: 'Personas', exact: true }).click()
+    const footer = dlg.getByTestId('preset-editor-footer')
+    await footer.getByRole('button', { name: 'Salvar persona' }).click()
+    await footer.waitFor({ state: 'detached', timeout: 5000 })
+    await dlg.getByTestId('page-crumb').filter({ hasText: 'Personas' }).click()
     await presetRow('Revisor E2E 2').waitFor({ timeout: 5000 })
     const p = (await read<any[]>('presets.list')).find((x) => x.id === revisorId)
     assert(p.name === 'Revisor E2E 2', `nome ${p.name}`)
@@ -1614,15 +1620,14 @@ async function main(): Promise<void> {
     await page.getByRole('button', { name: 'Novo chat' }).first().click()
     const picker = page.getByTestId('preset-picker')
     await picker.getByText('Revisor E2E 2', { exact: true }).waitFor({ timeout: 5000 })
-    const sp = await page.getByPlaceholder('Instruções para o modelo (opcional)').inputValue()
-    assert(sp === 'System editado nas configurações.', `system no Novo chat: ${sp}`)
+    // o system prompt não aparece no Novo chat: confere o da persona padrão
+    const rev = (await read<any[]>('presets.list')).find((x) => x.id === revisorId)
+    assert(rev?.config.systemPrompt === 'System editado nas configurações.', 'system da persona')
     await shot('preset-default-new-chat')
   })
 
   await step('persona: apagar (padrão volta para "Padrão")', async () => {
-    await page.getByRole('button', { name: 'Configurações' }).first().click()
-    const dlg = page.getByRole('dialog')
-    await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
+    await openSettings(page, 'Personas')
     for (const name of ['Revisor E2E 2', 'Revisor E2E 2 (cópia)', 'Do painel E2E']) {
       const row = presetRow(name)
       await row.hover()
@@ -1644,8 +1649,9 @@ async function main(): Promise<void> {
     // o chat criado da persona apagada continua funcionando (presetId só informativo)
     await page.getByText('Chat da persona E2E').first().click()
     await composer().waitFor({ timeout: 10_000 })
-    await ensurePanel('Chat')
-    await page.getByTestId('chat-preset').getByText('(persona apagada)').waitFor({ timeout: 5000 })
+    const cfg = await config('chat')
+    await cfg.getByTestId('chat-preset').getByText('(persona apagada)').waitFor({ timeout: 5000 })
+    await closeChatConfig(page)
   })
 
   await step('indicador global de aprovação pendente (subagente pede bash)', async () => {
@@ -1719,19 +1725,22 @@ async function main(): Promise<void> {
     assert(!overflow, 'sem scroll horizontal')
     const comp = await composer().boundingBox()
     assert(comp && comp.width >= 300, `composer largo o bastante: ${comp?.width}`)
-    assert((await panelTab('Modelo').count()) === 0, 'painel recolhido')
-    // reabre como gaveta sobreposta (todas as abas cabem no cabeçalho); clicar fora fecha
+    const aside = page.getByTestId('right-panel')
+    assert((await aside.count()) === 0, 'painel recolhido')
+    // reabre como gaveta sobreposta (os botões do cabeçalho cabem); clicar fora fecha
     await page.getByRole('button', { name: 'Abrir painel' }).click()
-    await panelTab('Modelo').waitFor()
-    for (const t of ['Modelo', 'Chat', 'Tools', 'Arquivos'] as const) {
-      const box = await panelTab(t).boundingBox()
-      assert(box && box.x + box.width <= 900, `aba ${t} visível`)
+    await aside.waitFor()
+    for (const name of ['Ver request', 'Configurações do chat', 'Fechar painel']) {
+      const box = await aside.getByRole('button', { name, exact: true }).boundingBox()
+      assert(box && box.x + box.width <= 900, `${name} visível`)
     }
-    await ensurePanel('Modelo')
     await sleep(300)
     await shot('min-size-drawer')
-    // seletor de modelo na gaveta: cabe na janela
-    await page.getByTestId('right-panel').getByRole('combobox').click()
+    await page.mouse.click(300, 300)
+    await aside.waitFor({ state: 'detached', timeout: 3000 })
+    // seletor de modelo nas configurações do chat (⚙ da gaveta): cabe na janela
+    const cfg = await config('model')
+    await cfg.getByRole('combobox').click()
     const lb = page.getByRole('listbox', { name: 'Modelos' })
     await lb.locator('[role=option]').first().waitFor({ timeout: 10_000 })
     await sleep(200)
@@ -1740,8 +1749,11 @@ async function main(): Promise<void> {
     await shot('min-size-picker')
     await page.keyboard.press('Escape')
     await lb.waitFor({ state: 'detached', timeout: 3000 })
-    await page.mouse.click(300, 300)
-    await panelTab('Modelo').waitFor({ state: 'detached', timeout: 3000 })
+    await closeChatConfig(page)
+    if (await aside.count()) {
+      await page.mouse.click(300, 300)
+      await aside.waitFor({ state: 'detached', timeout: 3000 })
+    }
     // Novo chat em 900x600 (persona + campos sem scroll horizontal)
     await page.getByRole('button', { name: 'Novo chat' }).first().click()
     await page.getByTestId('preset-picker').waitFor()

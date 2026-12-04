@@ -19,7 +19,8 @@ export function AudioSection({
   testId,
   first,
   children,
-  className
+  className,
+  bare
 }: {
   title: ReactNode
   help?: ReactNode
@@ -32,7 +33,24 @@ export function AudioSection({
   first?: boolean
   children: ReactNode
   className?: string
+  /**
+   * Seção que é a página inteira (subpágina das Configurações): sem título nem (?) — o cabeçalho da
+   * página já os mostra (`help` vai para a página); os `info`/`aside` ficam numa linha à direita.
+   */
+  bare?: boolean
 }): React.JSX.Element {
+  if (bare)
+    return (
+      <section data-testid={testId} className={cn('space-y-3', className)}>
+        {(info || aside) && (
+          <div className="flex items-center justify-end gap-2">
+            {info}
+            {aside}
+          </div>
+        )}
+        {children}
+      </section>
+    )
   return (
     <section
       data-testid={testId}

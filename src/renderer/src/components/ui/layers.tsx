@@ -1,6 +1,7 @@
 import { X } from 'lucide-react'
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -24,7 +25,8 @@ export function Modal({
   width = 560,
   height,
   bodyClassName,
-  bare
+  bare,
+  testId
 }: {
   open: boolean
   onClose: () => void
@@ -38,8 +40,19 @@ export function Modal({
   bodyClassName?: string
   /** Corpo sem padding nem rolagem própria (o conteúdo monta o próprio layout — ex.: Configurações). */
   bare?: boolean
+  testId?: string
 }): React.JSX.Element | null {
   useEscapeLayer(open, onClose)
+  const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  // o foco entra no modal ao abrir (APG): sem isso ficava no botão de trás (ex.: menu do microfone
+  // → Configurações), com o tooltip dele aberto por cima e o 1º Esc indo para o tooltip. Um campo
+  // com autofoco lá dentro já pegou o foco (efeitos dos filhos rodam antes) e fica com ele.
+  useEffect(() => {
+    if (!open) return
+    const el = dialogRef.current
+    if (el && !el.contains(document.activeElement)) el.focus({ preventScroll: true })
+  }, [open])
   if (!open) return null
   return createPortal(
     <div
@@ -49,14 +62,20 @@ export function Modal({
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
-        className="flex max-h-[84vh] w-full animate-pop-in flex-col overflow-hidden rounded-2xl border border-border-strong/60 bg-surface shadow-modal"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        data-testid={testId}
+        className="flex max-h-[84vh] w-full animate-pop-in flex-col overflow-hidden rounded-2xl border border-border-strong/60 bg-surface shadow-modal outline-none"
         style={{ maxWidth: width, height }}
       >
         <div className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
           <div className="min-w-0 flex-1">
-            <h2 className="text-[15px] font-semibold tracking-tight">{title}</h2>
+            <h2 id={titleId} className="text-[15px] font-semibold tracking-tight">
+              {title}
+            </h2>
             {subtitle && <p className="mt-0.5 text-xs text-subtle">{subtitle}</p>}
           </div>
           <IconButton label="Fechar" shortcut="Esc" size="sm" onClick={onClose} className="-mr-1.5">
@@ -147,6 +166,9 @@ export function Popover({
     const onDown = (e: MouseEvent): void => {
       const t = e.target as Node
       if (ref.current?.contains(t) || anchor.current?.contains(t)) return
+      // clique num popover aberto de dentro deste (ex.: a lista do seletor de modelo no popover da
+      // pílula do modelo): ele cuida de si; este continua aberto
+      if (t instanceof Element && t.closest('[data-popover]')) return
       onClose()
     }
     window.addEventListener('mousedown', onDown)
@@ -158,6 +180,7 @@ export function Popover({
     <div
       ref={ref}
       style={style}
+      data-popover
       className={cn(
         'no-drag z-[60] flex animate-pop-in flex-col overflow-hidden rounded-xl border border-border-strong/70 bg-elevated shadow-popover',
         className

@@ -1,11 +1,18 @@
-// Largura do painel lateral do chat (abas Modelo · Chat · Tools · Memória · Voz · Arquivos):
-// redimensionável pelo divisor da borda esquerda (o mesmo do painel de arquivo — ui/Splitter) e
-// lembrada só neste dispositivo (localStorage `clearchat.panel.width`; nunca sincroniza — protocolo
-// §4.4). Sem React aqui (testado em e2e/unit.test.ts).
+// Largura do painel lateral do chat (2026-12-04: só a árvore de pastas — as configurações foram
+// para o modal): redimensionável pelo divisor da borda esquerda (o mesmo do painel de arquivo —
+// ui/Splitter) e lembrada só neste dispositivo (localStorage `clearchat.files.width`; nunca
+// sincroniza — protocolo §4.4). Sem React aqui (testado em e2e/unit.test.ts).
 
-export const PANEL_WIDTH_KEY = 'clearchat.panel.width'
-export const PANEL_DEFAULT_WIDTH = 384
-export const PANEL_MIN_WIDTH = 320
+/** Largura da barra de chats à esquerda (Sidebar) — o painel de arquivos nasce do mesmo tamanho. */
+export const SIDEBAR_WIDTH = 248
+
+/**
+ * Chave nova (era `clearchat.panel.width`, do painel com as abas de configuração, mais largo): a
+ * largura escolhida para aquele painel não vale para o de arquivos.
+ */
+export const PANEL_WIDTH_KEY = 'clearchat.files.width'
+export const PANEL_DEFAULT_WIDTH = SIDEBAR_WIDTH
+export const PANEL_MIN_WIDTH = 220
 export const PANEL_MAX_WIDTH = 720
 /** Gaveta sobreposta (janela estreita): no máximo esta fração da linha (= o `max-w-[85%]`). */
 export const PANEL_OVERLAY_MAX_FRACTION = 0.85

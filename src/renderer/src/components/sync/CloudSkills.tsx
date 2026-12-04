@@ -1,7 +1,7 @@
-// Skills no sync (opt-in, docs/SYNC_PROTOCOL.md §13): "Sincronizar" por skill local e a seção
-// "Skills na nuvem" (baixar sob pedido; baixadas passam a ser acompanhadas).
+// Skills no sync (opt-in, docs/SYNC_PROTOCOL.md §13): "Sincronizar" por skill local e a página
+// Configurações → Skills › Skills na nuvem (baixar sob pedido; baixadas passam a ser acompanhadas).
 import { CloudDownload, CloudOff, Cloud, Trash2 } from 'lucide-react'
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import type { CloudSkill } from '@shared/sync'
 import type { SkillInfo } from '@shared/skills'
 import { api } from '../../lib/api'
@@ -9,20 +9,7 @@ import { formatBytes } from '../../lib/format'
 import { useStore } from '../../store'
 import { Button, Switch } from '../ui/controls'
 import { Tip } from '../ui/Tooltip'
-
-interface SkillSyncState {
-  ready: boolean
-  tracked: Set<string>
-  cloud: CloudSkill[]
-  reload: () => Promise<void>
-}
-
-const Ctx = createContext<SkillSyncState>({
-  ready: false,
-  tracked: new Set(),
-  cloud: [],
-  reload: async () => {}
-})
+import { SkillSyncCtx, useSkillSync } from './skillSync'
 
 export function SkillSyncProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const ready = useStore((s) => s.sync?.phase === 'ready')
@@ -44,12 +31,12 @@ export function SkillSyncProvider({ children }: { children: React.ReactNode }): 
     void reload()
   }, [reload, tick])
   const value = useMemo(() => ({ ready, tracked, cloud, reload }), [ready, tracked, cloud, reload])
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+  return <SkillSyncCtx.Provider value={value}>{children}</SkillSyncCtx.Provider>
 }
 
 /** Interruptor "Sincronizar" de uma skill local (pasta de origem). */
 export function SkillSyncToggle({ skill }: { skill: SkillInfo }): React.JSX.Element | null {
-  const { ready, tracked, reload } = useContext(Ctx)
+  const { ready, tracked, reload } = useSkillSync()
   const run = useStore((s) => s.run)
   const [busy, setBusy] = useState(false)
   if (!ready || skill.error || skill.shadowedBy || skill.locationId === 'synced') return null
@@ -89,8 +76,9 @@ export function SkillSyncToggle({ skill }: { skill: SkillInfo }): React.JSX.Elem
   )
 }
 
+/** Conteúdo da página "Skills na nuvem" (o título e a ajuda vêm da página). */
 export function CloudSkillsSection(): React.JSX.Element | null {
-  const { ready, cloud, reload } = useContext(Ctx)
+  const { ready, cloud, reload } = useSkillSync()
   const run = useStore((s) => s.run)
   const toast = useStore((s) => s.toast)
   const [busy, setBusy] = useState<string | null>(null)
@@ -107,32 +95,30 @@ export function CloudSkillsSection(): React.JSX.Element | null {
     })
   }
   return (
-    <div
-      className="rounded-xl border border-border bg-surface/50 px-3.5 py-3"
-      data-testid="cloud-skills"
-    >
-      <div className="mb-2 flex items-center gap-2">
-        <Cloud className="size-3.5 text-accent-strong" />
-        <span className="text-[13px] font-medium">Skills na nuvem</span>
-        <span className="text-[11px] text-subtle">
-          só baixadas quando você pede · depois ficam atualizadas
-        </span>
-        {notHere.length > 1 && (
-          <Button size="sm" className="ml-auto" loading={busy === '*'} onClick={() => download()}>
+    <div className="space-y-3" data-testid="cloud-skills">
+      {notHere.length > 1 && (
+        <div className="flex justify-end">
+          <Button
+            size="sm"
+            icon={<CloudDownload className="size-3.5" />}
+            loading={busy === '*'}
+            onClick={() => download()}
+          >
             Baixar todas
           </Button>
-        )}
-      </div>
+        </div>
+      )}
       {!cloud.length ? (
-        <p className="text-[11.5px] text-faint">
-          Nenhuma skill sincronizada. Ligue “Sincronizar” numa skill acima para enviá-la.
+        <p className="rounded-xl border border-dashed border-border px-3 py-3 text-[12.5px] text-subtle">
+          Nenhuma skill sincronizada. Ligue “Sincronizar” numa skill de uma das pastas para
+          enviá-la.
         </p>
       ) : (
-        <div className="-mx-1 space-y-px">
+        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-elevated/40">
           {cloud.map((c) => (
             <div
               key={c.recordId}
-              className="group flex items-center gap-2 rounded-lg px-1.5 py-1.5 hover:bg-hover/40"
+              className="group flex items-center gap-2 px-3.5 py-2.5 hover:bg-hover/40"
               data-testid="cloud-skill"
               data-skill={c.name}
             >

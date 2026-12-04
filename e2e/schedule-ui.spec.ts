@@ -212,7 +212,7 @@ app.on('window-all-closed', () => app.quit())
   await step(
     'Configurações → Aprovações: item "Criar agendamento" (padrão Perguntar)',
     async () => {
-      await page.getByRole('button', { name: /^Configurações/ }).click()
+      await page.getByRole('button', { name: 'Configurações', exact: true }).click()
       const dlg = page.locator('[role="dialog"]')
       await dlg.getByRole('button', { name: 'Aprovações', exact: true }).click()
       const row = dlg.getByText('Criar agendamento', { exact: true })

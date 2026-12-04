@@ -3,13 +3,13 @@
 // `index.html?scenario=memory` numa janela Electron mínima e percorre:
 //   Configurações → Memórias (criar coleções em duas categorias, criar/editar/fixar/reordenar/
 //   apagar memórias, detalhe, links [[slug]], substitui/substituída; sem "memórias de chats");
-//   aba Memória do painel (selos da persona, ligar coleções, escrita, toggles, extrair agora,
-//   (i) com o índice exato e o estado "Nada de memória vai para a API"; sem "Memória do chat");
-//   editor de personas (seção sem extrair/atualizar); aba Tools (subagentes);
+//   configurações do chat › Memória (selos da persona, ligar coleções, escrita, toggles, extrair
+//   agora, (i) com o índice exato e o estado "Nada de memória vai para a API"; sem "Memória do
+//   chat"); editor de personas (página Memória sem extrair/índice); Tools › Subagentes;
 //   cards das tools de memória (chips → abre a memória; sem "Este chat") e card da extração;
-//   seções recolhíveis do painel (abrir/fechar com mouse e teclado, estado lembrado após recarregar,
-//   resumo "N alterado(s)" quando um parâmetro difere do padrão, JSON inválido mantém a seção aberta
-//   com o erro no cabeçalho, link que foca uma seção a abre).
+//   páginas das configurações do chat (nada recolhível; resumo "N alterado(s)" na linha quando um
+//   parâmetro difere do padrão; Enter na linha abre; JSON inválido com o erro no cabeçalho da
+//   página; link que leva a uma página); painel direito só de arquivos (largura pelo divisor).
 // Screenshots em $CLEARCHAT_E2E_DIR/shots (1280x820 e 900x600).
 //
 // Uso:
@@ -23,7 +23,13 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import assert from 'node:assert/strict'
-import { elementShot } from './uiHelpers.ts'
+import {
+  closeChatConfig,
+  elementShot,
+  openChatConfig,
+  openSettings,
+  openSubpages
+} from './uiHelpers.ts'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const BASE = resolve(process.env.CLEARCHAT_E2E_DIR || join(tmpdir(), 'clearchat-memory-ui-e2e'))
@@ -76,37 +82,22 @@ async function setSize(w: number, h: number): Promise<void> {
 const settings = (): ReturnType<Page['locator']> => page.locator('[role="dialog"]')
 const panel = (): ReturnType<Page['locator']> => page.getByTestId('right-panel')
 
-/** Abre a seção recolhível `id` (CollapsibleSection) dentro de `scope`, se estiver fechada. */
-async function expand(scope: ReturnType<Page['locator']>, id: string): Promise<void> {
-  const btn = scope.getByTestId(`collapse-${id}`)
-  await btn.scrollIntoViewIfNeeded()
-  if ((await btn.getAttribute('aria-expanded')) !== 'true') await btn.click()
-  await scope.locator(`[data-collapse-id="${id}"][data-open]`).waitFor()
+async function openChat(title: string): Promise<void> {
+  await page.getByTestId('chat-item').filter({ hasText: title }).first().click()
+  await page.getByTestId('chat-scroller').waitFor()
 }
 
-/** Esquece o aberto/fechado das seções (localStorage `clearchat.collapse.*`) e recarrega. */
-async function resetCollapse(): Promise<void> {
-  await page.evaluate(() => {
-    for (const k of Object.keys(localStorage))
-      if (k.startsWith('clearchat.collapse.')) localStorage.removeItem(k)
-  })
-  await page.reload()
-  await page.waitForLoadState('domcontentloaded')
-}
-
-async function openPanelTab(chat: string, tab: string): Promise<void> {
-  await page.getByTestId('chat-item').filter({ hasText: chat }).first().click()
-  if (
-    !(await panel()
-      .isVisible()
-      .catch(() => false))
-  )
-    await page.getByRole('button', { name: 'Abrir painel' }).click()
-  await panel().getByRole('tab', { name: tab }).click()
-}
+/** Resumo da linha `page-link-<id>` da página aberta (o que a seção recolhida mostrava). */
+const linkSummaryEl = (
+  scope: ReturnType<Page['locator']>,
+  id: string
+): ReturnType<Page['locator']> =>
+  scope.getByTestId(`page-link-${id}`).locator('xpath=..').getByTestId('page-link-summary')
+const linkSummary = (scope: ReturnType<Page['locator']>, id: string): Promise<string> =>
+  linkSummaryEl(scope, id).innerText()
 
 async function openSettingsMemory(): Promise<void> {
-  await page.getByRole('button', { name: /^Configurações/ }).click()
+  await page.getByRole('button', { name: 'Configurações', exact: true }).click()
   await settings().getByRole('button', { name: 'Memórias', exact: true }).click()
   await settings().getByTestId('memory-settings').waitFor()
 }
@@ -203,112 +194,124 @@ app.on('window-all-closed', () => app.quit())
     await shot('02-tool-busca')
   })
 
-  await step('painel: tudo recolhido por padrão em todas as abas', async () => {
-    await resetCollapse()
+  await step('configurações do chat: nada recolhível; o específico em subpáginas', async () => {
+    // (era "painel: tudo recolhido por padrão em todas as abas" — nas páginas as seções ficam
+    // abertas e o que era recolhido virou subpágina)
+    await openChat('Planejamento do TCC')
     const seen: string[] = []
-    for (const tab of ['Modelo', 'Chat', 'Tools', 'Memória', 'Voz']) {
-      await openPanelTab('Planejamento do TCC', tab)
-      const secs = panel().locator('[data-collapse-id]')
-      await secs.first().waitFor()
-      // nenhuma seção montada aberta, e nada fora de seção (todo bloco do corpo é recolhível)
-      assert.equal(await panel().locator('[data-collapse-id][data-open]').count(), 0, tab)
-      assert.equal(await panel().locator('section:not([data-collapse-id])').count(), 0, tab)
-      for (const id of await secs.evaluateAll((els) =>
-        els.map((e) => e.getAttribute('data-collapse-id') ?? '')
-      ))
-        seen.push(id)
+    const links: string[] = []
+    for (const tab of ['model', 'chat', 'tools', 'memory', 'voice']) {
+      const dlg = await openChatConfig(page, tab)
+      const content = dlg.locator(`[data-testid="chat-config-content"][data-tab="${tab}"]`)
+      await content.getByTestId('page-title').waitFor()
+      // toda seção montada é achatada (aberta) e não há cabeçalho de recolher
+      assert.equal(await content.locator('[data-collapse-id]:not([data-flat])').count(), 0, tab)
+      assert.equal(
+        await content.locator('[data-testid^="collapse-"][aria-expanded]').count(),
+        0,
+        tab
+      )
+      seen.push(
+        ...(await content
+          .locator('[data-collapse-id]')
+          .evaluateAll((els) => els.map((e) => e.getAttribute('data-collapse-id') ?? '')))
+      )
+      links.push(
+        ...(await content
+          .locator('[data-page-link]')
+          .evaluateAll((els) => els.map((e) => e.getAttribute('data-page-link') ?? '')))
+      )
     }
-    for (const id of ['model', 'chat-persona', 'context', 'tools-list', 'skills', 'memory'])
+    for (const id of ['model', 'system-prompt', 'chat-persona', 'memory', 'memory-collections'])
       assert.ok(seen.includes(id), `seção ${id}`)
-    return `${seen.length} seções fechadas`
+    for (const id of [
+      'params',
+      'request',
+      'compaction',
+      'list',
+      'skills',
+      'mcp',
+      'extraction',
+      'call'
+    ])
+      assert.ok(links.includes(id), `subpágina ${id}`)
+    await closeChatConfig(page)
+    return `${seen.length} seções abertas · ${links.length} subpáginas`
   })
 
-  await step('painel: seções recolhíveis (abrir/fechar, não lembra, resumo, erro)', async () => {
-    await resetCollapse()
-    await openPanelTab('Planejamento do TCC', 'Modelo')
-    const p = panel()
-    const head = (id: string): ReturnType<Page['locator']> => p.getByTestId(`collapse-${id}`)
-    // padrão: tudo fechado (modelo inclusive, com o modelo no resumo); abrir mostra o raciocínio
-    for (const id of ['model', 'system-prompt', 'params', 'request'])
-      assert.equal(await head(id).getAttribute('aria-expanded'), 'false', `${id} fechada`)
-    assert.equal(await p.getByLabel('System prompt', { exact: true }).count(), 0)
-    assert.equal(await p.getByTestId('effort-levels').count(), 0)
-    assert.match(
-      await p.locator('[data-collapse-id="model"]').getByTestId('collapse-summary').innerText(),
-      /claude-sonnet-4\.5/
-    )
-    await expand(p, 'model')
-    await p.getByTestId('effort-levels').waitFor()
-    await head('model').click()
-    // resumo do que difere do padrão: ligar max_tokens → "N alterado(s) · … max_tokens 4.096"
-    const sum = (id: string): ReturnType<Page['locator']> =>
-      p.locator(`[data-collapse-id="${id}"]`).getByTestId('collapse-summary')
-    const before = await sum('params').innerText()
-    await head('params').click()
-    assert.equal(await head('params').getAttribute('aria-expanded'), 'true')
-    await p.getByRole('switch', { name: 'Enviar max_tokens' }).click()
-    await head('params').click()
-    assert.match(await sum('params').innerText(), /alterados? · .*max_tokens 4\.096/)
-    assert.equal(await sum('params').getAttribute('data-changed'), 'true')
-    // teclado: Enter no cabeçalho abre/fecha
-    await head('params').focus()
-    await page.keyboard.press('Enter')
-    assert.equal(await head('params').getAttribute('aria-expanded'), 'true')
-    await p.getByRole('switch', { name: 'Enviar max_tokens' }).click()
-    await head('params').focus()
-    await page.keyboard.press('Space')
-    assert.equal(await head('params').getAttribute('aria-expanded'), 'false')
-    assert.equal(await sum('params').innerText(), before, 'max_tokens desligado → resumo volta')
-    // JSON inválido no body extra: não recolhe e mostra o erro no cabeçalho
-    await expand(p, 'request')
-    const body = p.getByRole('textbox', { name: 'Body extra (JSON)' })
-    await body.fill('{ "provider": ')
-    const err = p.locator('[data-collapse-id="request"]').getByTestId('collapse-error')
-    await err.waitFor()
-    assert.match(await err.innerText(), /JSON inválido/)
-    await head('request').click()
-    assert.equal(await head('request').getAttribute('aria-expanded'), 'true', 'não recolhe')
-    await shot('00-colapso-json-invalido')
-    await body.fill('')
-    await err.waitFor({ state: 'detached' })
-    await head('request').click()
-    assert.equal(await head('request').getAttribute('aria-expanded'), 'false')
-    // sempre começa recolhida: abrir vale só na aba montada — trocar de aba ou recarregar recolhe
-    await expand(p, 'system-prompt')
-    await p.getByLabel('System prompt', { exact: true }).waitFor()
-    await panel().getByRole('tab', { name: 'Chat' }).click()
-    await panel().getByRole('tab', { name: 'Modelo' }).click()
-    assert.equal(await head('system-prompt').getAttribute('aria-expanded'), 'false', 'aba de novo')
-    await expand(p, 'system-prompt')
-    await page.reload()
-    await page.waitForLoadState('domcontentloaded')
-    await openPanelTab('Planejamento do TCC', 'Modelo')
-    assert.equal(await head('system-prompt').getAttribute('aria-expanded'), 'false', 'recarregou')
-    assert.equal(
-      await page.evaluate(() =>
-        Object.keys(localStorage).some((k) => k.startsWith('clearchat.collapse.'))
-      ),
-      false,
-      'nada lembrado'
-    )
-    // link que foca uma seção a abre (Aprovações → "escolha um modelo na seção Smart-Approve")
-    await panel().getByRole('tab', { name: 'Tools' }).click()
-    assert.equal(await head('smart-approve').getAttribute('aria-expanded'), 'false')
-    await expand(p, 'approvals')
-    await p.getByTestId('smart-needs-model').click()
-    await p.locator('[data-collapse-id="smart-approve"][data-open]').waitFor()
-    await p.getByTestId('smart-approve-model').waitFor()
-    await shot('00-colapso-tools')
-    await head('smart-approve').click()
-    await head('approvals').click()
-  })
+  await step(
+    'configurações do chat: subpáginas (resumo na linha, teclado, erro, link que leva à página)',
+    async () => {
+      await openChat('Planejamento do TCC')
+      const dlg = await openChatConfig(page, 'model')
+      const content = dlg.getByTestId('chat-config-content')
+      const atRoot = (tab: string): Promise<void> =>
+        dlg
+          .locator(`[data-testid="chat-config-content"][data-tab="${tab}"]:not([data-path])`)
+          .waitFor()
+      // a página Modelo mostra o modelo com o raciocínio e o system prompt direto (sem abrir nada)
+      await content.getByTestId('effort-levels').waitFor()
+      await content.getByLabel('System prompt', { exact: true }).waitFor()
+      // resumo do que difere do padrão na linha: ligar max_tokens → "N alterado(s) · … max_tokens 4.096"
+      const before = await linkSummary(dlg, 'params')
+      await openSubpages(dlg, ['params'])
+      await content.getByRole('switch', { name: 'Enviar max_tokens' }).click()
+      await dlg.getByTestId('page-back').click()
+      await atRoot('model')
+      assert.match(await linkSummary(dlg, 'params'), /alterados? · .*max_tokens 4\.096/)
+      assert.equal(await linkSummaryEl(dlg, 'params').getAttribute('data-changed'), 'true')
+      // teclado: Enter na linha abre a subpágina
+      await dlg.getByTestId('page-link-params').focus()
+      await page.keyboard.press('Enter')
+      await dlg.locator('[data-page="params"]').waitFor()
+      await content.getByRole('switch', { name: 'Enviar max_tokens' }).click()
+      await dlg.getByTestId('page-back').click()
+      await atRoot('model')
+      assert.equal(await linkSummary(dlg, 'params'), before, 'max_tokens desligado → resumo volta')
+      // JSON inválido no body extra: o erro aparece no cabeçalho da página
+      await openSubpages(dlg, ['request'])
+      const body = content.getByRole('textbox', { name: 'Body extra (JSON)' })
+      await body.fill('{ "provider": ')
+      const err = dlg.getByTestId('page-header-slot').getByTestId('collapse-error')
+      await err.waitFor()
+      assert.match(await err.innerText(), /JSON inválido|inválido/)
+      await shot('00-colapso-json-invalido')
+      await body.fill('')
+      await err.waitFor({ state: 'detached' })
+      // nada lembrado no localStorage (o antigo aberto/fechado das seções)
+      assert.equal(
+        await page.evaluate(() =>
+          Object.keys(localStorage).some((k) => k.startsWith('clearchat.collapse.'))
+        ),
+        false,
+        'nada lembrado'
+      )
+      // link que leva a uma página (Aprovações → "escolha um modelo" → Tools › Smart-Approve)
+      await openChatConfig(page, 'tools/approvals')
+      await content.getByTestId('smart-needs-model').click()
+      await dlg
+        .locator('[data-testid="chat-config-content"][data-tab="tools"][data-path="smart"]')
+        .waitFor()
+      await content.getByTestId('smart-approve-model').waitFor()
+      await shot('00-colapso-tools')
+      await closeChatConfig(page)
+    }
+  )
 
-  await step('título no cabeçalho (renomear) e aba Chat sem título/raiz duplicados', async () => {
-    await openPanelTab('Planejamento do TCC', 'Chat')
-    const p = panel()
-    // a aba Chat não tem mais o campo de título nem "Alterar…" da raiz
-    assert.equal(await p.getByLabel('Título do chat').count(), 0)
-    assert.equal(await p.getByRole('button', { name: 'Alterar…' }).count(), 0)
+  await step('título no cabeçalho (renomear) e página Chat sem campo de título', async () => {
+    await openChat('Planejamento do TCC')
+    const dlg = await openChatConfig(page, 'chat')
+    const content = dlg.getByTestId('chat-config-content')
+    // a página Chat não tem o campo de título (o título é renomeado no cabeçalho do chat)
+    assert.equal(await content.getByLabel('Título do chat').count(), 0)
+    // raiz: caminho + "Ver arquivos" (o painel direito é só de arquivos) e as opções numa subpágina
+    await content.getByTestId('chat-root').waitFor()
+    await content.getByTestId('chat-root').getByRole('button', { name: 'Ver arquivos' }).waitFor()
+    await openSubpages(dlg, ['root'])
+    await content.getByRole('switch', { name: 'Confinar ferramentas à raiz' }).waitFor()
+    await dlg.getByTestId('page-back').click()
+    await shot('00-aba-chat')
+    await closeChatConfig(page)
     // título: clique no cabeçalho → campo; Esc cancela, Enter salva
     const title = page.getByTestId('chat-title')
     await title.click()
@@ -324,48 +327,15 @@ app.on('window-all-closed', () => app.quit())
     await title.click()
     await input.fill('Planejamento do TCC')
     await input.press('Enter')
-    // raiz: só leitura + link para a aba Arquivos
-    await expand(p, 'root')
-    await p.getByTestId('chat-root').waitFor()
-    await p.getByRole('switch', { name: 'Confinar ferramentas à raiz' }).waitFor()
-    await shot('00-aba-chat')
-    await p
-      .getByTestId('chat-root')
-      .getByRole('button', { name: /Alterar em Arquivos/ })
-      .click()
-    assert.equal(
-      await p.getByRole('tab', { name: 'Arquivos' }).getAttribute('aria-selected'),
-      'true'
-    )
-    await p.getByRole('tab', { name: 'Chat' }).click()
-    await p.getByTestId('collapse-root').click()
+    await page.getByTestId('chat-item').filter({ hasText: 'Planejamento do TCC' }).waitFor()
   })
 
-  await step('aba Memória: herança da persona', async () => {
-    if (
-      !(await panel()
-        .isVisible()
-        .catch(() => false))
-    )
-      await page.getByRole('button', { name: 'Abrir painel' }).click()
-    await panel().getByRole('tab', { name: 'Memória' }).click()
-    const p = panel().getByTestId('memory-panel')
+  await step('Memória (configurações do chat): herança da persona', async () => {
+    const dlg = await openChatConfig(page, 'memory')
+    const p = dlg.getByTestId('memory-panel')
     await p.waitFor()
-    // tudo recolhido por padrão, com resumo (a seção Memória inclusive)
-    assert.match(
-      await p.locator('[data-collapse-id="memory"]').getByTestId('collapse-summary').innerText(),
-      /^ligada · \d+ coleç(ão|ões)$/
-    )
-    await expand(p, 'memory')
-    assert.match(
-      await p
-        .locator('[data-collapse-id="memory-collections"]')
-        .getByTestId('collapse-summary')
-        .innerText(),
-      /ativas? · \d\/5 categorias/
-    )
-    await expand(p, 'memory-collections')
-    await expand(p, 'memory-snapshot')
+    // (os resumos das seções recolhidas sumiram: a página Memória mostra a memória e as coleções)
+    await p.locator('[data-collapse-id="memory-collections"]').waitFor()
     assert.equal(
       await p
         .getByTestId('memory-col-col-tcc')
@@ -396,15 +366,22 @@ app.on('window-all-closed', () => app.quit())
     assert.equal(await p.getByRole('switch', { name: 'Memória do chat' }).count(), 0)
     assert.equal(await p.getByTestId('chat-memory-link').count(), 0)
     assert.doesNotMatch(await p.innerText(), /Memória do chat|Este chat/)
-    await p
+    await shot('03-painel-memoria')
+    // índice da sessão: subpágina
+    await openSubpages(dlg, ['index'])
+    await dlg
       .getByTestId('memory-snapshot')
       .getByText(/congelado desde/)
       .waitFor({ timeout: 5000 })
-    await shot('03-painel-memoria')
+    await dlg.getByTestId('page-back').click()
+    await dlg
+      .locator('[data-testid="chat-config-content"][data-tab="memory"]:not([data-path])')
+      .waitFor()
   })
 
-  await step('aba Memória: ligar coleção, escrita, toggles', async () => {
-    const p = panel().getByTestId('memory-panel')
+  await step('Memória: ligar coleção, escrita, toggles', async () => {
+    const dlg = await openChatConfig(page, 'memory')
+    const p = dlg.getByTestId('memory-panel')
     await p.getByTestId('memory-col-col-clearchat').click()
     assert.equal(
       await p.getByTestId('memory-col-col-clearchat').getAttribute('data-checked'),
@@ -431,10 +408,6 @@ app.on('window-all-closed', () => app.quit())
     )
     // desligar a coleção de escrita limpa a escrita da categoria
     await p.getByTestId('memory-col-col-clearchat').click()
-    assert.equal(
-      (await p.getByTestId('memory-write-mark').filter({ visible: true }).count()) >= 0,
-      true
-    )
     assert.match(
       await p.getByRole('button', { name: 'Coleção de escrita: Áreas' }).innerText(),
       /Nenhuma/
@@ -449,8 +422,7 @@ app.on('window-all-closed', () => app.quit())
     await p.getByRole('switch', { name: 'Categoria Tópicos' }).click()
     assert.equal(await p.getByTestId('memory-col-col-topics').count(), 0)
     await p.getByRole('switch', { name: 'Categoria Tópicos' }).click()
-    // toggles
-    await expand(p, 'memory-subagents')
+    // toggles (a seção Subagentes fica na própria página Memória)
     await p.getByRole('switch', { name: 'Memória nos subagentes (só busca/leitura)' }).click()
     assert.equal(
       await p
@@ -461,13 +433,13 @@ app.on('window-all-closed', () => app.quit())
     await shot('04-painel-escrita')
   })
 
-  await step('aba Memória: (i) com o índice exato', async () => {
-    const p = panel().getByTestId('memory-panel')
+  await step('Memória: (i) com o índice exato', async () => {
+    const dlg = await openChatConfig(page, 'memory')
     await page.waitForTimeout(700) // preview depois do flush da config
+    // a seção Memória não tem título na página: o (i) fica no cabeçalho da página
     const info = await infoText(
-      p
-        .locator('section')
-        .first()
+      dlg
+        .getByTestId('page-header-slot')
         .getByRole('button', { name: 'O que é enviado para a API', exact: true })
     )
     assert.match(info, /Índice exato/)
@@ -478,10 +450,10 @@ app.on('window-all-closed', () => app.quit())
     await page.mouse.move(10, 10)
   })
 
-  await step('aba Memória: extrair agora', async () => {
-    const p = panel().getByTestId('memory-panel')
+  await step('Memória › Extração: extrair agora', async () => {
+    const dlg = await openChatConfig(page, 'memory/extraction')
+    const p = dlg.getByTestId('memory-panel')
     const before = await page.getByTestId('memory-extraction-card').count()
-    await expand(p, 'memory-extraction')
     const btn = p.getByTestId('memory-extract-now')
     await btn.scrollIntoViewIfNeeded()
     await btn.click()
@@ -493,142 +465,175 @@ app.on('window-all-closed', () => app.quit())
       before
     )
     await shot('07-extraido')
+    await dlg.getByTestId('page-back').click()
   })
 
-  await step('aba Memória: desligada → nada vai para a API', async () => {
-    const p = panel().getByTestId('memory-panel')
-    await expand(p, 'memory')
-    await p.locator('section').first().scrollIntoViewIfNeeded()
+  await step('Memória: desligada → nada vai para a API', async () => {
+    const dlg = await openChatConfig(page, 'memory')
+    const p = dlg.getByTestId('memory-panel')
     await p.getByRole('switch', { name: 'Memória neste chat' }).click()
     assert.equal(await p.getByTestId('memory-status').getAttribute('data-active'), 'false')
     assert.match(await p.getByTestId('memory-status').innerText(), /Nada de memória vai para a API/)
     await page.waitForTimeout(700)
     const info = await infoText(
-      p
-        .locator('section')
-        .first()
+      dlg
+        .getByTestId('page-header-slot')
         .getByRole('button', { name: 'O que é enviado para a API', exact: true })
     )
     assert.match(info, /Nada de memória vai para a API/)
     await page.mouse.move(10, 10)
-    assert.ok(await p.getByTestId('memory-extract-now').isDisabled())
     await shot('08-painel-desligada')
+    // "Extrair agora" (subpágina Extração) fica desabilitado
+    await openSubpages(dlg, ['extraction'])
+    assert.ok(await p.getByTestId('memory-extract-now').isDisabled())
+    await dlg.getByTestId('page-back').click()
     await p.getByRole('switch', { name: 'Memória neste chat' }).click()
+    assert.equal(await p.getByTestId('memory-status').getAttribute('data-active'), 'true')
   })
 
-  await step('aba Tools: indicador de memória para subagentes', async () => {
-    await panel().getByRole('tab', { name: 'Tools' }).click()
-    await expand(panel(), 'subagents')
-    const line = panel().getByTestId('subagent-memory')
+  await step('Tools › Subagentes: indicador de memória para subagentes', async () => {
+    const dlg = await openChatConfig(page, 'tools/subagents')
+    const line = dlg.getByTestId('subagent-memory')
     await line.scrollIntoViewIfNeeded()
     assert.match(await line.innerText(), /Memória para subagentes: ligada/)
     await shot('09-tools-subagentes')
     await line.getByRole('button', { name: /Memória/ }).click()
-    await panel().getByTestId('memory-panel').waitFor()
-    // o link foca a seção Subagentes da aba Memória (aberta)
-    await panel().locator('[data-collapse-id="memory-subagents"][data-open]').waitFor()
+    // o link leva à página Memória (onde fica a seção Subagentes)
+    await dlg.locator('[data-testid="chat-config-content"][data-tab="memory"]').waitFor()
+    await dlg.getByTestId('memory-panel').waitFor()
+    await dlg.locator('[data-collapse-id="memory-subagents"]').waitFor()
   })
 
-  await step('aba Tools: Skills recolhível com resumo', async () => {
-    await panel().getByRole('tab', { name: 'Tools' }).click()
-    const p = panel()
-    const head = p.getByTestId('collapse-skills')
-    if ((await head.getAttribute('aria-expanded')) === 'true') await head.click()
-    assert.equal(await p.getByTestId('skills-panel').count(), 0, 'fechada: conteúdo desmontado')
-    const sum = p.locator('[data-collapse-id="skills"]').getByTestId('collapse-summary')
-    assert.match(await sum.innerText(), /^(desligadas|ligadas · .+)$/)
-    await elementShot(
-      page,
-      p.locator('[data-collapse-id="skills"]'),
-      join(SHOTS, '09b-skills-fechada.png')
+  await step(
+    'Tools › Skills: resumo na linha; o link dos subagentes leva aos ajustes',
+    async () => {
+      const dlg = await openChatConfig(page, 'tools')
+      const content = dlg.getByTestId('chat-config-content')
+      // (era a seção recolhível "Skills" com resumo: agora a linha da página Tools)
+      assert.equal(
+        await content.getByTestId('skills-panel').count(),
+        0,
+        'na página Tools, só a linha'
+      )
+      assert.match(await linkSummary(dlg, 'skills'), /^(desligadas|ligadas · .+)$/)
+      await elementShot(
+        page,
+        dlg.getByTestId('page-link-skills').locator('xpath=..'),
+        join(SHOTS, '09b-skills-fechada.png')
+      )
+      // teclado: Enter na linha abre a página
+      await dlg.getByTestId('page-link-skills').focus()
+      await page.keyboard.press('Enter')
+      await content.getByTestId('skills-panel').waitFor()
+      await dlg.getByTestId('page-back').click()
+      await content.getByTestId('skills-panel').waitFor({ state: 'detached' })
+      // o link "Skills" dos subagentes leva a "Ajustes das skills"
+      await openSubpages(dlg, ['subagents'])
+      await content
+        .getByTestId('subagent-skills')
+        .getByRole('button', { name: /Skills/ })
+        .click()
+      await dlg
+        .locator(
+          '[data-testid="chat-config-content"][data-tab="tools"][data-path="skills/settings"]'
+        )
+        .waitFor()
+      await content.getByRole('switch', { name: 'Skills nos subagentes' }).waitFor()
+      await closeChatConfig(page)
+    }
+  )
+
+  await step('painel direito só de arquivos; configurações do chat com as 6 partes', async () => {
+    // (era "painel: abas só com ícone" — as abas saíram do painel: Modelo/Chat/Tools/Memória/Voz
+    // são a barra lateral do modal, com rótulo)
+    await openChat('Planejamento do TCC')
+    if (
+      !(await panel()
+        .isVisible()
+        .catch(() => false))
     )
-    // teclado: Enter abre, Espaço fecha
-    await head.focus()
-    await page.keyboard.press('Enter')
-    await p.getByTestId('skills-panel').waitFor()
-    assert.equal(await head.getAttribute('aria-expanded'), 'true')
-    await page.keyboard.press('Space')
-    await p.getByTestId('skills-panel').waitFor({ state: 'detached' })
-    // o link "Skills" dos subagentes abre a seção e a sub "Ajustes das skills"
-    await expand(p, 'subagents')
-    await p
-      .getByTestId('subagent-skills')
-      .getByRole('button', { name: /Skills/ })
-      .click()
-    await p.locator('[data-collapse-id="skills"][data-open]').waitFor()
-    await p.locator('[data-collapse-id="skills-details"][data-open]').waitFor()
-    await p.getByRole('switch', { name: 'Skills nos subagentes' }).waitFor()
-    await head.click()
-    await p.getByTestId('collapse-subagents').click()
-  })
-
-  await step('painel: abas só com ícone (rótulo da selecionada; o hover troca)', async () => {
+      await page.getByRole('button', { name: 'Abrir painel' }).click()
     const p = panel()
-    await p.getByRole('tab', { name: 'Memória' }).click()
-    const tabs = p.getByRole('tab')
-    assert.equal(await tabs.count(), 6)
-    // nome acessível = rótulo, mesmo sem o texto à vista
-    for (const name of ['Modelo', 'Chat', 'Tools', 'Memória', 'Voz', 'Arquivos'])
-      assert.equal(await p.getByRole('tab', { name, exact: true }).count(), 1, name)
-    const labelW = (name: string): Promise<number> =>
-      p
-        .getByRole('tab', { name, exact: true })
-        .evaluate((b) => (b.lastElementChild as HTMLElement).getBoundingClientRect().width)
-    const shownTabs = async (): Promise<string[]> =>
-      (await p
-        .locator('[role="tab"][data-label]')
-        .evaluateAll((els) => els.map((e) => e.getAttribute('aria-label') ?? ''))) as string[]
-    await page.mouse.move(400, 400)
-    await page.waitForTimeout(400)
-    assert.deepEqual(await shownTabs(), ['Memória'])
-    assert.ok((await labelW('Memória')) > 20, 'rótulo da selecionada à vista')
-    assert.ok((await labelW('Tools')) < 1, 'demais só ícone')
-    const bar = p.getByRole('tablist')
-    const before = await bar.boundingBox()
-    const req = await p.getByRole('button', { name: 'Ver request' }).boundingBox()
+    assert.equal(await p.getByRole('tab').count(), 0, 'sem abas')
+    assert.equal(await p.getByTestId('panel-title').innerText(), 'Arquivos')
+    await p.getByRole('button', { name: 'Ver request' }).waitFor()
+    await p.getByRole('button', { name: 'Configurações do chat' }).waitFor()
     await elementShot(page, p.locator('div.h-11').first(), join(SHOTS, '09c-abas-idle.png'))
-    // hover em outra aba: o rótulo dela abre e o da selecionada recolhe; a barra não muda
-    await p.getByRole('tab', { name: 'Tools', exact: true }).hover()
-    await page.waitForTimeout(400)
-    assert.deepEqual(await shownTabs(), ['Tools'])
-    assert.ok((await labelW('Tools')) > 20)
-    assert.ok((await labelW('Memória')) < 1)
-    assert.deepEqual(await bar.boundingBox(), before, 'barra com a mesma largura')
-    assert.deepEqual(await p.getByRole('button', { name: 'Ver request' }).boundingBox(), req)
-    assert.equal(
-      await p.getByRole('tab', { name: 'Memória' }).getAttribute('aria-selected'),
-      'true',
-      'o hover não troca a aba'
-    )
-    await elementShot(page, p.locator('div.h-11').first(), join(SHOTS, '09d-abas-hover.png'))
-    // transição suave (~200 ms); com prefers-reduced-motion, nenhuma
-    const anim = (): Promise<string> =>
-      p.getByRole('tab', { name: 'Tools', exact: true }).evaluate((b) => {
-        const cs = getComputedStyle(b.lastElementChild as Element)
-        return `${cs.transitionProperty} ${cs.transitionDuration}`
-      })
-    assert.match(await anim(), /^grid-template-columns, opacity 0\.2s/)
-    await page.emulateMedia({ reducedMotion: 'reduce' })
-    assert.match(await anim(), /^none /)
-    await page.emulateMedia({ reducedMotion: null })
-    await page.mouse.move(400, 400)
-    await page.waitForTimeout(400)
-    assert.deepEqual(await shownTabs(), ['Memória'])
+    const dlg = await openChatConfig(page, 'memory')
+    const nav = dlg.getByTestId('config-nav')
+    for (const name of ['Geral', 'Modelo', 'Chat', 'Tools', 'Memória', 'Voz']) {
+      const b = nav.getByRole('button', { name, exact: true })
+      assert.equal(await b.count(), 1, name)
+      assert.ok((await b.boundingBox())!.width > 40, `rótulo de ${name} à vista`)
+    }
+    const current = (): Promise<string[]> =>
+      nav
+        .locator('[aria-current="page"]')
+        .evaluateAll((els) => els.map((e) => (e.textContent ?? '').trim()))
+    assert.deepEqual(await current(), ['Memória'])
+    await nav.getByRole('button', { name: 'Tools', exact: true }).click()
+    assert.deepEqual(await current(), ['Tools'])
+    await elementShot(page, nav, join(SHOTS, '09d-abas-hover.png'))
+    await closeChatConfig(page)
+  })
+
+  await step('Geral: "Propriedades" abre aqui — título, informações e apagar', async () => {
+    const item = page.getByTestId('chat-item').filter({ hasText: 'Script de backup com rsync' })
+    await item.click({ button: 'right' })
+    await page.getByTestId('chat-menu-properties').click()
+    const dlg = page.getByTestId('chat-config-modal')
+    const general = dlg.locator('[data-testid="chat-config-content"][data-tab="general"]')
+    await general.getByTestId('chat-general').waitFor()
+    assert.match(await general.getByTestId('page-title').innerText(), /Geral/)
+    const info = await general.getByTestId('chat-general').innerText()
+    for (const label of ['Persona', 'Modelo', 'Pasta raiz', 'Criado em', 'Última atividade', 'ID'])
+      assert.match(info, new RegExp(label), label)
+    // título: Enter salva (a lista acompanha); vazio volta ao atual
+    const input = general.getByTestId('chat-general-title')
+    assert.equal(await input.inputValue(), 'Script de backup com rsync')
+    await input.fill('Backup renomeado')
+    await input.press('Enter')
+    await page.getByTestId('chat-item').filter({ hasText: 'Backup renomeado' }).waitFor()
+    await input.fill('   ')
+    await input.press('Enter')
+    assert.equal(await input.inputValue(), 'Backup renomeado')
+    // a seta da linha leva à página onde aquilo muda
+    await general.getByRole('button', { name: 'Trocar o modelo' }).click()
+    await dlg.locator('[data-testid="chat-config-content"][data-tab="model"]').waitFor()
+    await dlg.getByTestId('config-nav').getByRole('button', { name: 'Geral', exact: true }).click()
+    await general.getByTestId('chat-general').waitFor()
+    // apagar: confirmação no lugar; Cancelar volta; confirmar apaga e o modal fecha sozinho
+    await general.getByTestId('chat-general-delete').click()
+    await general.getByRole('button', { name: 'Cancelar' }).click()
+    await general.getByTestId('chat-general-delete').click()
+    await shot('09e-geral-apagar')
+    await general.getByTestId('chat-general-delete-confirm').click()
+    await dlg.waitFor({ state: 'hidden' })
+    await page
+      .getByTestId('chat-item')
+      .filter({ hasText: 'Backup renomeado' })
+      .waitFor({ state: 'detached' })
   })
 
   await step(
     'painel: largura pelo divisor (arrastar, teclado, duplo clique, lembrada)',
     async () => {
-      await page.evaluate(() => localStorage.removeItem('clearchat.panel.width'))
+      await page.evaluate(() => localStorage.removeItem('clearchat.files.width'))
       await page.reload()
       await page.waitForLoadState('domcontentloaded')
-      await openPanelTab('Planejamento do TCC', 'Tools')
+      await openChat('Planejamento do TCC')
+      if (
+        !(await panel()
+          .isVisible()
+          .catch(() => false))
+      )
+        await page.getByRole('button', { name: 'Abrir painel' }).click()
       const p = panel()
       const split = p.getByTestId('panel-splitter')
       const width = async (): Promise<number> => Math.round((await p.boundingBox())!.width)
-      assert.equal(await width(), 384, 'padrão')
+      assert.equal(await width(), 248, 'padrão = largura da barra de chats')
       assert.equal(await split.getAttribute('aria-label'), 'Redimensionar painel lateral')
-      assert.equal(await split.getAttribute('aria-valuenow'), '384')
+      assert.equal(await split.getAttribute('aria-valuenow'), '248')
       // arrastar para a esquerda alarga
       const box = (await split.boundingBox())!
       await page.mouse.move(box.x + box.width / 2, box.y + 200)
@@ -636,17 +641,17 @@ app.on('window-all-closed', () => app.quit())
       await page.mouse.move(box.x + box.width / 2 - 60, box.y + 200, { steps: 4 })
       await page.mouse.move(box.x + box.width / 2 - 116, box.y + 200, { steps: 4 })
       await page.mouse.up()
-      assert.equal(await width(), 500)
-      assert.equal(await page.evaluate(() => localStorage.getItem('clearchat.panel.width')), '500')
+      assert.equal(await width(), 364)
+      assert.equal(await page.evaluate(() => localStorage.getItem('clearchat.files.width')), '364')
       await shot('09e-painel-largo')
       // teclado: → estreita 16 (Shift 64), End = mínimo, Home = máximo (o chat mantém 380 px)
       await split.focus()
       await page.keyboard.press('ArrowRight')
-      assert.equal(await width(), 484)
+      assert.equal(await width(), 348)
       await page.keyboard.press('Shift+ArrowLeft')
-      assert.equal(await width(), 548)
+      assert.equal(await width(), 412)
       await page.keyboard.press('End')
-      assert.equal(await width(), 320)
+      assert.equal(await width(), 220)
       await page.keyboard.press('Home')
       const max = Number(await split.getAttribute('aria-valuemax'))
       const row = await page.evaluate(() => {
@@ -660,24 +665,30 @@ app.on('window-all-closed', () => app.quit())
       await page.keyboard.press('Shift+ArrowLeft')
       await page.reload()
       await page.waitForLoadState('domcontentloaded')
-      await openPanelTab('Planejamento do TCC', 'Tools')
-      assert.equal(await width(), 384)
-      assert.equal(await page.evaluate(() => localStorage.getItem('clearchat.panel.width')), '384')
+      await openChat('Planejamento do TCC')
+      if (
+        !(await panel()
+          .isVisible()
+          .catch(() => false))
+      )
+        await page.getByRole('button', { name: 'Abrir painel' }).click()
+      assert.equal(await width(), 284)
+      assert.equal(await page.evaluate(() => localStorage.getItem('clearchat.files.width')), '284')
       // duplo clique volta ao padrão
       await split.focus()
       await page.keyboard.press('Shift+ArrowLeft')
-      assert.equal(await width(), 448)
+      assert.equal(await width(), 348)
       await split.dblclick()
-      assert.equal(await width(), 384)
+      assert.equal(await width(), 248)
     }
   )
 
-  await step('ajuda (?) das opções: descrição no tooltip, não no painel', async () => {
-    await panel().getByRole('tab', { name: 'Tools' }).click()
-    await expand(panel(), 'smart-approve')
-    await expand(panel(), 'smart-advanced')
-    const sec = panel().locator('[data-collapse-id="smart-advanced"]')
-    // a descrição do toggle não fica mais à vista
+  await step('ajuda (?) das opções: descrição no tooltip, não na página', async () => {
+    await openChat('Planejamento do TCC')
+    const dlg = await openChatConfig(page, 'tools/smart/advanced')
+    const sec = dlg.locator('[data-collapse-id="smart-advanced"]')
+    await sec.waitFor()
+    // a descrição do toggle não fica à vista
     assert.equal(await sec.getByText(/Desligado \(padrão\): o juiz só aprova/).count(), 0)
     const help = sec.getByRole('button', { name: 'Ajuda: O juiz pode negar', exact: true })
     const text = await infoText(help)
@@ -688,14 +699,20 @@ app.on('window-all-closed', () => app.quit())
     const tip = page.getByTestId('help-tip-content').last()
     assert.equal(await tip.locator('p').count(), 2)
     await page.mouse.move(2, 2, { steps: 8 })
-    await page.keyboard.press('Escape')
-    await tip.waitFor({ state: 'detached' })
-    // teclado: focar o (?) abre o tooltip
+    await tip.waitFor({ state: 'detached', timeout: 2000 }).catch(async () => {
+      await page.keyboard.press('Escape')
+      await tip.waitFor({ state: 'detached' })
+    })
+    // teclado: focar o (?) abre o tooltip; Esc fecha só o tooltip (o modal fica)
     await help.focus()
     await page.getByTestId('help-tip-content').last().waitFor()
     await page.keyboard.press('Escape')
-    // (?) da seção no cabeçalho (visível mesmo fechada) e o </> do ApiInfo com ícone de código
-    const head = panel().locator('[data-collapse-id="smart-approve"]')
+    await page.getByTestId('help-tip-content').last().waitFor({ state: 'detached' })
+    assert.ok(await dlg.isVisible(), 'o Esc do tooltip fechou o modal')
+    // (?) da seção e o </> do ApiInfo (ícone de código) no cabeçalho da página Smart-Approve
+    await dlg.getByTestId('page-crumb').filter({ hasText: 'Smart-Approve' }).click()
+    await dlg.locator('[data-testid="chat-config-content"][data-path="smart"]').waitFor()
+    const head = dlg.getByTestId('page-header-slot')
     assert.ok(
       await head.getByRole('button', { name: 'Ajuda: Smart-Approve', exact: true }).isVisible()
     )
@@ -708,6 +725,7 @@ app.on('window-all-closed', () => app.quit())
       1
     )
     await shot('09b-ajuda-tooltip')
+    await closeChatConfig(page)
   })
 
   await step('Configurações → Memórias: visão geral', async () => {
@@ -818,7 +836,7 @@ app.on('window-all-closed', () => app.quit())
 
   await step('Configurações: lista da coleção, links e substituições', async () => {
     const s = settings()
-    await s.getByTestId('memory-back').click()
+    await s.getByTestId('page-back').click()
     await s.getByTestId('memory-settings-cat-areas').getByText('Projeto TCC').click()
     await s.getByTestId('memory-collection-view').waitFor()
     await shot('13-config-colecao')
@@ -835,8 +853,8 @@ app.on('window-all-closed', () => app.quit())
     )
     await shot('14-config-substituida')
     // busca global
-    await s.getByTestId('memory-back').click()
-    await s.getByTestId('memory-back').click()
+    await s.getByTestId('page-back').click()
+    await s.getByTestId('page-back').click()
     await s.getByLabel('Buscar em todas as memórias').fill('orientador')
     await s.getByTestId('memory-search-results').waitFor()
     assert.match(await s.getByTestId('memory-search-results').innerText(), /Marcos/)
@@ -859,44 +877,48 @@ app.on('window-all-closed', () => app.quit())
   })
 
   await step('editor de personas: seção de memória', async () => {
-    await resetCollapse()
-    await page.getByRole('button', { name: /^Configurações/ }).click()
-    await settings().getByRole('button', { name: 'Personas', exact: true }).click()
-    const row = settings().getByTestId('preset-row').filter({ hasText: 'Assistente pessoal' })
-    await row.hover()
-    await row.getByRole('button', { name: /Editar/ }).click()
-    const ed = settings().getByTestId('preset-editor')
-    // o editor reaproveita as seções do painel: tudo recolhido por padrão também
-    for (const tab of ['Modelo', 'Chat', 'Tools', 'Voz', 'Memória']) {
-      await ed.getByRole('tab', { name: tab }).click()
-      await ed.locator('[data-collapse-id]').first().waitFor()
-      assert.equal(await ed.locator('[data-collapse-id][data-open]').count(), 0, tab)
+    const dlg = await openSettings(page, 'Personas')
+    const row = dlg.getByTestId('preset-row').filter({ hasText: 'Assistente pessoal' })
+    await row.getByTestId('preset-open').click()
+    const ed = dlg.getByTestId('preset-editor')
+    await ed.waitFor()
+    // o editor reaproveita as páginas do chat: nada recolhível também
+    for (const id of ['model', 'chat', 'tools', 'voice', 'memory']) {
+      await openSubpages(dlg, [id])
+      await dlg.locator(`[data-page$="${id}"]`).waitFor()
+      assert.equal(await dlg.locator('[data-collapse-id]:not([data-flat])').count(), 0, id)
+      if (id === 'memory') break
+      await dlg.getByTestId('page-back').click()
+      await ed.waitFor()
     }
-    await ed.getByRole('tab', { name: 'Memória' }).click()
-    const sec = settings().getByTestId('preset-memory')
+    const sec = dlg.getByTestId('preset-memory')
     await sec.waitFor()
-    await expand(sec, 'memory-collections')
-    await expand(sec, 'memory-extraction')
-    assert.equal(await sec.getByTestId('memory-extract-now').count(), 0)
-    assert.equal(await sec.getByText('Atualizar memória').count(), 0)
-    assert.equal(await sec.getByRole('switch', { name: 'Memória do chat' }).count(), 0)
+    await sec.locator('[data-collapse-id="memory-collections"]').waitFor()
     assert.equal(
       await sec.getByTestId('memory-col-col-profile').getAttribute('data-checked'),
       'true'
     )
+    assert.equal(await sec.getByRole('switch', { name: 'Memória do chat' }).count(), 0)
+    // sem o índice da sessão (só no chat) e sem "Extrair agora"
+    assert.equal(await dlg.getByTestId('page-link-index').count(), 0)
+    assert.equal(await sec.getByText('Atualizar memória').count(), 0)
     await shot('15-persona-memoria')
+    await openSubpages(dlg, ['extraction'])
+    await dlg
+      .getByTestId('preset-memory')
+      .locator('[data-collapse-id="memory-extraction"]')
+      .waitFor()
+    assert.equal(await dlg.getByTestId('memory-extract-now').count(), 0)
     await closeSettings()
   })
 
   await step('900x600', async () => {
     await setSize(900, 600)
-    await page
-      .getByRole('button', { name: 'Abrir painel' })
-      .click()
-      .catch(() => {})
-    const tab = panel().getByRole('tab', { name: 'Memória' })
-    if (await tab.isVisible().catch(() => false)) await tab.click()
+    await openChat('Planejamento do TCC')
+    // (era a aba Memória do painel: agora as configurações do chat › Memória)
+    await openChatConfig(page, 'memory')
     await shot('16-900-painel')
+    await closeChatConfig(page)
     await openSettingsMemory()
     await shot('17-900-config')
     await settings().getByTestId('memory-settings-cat-areas').getByText('Projeto TCC').click()
