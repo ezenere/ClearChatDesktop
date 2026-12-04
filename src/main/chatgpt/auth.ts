@@ -290,7 +290,7 @@ async function startLoopback(): Promise<Loopback> {
       return
     }
     const err = url.searchParams.get('error')
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' })
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', connection: 'close' })
     res.end(
       DONE_HTML(
         !err,
@@ -301,7 +301,14 @@ async function startLoopback(): Promise<Loopback> {
     )
     settle(url.searchParams)
   })
-  return { port, result, close: () => srv.close() }
+  return {
+    port,
+    result,
+    close: () => {
+      srv.close()
+      srv.closeAllConnections()
+    }
+  }
 }
 
 const logins = new Map<string, AbortController>()
