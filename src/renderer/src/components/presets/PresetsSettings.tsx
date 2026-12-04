@@ -15,7 +15,12 @@ import {
   Wrench
 } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { patchPresetConfig, type PresetConfig } from '@shared/presets'
+import {
+  patchPresetConfig,
+  presetEdited,
+  type PresetConfig,
+  type PresetFields
+} from '@shared/presets'
 import type { ChatConfig, Preset } from '@shared/types'
 import { api } from '../../lib/api'
 import { cn, compactPath } from '../../lib/format'
@@ -247,6 +252,14 @@ function PresetChatEditor({
   )
 }
 
+/** Os campos do editor a partir da persona gravada (nova: os padrões do formulário). */
+const fieldsOf = (p: Preset | null): PresetFields => ({
+  name: p?.name ?? '',
+  icon: p?.icon ?? 'sparkles',
+  description: p?.description ?? '',
+  config: p?.config ?? {}
+})
+
 export function PresetEditor({
   preset,
   onDone
@@ -256,17 +269,33 @@ export function PresetEditor({
 }): React.JSX.Element {
   const savePreset = useStore((s) => s.savePreset)
   const toast = useStore((s) => s.toast)
+  // a persona gravada, ao vivo: a aberta ou, depois de "Criar persona", a criada — salvar não sai
+  // do editor
+  const [savedId, setSavedId] = useState(preset?.id ?? null)
+  const stored = useStore((s) =>
+    savedId ? (s.presets.find((p) => p.id === savedId) ?? null) : null
+  )
   const following = useStore(
-    (s) => s.chats.filter((c) => !!preset && c.config.presetId === preset.id).length
+    (s) => s.chats.filter((c) => !!stored && c.config.presetId === stored.id).length
   )
   const resolve = useResolver()
-  const [name, setName] = useState(preset?.name ?? '')
-  const [icon, setIcon] = useState(preset?.icon ?? 'sparkles')
-  const [description, setDescription] = useState(preset?.description ?? '')
-  const [draft, setDraft] = useState<PresetConfig>(() => preset?.config ?? {})
+  const [name, setName] = useState(() => fieldsOf(preset).name)
+  const [icon, setIcon] = useState(() => fieldsOf(preset).icon)
+  const [description, setDescription] = useState(() => fieldsOf(preset).description)
+  const [draft, setDraft] = useState<PresetConfig>(() => fieldsOf(preset).config)
   const [tab, setTab] = useState<EditorTab>('model')
   const [iconsOpen, setIconsOpen] = useState(false)
   const [saving, setSaving] = useState(false)
+  // o rodapé (salvar/descartar) só aparece com algo a salvar; persona nova sempre
+  const dirty =
+    !stored || presetEdited(fieldsOf(stored), { name, icon, description, config: draft })
+  const discard = (): void => {
+    const f = fieldsOf(stored)
+    setName(f.name)
+    setIcon(f.icon)
+    setDescription(f.description)
+    setDraft(f.config)
+  }
   const cfg = resolve({ config: draft })
   const patch = (p: Partial<ChatConfig>): void => setDraft((d) => patchPresetConfig(d, p))
   const scope = `preset:${preset?.id ?? 'new'}`
@@ -315,12 +344,12 @@ export function PresetEditor({
     setSaving(true)
     const saved = await savePreset(
       { name: name.trim(), icon, description, config: draft },
-      preset?.id
+      stored?.id
     )
     setSaving(false)
     if (!saved) return
-    toast(preset ? `Persona “${saved.name}” salva.` : `Persona “${saved.name}” criada.`, 'success')
-    onDone()
+    toast(stored ? `Persona “${saved.name}” salva.` : `Persona “${saved.name}” criada.`, 'success')
+    setSavedId(saved.id)
   }
 
   return (
@@ -431,20 +460,32 @@ export function PresetEditor({
       </div>
 
       <div aria-hidden className="h-4 shrink-0" />
-      {/* rodapé no fim da área (conteúdo curto) e grudado no fundo ao rolar (conteúdo longo) */}
-      <div className="sticky -bottom-5 -mx-5 -mb-5 mt-auto flex items-center justify-end gap-2 border-t border-border bg-surface/95 px-5 py-3 backdrop-blur">
-        <Button variant="ghost" onClick={onDone}>
-          Cancelar
-        </Button>
-        <Button
-          variant="primary"
-          loading={saving}
-          disabled={!name.trim()}
-          onClick={() => void save()}
+      {/* rodapé no fim da área (conteúdo curto) e grudado no fundo ao rolar (conteúdo longo) — só
+          com algo a salvar */}
+      {dirty && (
+        <div
+          data-testid="preset-editor-footer"
+          className="sticky -bottom-5 -mx-5 -mb-5 mt-auto flex animate-fade-in items-center justify-end gap-2 border-t border-border bg-surface/95 px-5 py-3 backdrop-blur"
         >
-          {preset ? 'Salvar persona' : 'Criar persona'}
-        </Button>
-      </div>
+          {stored ? (
+            <Button variant="ghost" onClick={discard}>
+              Descartar alterações
+            </Button>
+          ) : (
+            <Button variant="ghost" onClick={onDone}>
+              Cancelar
+            </Button>
+          )}
+          <Button
+            variant="primary"
+            loading={saving}
+            disabled={!name.trim()}
+            onClick={() => void save()}
+          >
+            {stored ? 'Salvar persona' : 'Criar persona'}
+          </Button>
+        </div>
+      )}
     </div>
   )
 }

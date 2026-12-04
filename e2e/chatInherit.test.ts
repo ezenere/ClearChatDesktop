@@ -36,7 +36,7 @@ import {
   type InheritEnv
 } from '../src/shared/chatInherit.ts'
 import { DEFAULT_CHAT_CONFIG, DEFAULT_SYSTEM_PROMPT } from '../src/shared/defaults.ts'
-import { sanitizePresetConfig, type PresetConfig } from '../src/shared/presets.ts'
+import { presetEdited, sanitizePresetConfig, type PresetConfig } from '../src/shared/presets.ts'
 import { TOOL_NAMES } from '../src/shared/tools.ts'
 import {
   APP_TOOL_NAMES,
@@ -757,4 +757,47 @@ test('§8.9: ferramentas locais = as só do computador (present_file inclusive);
   assert.equal(takeoverWarnsLocalTools(true, { deviceId: 'pc', path: '/p' }), true)
   assert.equal(takeoverWarnsLocalTools(true, null), false, 'nunca rodou num computador: livre')
   assert.equal(takeoverWarnsLocalTools(false, { deviceId: 'pc', path: '/p' }), false)
+})
+
+test('presetEdited: rodapé do editor de persona só com algo a salvar', () => {
+  const saved = {
+    name: 'Revisor',
+    description: 'Revisa código',
+    icon: 'code',
+    config: { params: { temperature: 0.2, top_p: 0.9 }, enabledTools: ['shell'] } as PresetConfig
+  }
+  const same = { ...saved, config: { ...saved.config } }
+  assert.equal(presetEdited(saved, same), false, 'sem mudança')
+  // o salvar apara nome/descrição/ícone e sanitiza a config — o que acabou de ser salvo não é mudança
+  assert.equal(
+    presetEdited(saved, { ...same, name: 'Revisor ', description: ' Revisa código' }),
+    false
+  )
+  assert.equal(
+    presetEdited(saved, {
+      ...same,
+      config: {
+        enabledTools: ['shell'],
+        params: { top_p: 0.9, temperature: 0.2 },
+        presetId: 'x'
+      } as PresetConfig
+    }),
+    false,
+    'ordem das chaves e campos que o salvar descarta'
+  )
+  assert.equal(presetEdited(saved, { ...same, name: 'Revisor 2' }), true)
+  assert.equal(presetEdited(saved, { ...same, icon: 'sparkles' }), true)
+  assert.equal(presetEdited(saved, { ...same, description: '' }), true)
+  assert.equal(
+    presetEdited(saved, {
+      ...same,
+      config: { ...saved.config, params: { temperature: 0.3, top_p: 0.9 } }
+    }),
+    true
+  )
+  assert.equal(
+    presetEdited(saved, { ...same, config: { params: saved.config.params } }),
+    true,
+    'tools: volta a herdar'
+  )
 })

@@ -351,13 +351,36 @@ async function main(): Promise<void> {
       await row.hover()
       await row.getByRole('button', { name: 'Editar' }).click()
       const ed = dlg.getByTestId('preset-editor')
+      const footer = ed.getByTestId('preset-editor-footer')
+      // sem nada a salvar, sem rodapé; mudar mostra "Descartar alterações", que volta ao gravado
+      await ed.getByLabel('Nome da persona').waitFor()
+      assert((await footer.count()) === 0, 'sem rodapé sem mudança')
+      const nameBox = ed.getByLabel('Nome da persona')
+      await nameBox.fill('Revisor temporário')
+      await footer.getByRole('button', { name: 'Descartar alterações' }).waitFor()
+      await footer.getByRole('button', { name: 'Descartar alterações' }).click()
+      await footer.waitFor({ state: 'detached', timeout: 3000 })
+      assert((await nameBox.inputValue()) === 'Revisor', 'descartar volta o nome')
+      // mudar e desfazer = nada a salvar
+      await nameBox.fill('Revisor x')
+      await footer.waitFor()
+      await nameBox.fill('Revisor')
+      await footer.waitFor({ state: 'detached', timeout: 3000 })
       await ed.getByRole('tab', { name: 'Chat' }).click()
       await expand('compaction', ed)
       await ed.getByRole('switch', { name: 'Compactar automaticamente' }).click()
       await ed.getByRole('tab', { name: 'Modelo' }).click()
       await expand('system-prompt', ed)
       await ed.getByLabel('System prompt', { exact: true }).fill('Você revisa código com rigor.')
+      await shot('inherit-08-persona-rodape-com-mudanca')
       await dlg.getByRole('button', { name: 'Salvar persona' }).click()
+      // salvar fica no editor (na mesma aba) e o rodapé some
+      await footer.waitFor({ state: 'detached', timeout: 5000 })
+      assert(await ed.isVisible(), 'continua no editor')
+      assert(
+        (await ed.getByRole('tab', { name: 'Modelo' }).getAttribute('aria-selected')) === 'true',
+        'mesma aba'
+      )
       await page.keyboard.press('Escape')
       await page.getByRole('dialog').waitFor({ state: 'detached', timeout: 5000 })
       const c = await waitFor(async () => {
@@ -475,6 +498,46 @@ async function main(): Promise<void> {
     const f = await api<any>('chats.get', c.id)
     assert(!f.config.presetId, 'presetId removido')
     assert(f.config.systemPrompt === 'Você revisa código com rigor.', 'valores efetivos gravados')
+  })
+
+  await step('Nova persona: Criar fica no editor, agora da criada (mesma aba)', async () => {
+    await page.getByRole('button', { name: 'Configurações' }).first().click()
+    const dlg = page.getByRole('dialog')
+    await dlg.getByRole('button', { name: 'Personas', exact: true }).click()
+    await dlg.getByRole('button', { name: 'Nova persona' }).click()
+    const ed = dlg.getByTestId('preset-editor')
+    const footer = ed.getByTestId('preset-editor-footer')
+    // nova: o rodapé está sempre (Cancelar sai; Criar só com nome)
+    await footer.getByRole('button', { name: 'Cancelar' }).waitFor()
+    assert(
+      await footer.getByRole('button', { name: 'Criar persona' }).isDisabled(),
+      'Criar sem nome desabilitado'
+    )
+    await ed.getByLabel('Nome da persona').fill('Criada no e2e')
+    await ed.getByRole('tab', { name: 'Chat' }).click()
+    await footer.getByRole('button', { name: 'Criar persona' }).click()
+    await footer.waitFor({ state: 'detached', timeout: 5000 })
+    assert(
+      (await ed.getByRole('tab', { name: 'Chat' }).getAttribute('aria-selected')) === 'true',
+      'mesma aba'
+    )
+    const created = await waitFor(async () => {
+      const list = await api<any[]>('presets.list')
+      return list.find((x) => x.name === 'Criada no e2e') ?? null
+    }, 'persona criada')
+    // editar de novo atualiza a criada (não cria outra)
+    await ed.getByLabel('Descrição da persona').fill('editada depois de criar')
+    await footer.getByRole('button', { name: 'Descartar alterações' }).waitFor()
+    await footer.getByRole('button', { name: 'Salvar persona' }).click()
+    await footer.waitFor({ state: 'detached', timeout: 5000 })
+    const list = await api<any[]>('presets.list')
+    const same = list.filter((x) => x.name === 'Criada no e2e')
+    assert(same.length === 1 && same[0].id === created.id, 'atualizou a mesma')
+    assert(same[0].description === 'editada depois de criar', 'descrição salva')
+    await shot('inherit-09-persona-criada-no-editor')
+    await ed.getByRole('button', { name: 'Personas', exact: true }).click()
+    await dlg.getByTestId('preset-row').filter({ hasText: 'Criada no e2e' }).waitFor()
+    await page.keyboard.press('Escape')
   })
 
   await app.close()

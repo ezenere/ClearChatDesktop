@@ -241,6 +241,41 @@ export function sameValue(a: unknown, b: unknown): boolean {
   return JSON.stringify(a ?? null) === JSON.stringify(b ?? null)
 }
 
+/** Chaves em ordem (recursivo; `undefined` sai) — a ordem de inserção não muda a comparação. */
+function canonical(v: unknown): unknown {
+  if (Array.isArray(v)) return v.map(canonical)
+  if (!v || typeof v !== 'object') return v
+  const out: Record<string, unknown> = {}
+  for (const k of Object.keys(v).sort()) {
+    const x = (v as Record<string, unknown>)[k]
+    if (x !== undefined) out[k] = canonical(x)
+  }
+  return out
+}
+
+/** Os campos que o editor de persona edita (o que vai para o salvar). */
+export interface PresetFields {
+  name: string
+  description: string
+  icon: string
+  config: PresetConfig
+}
+
+/**
+ * O editor tem algo a salvar: comparado à persona gravada como o salvar grava — nome, descrição e
+ * ícone aparados, config sanitizada e sem depender da ordem das chaves (mudar e desfazer = nada a
+ * salvar; o que acabou de ser salvo também).
+ */
+export function presetEdited(saved: PresetFields, draft: PresetFields): boolean {
+  if (draft.name.trim() !== saved.name.trim()) return true
+  if (draft.description.trim() !== saved.description.trim()) return true
+  if (draft.icon.trim() !== saved.icon.trim()) return true
+  return (
+    JSON.stringify(canonical(sanitizePresetConfig(draft.config))) !==
+    JSON.stringify(canonical(sanitizePresetConfig(saved.config)))
+  )
+}
+
 /** Nome para uma cópia: "X (cópia)", "X (cópia 2)"… sem repetir nomes existentes. */
 export function copyName(name: string, existing: Pick<Preset, 'name'>[]): string {
   const base = name.replace(/ \(cópia(?: \d+)?\)$/, '')

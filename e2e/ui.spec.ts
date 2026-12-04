@@ -1227,6 +1227,9 @@ async function main(): Promise<void> {
       await pickModel(ed.getByRole('combobox'), 'fake/other-2', 'Local Fake')
       await ed.getByText('desta persona', { exact: true }).waitFor()
       await ed.getByRole('button', { name: 'Criar persona' }).click()
+      // criar fica no editor (o rodapé some); volta à lista pelo "← Personas"
+      await ed.getByTestId('preset-editor-footer').waitFor({ state: 'detached', timeout: 5000 })
+      await ed.getByRole('button', { name: 'Personas', exact: true }).click()
       await presetRow('Fake persona').waitFor({ timeout: 5000 })
       const fp = (await read<any[]>('presets.list')).find((x) => x.name === 'Fake persona')
       assert(
@@ -1586,6 +1589,8 @@ async function main(): Promise<void> {
     await ed.getByRole('switch', { name: 'Terminal (shell)' }).first().click()
     await shot('preset-editor-tools')
     await ed.getByRole('button', { name: 'Salvar persona' }).click()
+    await ed.getByTestId('preset-editor-footer').waitFor({ state: 'detached', timeout: 5000 })
+    await ed.getByRole('button', { name: 'Personas', exact: true }).click()
     await presetRow('Revisor E2E 2').waitFor({ timeout: 5000 })
     const p = (await read<any[]>('presets.list')).find((x) => x.id === revisorId)
     assert(p.name === 'Revisor E2E 2', `nome ${p.name}`)
