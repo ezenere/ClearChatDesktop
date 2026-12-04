@@ -28,7 +28,13 @@
 import { useCallback, useEffect, useRef } from 'react'
 import type { VoiceCallTimelineEvent } from '@shared/ipc'
 import { DEFAULT_BARGE_IN, DEFAULT_TURN_TIMING, type TurnTiming } from '@shared/voice'
-import { DUCK_FADE_MS, PlaybackDuck, VoicedSpan, type BargeInReason } from '@shared/voicePolicy'
+import {
+  DUCK_FADE_MS,
+  INPUT_RESUME_GUARD_MS,
+  PlaybackDuck,
+  VoicedSpan,
+  type BargeInReason
+} from '@shared/voicePolicy'
 import { AdaptiveTurnGate, classifyUtteranceEnd, type UtteranceEnd } from '@shared/voiceTurn'
 import { LevelGate } from '@shared/speechGate'
 import { VadStream } from '@shared/sileroVad'
@@ -497,7 +503,13 @@ export function useVoiceCall(): void {
       const voiced = frame?.samples.length
         ? level.pushSamples(frame.samples, frame.sampleRate, { frameMs: frame.ms, vad: prob })
         : level.pushRms(raw, FRAME_MS)
-      const rms = voiced ? VOICED : 0
+      // mudo no próprio microfone (silêncio digital): logo depois que o sinal volta, com a resposta
+      // tocando, nada abre fala por cima — o eco dela pode vazar enquanto o cancelamento de eco
+      // recalibra (desmutar no meio da resposta abaixava e cortava sem ninguém falar)
+      const playing =
+        !!queueRef.current?.current || useStore.getState().voiceCall.phase === 'speaking'
+      const guarded = voiced && playing && level.inputResumedAgoMs < INPUT_RESUME_GUARD_MS
+      const rms = voiced && !guarded ? VOICED : 0
       const ev = gate.push(rms, FRAME_MS)
       // tempo com voz da fala: zera no início dela e mede só enquanto ela está aberta (o silêncio
       // do fim fica de fora — o span termina no último quadro com voz)

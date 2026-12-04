@@ -105,6 +105,24 @@ export const FLOOR_MIN_WINDOW_MS = 2000
 /** Sub-janela (ms) do mínimo deslizante. */
 export const FLOOR_MIN_SUB_MS = 250
 
+// ---------------- entrada muda (o botão de mudo do próprio microfone) ----------------
+//
+// Microfone com mudo no aparelho (HyperX QuadCast, headsets) entrega SILÊNCIO DIGITAL (zeros), não
+// ruído — a chamada continua capturando. Medido em 2026-12-04 (a captura do app, com eco/ruído do
+// navegador ligados, pelo microfone falso do Chromium): durante o mudo o supressor de ruído
+// desaprende o ambiente; ao desmutar, o ruído de sala volta ~17 dB mais alto (−61 → −43 dBFS com
+// −40 na entrada) e fica assim por mais de 5 s. Passava da ativação e virava "fala": a resposta
+// abaixava e era cortada sem ninguém falar. Agora o silêncio digital não ensina o piso (o mudo não
+// é o ambiente) e, quando o sinal volta, o mínimo do nível recomeça já valendo com a janela parcial
+// (o piso segue a sub-janela mais recente e reaprende o ambiente em ~½ s, sem ficar preso no quadro
+// da transição); `inputResumedAgoMs` diz há quanto tempo o sinal voltou. O limite de −90 dBFS pega
+// também a cauda do sinal sumindo (−100 dBFS num quadro puxava o piso para −81).
+
+/** Nível (dBFS) abaixo do qual o quadro é silêncio digital (microfone mudo no aparelho). */
+export const DIGITAL_SILENCE_DB = -90
+/** Silêncio digital por este tempo (ms) = entrada muda (desmutar depois reaprende o ambiente). */
+export const INPUT_SILENCE_MS = 300
+
 // ---------------- com o modelo de voz (Silero — @shared/sileroVad) ----------------
 
 /** Probabilidade de voz que ABRE uma fala (o padrão do Silero) … */
@@ -214,6 +232,12 @@ export class LevelGate {
 
   /** O piso sobe até o mínimo do nível da janela (`FLOOR_MIN_WINDOW_MS`) — ruído alto constante. */
   readonly #floorFromMin: boolean
+  /** Silêncio digital seguido agora (ms) — o mudo do próprio microfone. */
+  #silentMs = 0
+  /** Desde que o sinal voltou depois de uma entrada muda (ms; ∞ = nunca ficou muda). */
+  #resumedMs = Infinity
+  /** O sinal acabou de voltar: o mínimo do nível vale com a janela parcial até ela encher. */
+  #fresh = false
 
   constructor(
     opts: {
@@ -233,6 +257,16 @@ export class LevelGate {
       typeof opts.noiseFloorDb === 'number' && Number.isFinite(opts.noiseFloorDb)
         ? opts.noiseFloorDb
         : INITIAL_NOISE_FLOOR_DB
+  }
+
+  /** A entrada está muda agora (silêncio digital há `INPUT_SILENCE_MS` — o mudo do microfone). */
+  get inputSilent(): boolean {
+    return this.#silentMs >= INPUT_SILENCE_MS
+  }
+
+  /** Há quanto tempo (ms) o sinal voltou depois de uma entrada muda (∞ = nunca ficou muda). */
+  get inputResumedAgoMs(): number {
+    return this.#resumedMs
   }
 
   /** Piso de ruído estimado agora (dBFS). */
@@ -268,6 +302,27 @@ export class LevelGate {
   ): boolean {
     const level = Number.isFinite(db) ? db : -120
     const dt = Number.isFinite(frameMs) && frameMs > 0 ? frameMs : GATE_FRAME_MS
+    this.#backfill = 0
+    if (level <= DIGITAL_SILENCE_DB) {
+      // silêncio digital (mudo no aparelho): não é fala e não ensina o piso nem o mínimo
+      this.#silentMs += dt
+      this.#gapMs += dt
+      this.#runMs = 0
+      this.#runFrames = 0
+      this.#runWindow = []
+      if (this.#confirmed && this.#gapMs > SPEECH_RUN_HOLD_MS) this.#confirmed = false
+      return false
+    }
+    if (this.#silentMs >= INPUT_SILENCE_MS) {
+      // o sinal voltou: o ambiente é outro (o supressor do navegador desaprendeu) — o mínimo
+      // recomeça e vale já com a janela parcial (só com o piso pelo mínimo: a chamada)
+      this.#mins = []
+      this.#subMin = Infinity
+      this.#subMs = 0
+      this.#fresh = this.#floorFromMin
+      this.#resumedMs = 0
+    } else if (Number.isFinite(this.#resumedMs)) this.#resumedMs += dt
+    this.#silentMs = 0
     const loud = level >= this.thresholdDb
     const k = Math.max(0.05, dt / GATE_FRAME_MS)
     const rate = (a: number): number => 1 - Math.pow(1 - a, k)
@@ -276,7 +331,6 @@ export class LevelGate {
     // ruído alto constante: com a janela cheia, o piso sobe até o mínimo dela (~200 ms)
     const minDb = this.#floorFromMin ? this.#trackMin(level, dt) : -Infinity
     if (minDb > this.#floorDb) this.#floorDb += rate(0.1) * (minDb - this.#floorDb)
-    this.#backfill = 0
     if (typeof vad === 'number' && Number.isFinite(vad))
       return this.#pushVad(level, dt, impulsive, vad)
     if (loud && !impulsive) {
@@ -344,7 +398,9 @@ export class LevelGate {
 
   /**
    * Mínimo deslizante do nível (`FLOOR_MIN_WINDOW_MS`, em sub-janelas): −∞ enquanto a janela não
-   * encheu (no começo, uma fala sem pausa ainda não prova ruído constante).
+   * encheu (no começo, uma fala sem pausa ainda não prova ruído constante) — menos logo depois de
+   * uma entrada muda (`#fresh`): aí vale a sub-janela completa mais recente (o piso reaprende o
+   * ambiente sem ficar preso no quadro da transição, meio zero, meio ruído).
    */
   #trackMin(level: number, dt: number): number {
     if (level < this.#subMin) this.#subMin = level
@@ -356,7 +412,9 @@ export class LevelGate {
       this.#subMin = Infinity
       this.#subMs = 0
     }
-    if (this.#mins.length < subs) return -Infinity
+    if (this.#mins.length >= subs) this.#fresh = false
+    else if (!this.#fresh || !this.#mins.length) return -Infinity
+    else return this.#mins[this.#mins.length - 1]
     let m = this.#subMin
     for (const x of this.#mins) if (x < m) m = x
     return m

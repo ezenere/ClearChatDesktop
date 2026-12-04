@@ -39,6 +39,14 @@ export const FILLER_MIN_WORDS = 3
 export const DUCK_FADE_MS = 80
 
 /**
+ * Depois que o sinal do microfone volta de uma entrada muda (o botão de mudo do próprio microfone —
+ * `LevelGate.inputResumedAgoMs`), por este tempo (ms) e com a resposta tocando, nada abre fala por
+ * cima: o eco da resposta pode vazar enquanto o cancelamento de eco do navegador/aparelho recalibra
+ * (ele também ficou sem sinal). Falar logo ao desmutar só interrompe depois disso (ou pelo botão).
+ */
+export const INPUT_RESUME_GUARD_MS = 1500
+
+/**
  * Fala mínima para o preâmbulo (ms de VOZ — `VoicedSpan.spanMs`): fala com menos voz que isto
  * ("sim", "ok" curtinhos) não ganha o "Hum, deixa eu ver…".
  */

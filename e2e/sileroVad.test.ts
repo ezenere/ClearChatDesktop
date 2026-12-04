@@ -23,7 +23,13 @@ import { SILERO_WEIGHTS_COUNT } from '../src/shared/sileroVadWeights.ts'
 import { LevelGate, SpeechGate, dbToRms } from '../src/shared/speechGate.ts'
 import { AdaptiveTurnGate, MAX_UTTERANCE_MS } from '../src/shared/voiceTurn.ts'
 import { DEFAULT_TURN_TIMING } from '../src/shared/voice.ts'
-import { concat, syntheticSpeech, syntheticTyping, whiteNoise } from './fixtures/syntheticAudio.ts'
+import {
+  concat,
+  mix,
+  syntheticSpeech,
+  syntheticTyping,
+  whiteNoise
+} from './fixtures/syntheticAudio.ts'
 
 const FIX = join(import.meta.dirname, 'fixtures')
 const ref = JSON.parse(readFileSync(join(FIX, 'vad-reference.json'), 'utf8')) as Record<
@@ -206,6 +212,51 @@ test('ruído alto CONSTANTE acima da ativação não segura a fala: só o nível
     vad.every((x) => !x),
     'com o modelo: nenhum quadro é fala'
   )
+})
+
+test('mudo no próprio microfone (silêncio digital): não ensina o piso; ao voltar mais alto, o piso reaprende em ~½ s', () => {
+  // QuadCast mudo pelo botão: a captura recebe zeros; ao desmutar, o ruído de sala volta ~17 dB mais
+  // alto (o supressor do navegador desaprendeu — medido: −61 → −43 dBFS) e virava "fala" por 5 s+
+  const before = whiteNoise(16000 * 3, -61, 1)
+  const muted = new Float32Array(16000 * 4)
+  const after = whiteNoise(16000 * 4, -43, 2)
+  const sig = concat(before, muted, after)
+  const g = new LevelGate({ activationDb: -45 })
+  const voiced: boolean[] = []
+  let floorBeforeMute = 0
+  let silentSeen = false
+  let resumedAt = -1
+  for (let o = 0, i = 0; o + 512 <= sig.length; o += 512, i++) {
+    voiced.push(g.pushSamples(sig.subarray(o, o + 512), 16000, { frameMs: 32 }))
+    const t = o / 16000
+    if (t < 3) floorBeforeMute = g.noiseFloorDb
+    if (t > 4 && t < 7) {
+      silentSeen ||= g.inputSilent
+      assert.ok(
+        Math.abs(g.noiseFloorDb - floorBeforeMute) < 1,
+        `o mudo não ensina o piso (${g.noiseFloorDb})`
+      )
+    }
+    if (resumedAt < 0 && t > 6.5 && g.inputResumedAgoMs === 0) resumedAt = i
+  }
+  assert.ok(silentSeen, 'entrada muda reconhecida')
+  assert.ok(resumedAt >= 0, 'volta do sinal reconhecida')
+  const falseMs = voiced.slice(resumedAt).filter(Boolean).length * 32
+  assert.ok(falseMs <= 700, `só o nível: ${falseMs} ms de "fala" depois de desmutar (era 5 s+)`)
+  assert.ok(
+    voiced.slice(resumedAt + 40).every((v) => !v),
+    'depois de ~1,3 s, nenhum quadro de ruído é fala'
+  )
+  assert.ok(g.inputResumedAgoMs > 3000, `conta desde a volta: ${g.inputResumedAgoMs}`)
+  // com o modelo: o ruído que volta nunca é fala; e a fala depois do mudo continua passando
+  const withSpeech = concat(sig, mix(whiteNoise(SPEECH.length, -43, 3), SPEECH))
+  const f = gateFrames(withSpeech, { vad: true })
+  const cut = Math.floor(sig.length / 512)
+  assert.ok(
+    f.slice(0, cut).every((v) => !v),
+    'com o modelo: nada antes da fala'
+  )
+  assert.ok(f.slice(cut).filter(Boolean).length * 32 > 1000, 'a fala depois do mudo passa')
 })
 
 test('com o modelo: fala abre (e fecha no silêncio); teclado e ruído no mesmo nível não', () => {
