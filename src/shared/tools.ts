@@ -314,7 +314,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   read_file: def(
     'read_file',
-    `Lê um arquivo de texto — e, se o modelo desta sessão aceitar, imagens (png/jpg/webp/gif) e PDF, que voltam como imagem/documento para você ver (ideal para conferir screenshots que você gerou; imagens grandes são reduzidas). Texto: retorna as linhas numeradas no formato "N\\tconteúdo" e sempre informa o total de linhas. Sem offset/limit devolve o arquivo inteiro se for pequeno; se for grande (mais de ${n(L.readDefaultLines)} linhas ou ~${n(L.readFullMaxChars)} caracteres, limitado também pelo teto de saída do chat), só o início + o total de linhas e como continuar. Com offset/limit lê a faixa pedida (a saída total é limitada; o cabeçalho diz de onde continuar). Linhas com mais de ${n(L.readMaxLineChars)} caracteres são cortadas. Para arquivos grandes, localize o trecho com search_files e leia só a faixa necessária. Também lê as saídas grandes de ferramentas que foram salvas em arquivo (o caminho vem no resultado da ferramenta) e os logs de process_start.`,
+    `Lê um arquivo de texto — e, se o modelo desta sessão aceitar, imagens (png/jpg/webp/gif) e PDF, que voltam como imagem/documento para você ver (ideal para conferir screenshots que você gerou; imagens grandes são reduzidas). Texto: retorna as linhas numeradas no formato "N\\tconteúdo" e sempre informa o total de linhas. Sem offset/limit devolve o arquivo inteiro se for pequeno; se for grande (mais de ${n(L.readDefaultLines)} linhas ou ~${n(L.readFullMaxChars)} caracteres, limitado também pelo teto de saída do chat), só o início + o total de linhas e como continuar. Com offset/limit lê a faixa pedida (a saída total é limitada; o cabeçalho diz de onde continuar). Linhas com mais de ${n(L.readMaxLineChars)} caracteres são cortadas. Para arquivos grandes, localize o trecho com search_files e leia só a faixa necessária. Também lê as saídas grandes de ferramentas que foram salvas em arquivo (o caminho vem no resultado da ferramenta), os logs de process_start e as cópias dos anexos do usuário (o caminho vem na mensagem, em "[cópia do anexo …]").`,
     {
       path: {
         type: 'string',
@@ -575,6 +575,12 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
         enum: ['none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'],
         description:
           'Esforço de raciocínio só deste subagente (padrão: o desta conversa). Tarefas simples/mecânicas: low; difíceis: high. Ajustado ao que o modelo aceita.'
+      },
+      attachments: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Imagens (png/jpg/webp/gif) ou PDFs que o subagente recebe junto com a tarefa, para ver o conteúdo: caminhos relativos ao diretório raiz, absolutos ou as cópias dos anexos que aparecem nas mensagens ("[cópia do anexo …]"). O modelo do subagente precisa ler o tipo.'
       }
     },
     ['task']

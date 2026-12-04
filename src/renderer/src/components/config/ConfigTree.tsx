@@ -303,7 +303,7 @@ export function ConfigTree(props: ConfigTreeProps): React.JSX.Element {
     'chat/root': {
       description: 'Confinar à raiz, shell em sandbox e o bloco de ambiente no prompt',
       summary: changedSummary(rootOptionsChanges(cfg, !!bwrap)),
-      inherit: ['confineToRoot', 'sandboxBash', 'envInPrompt'],
+      inherit: ['confineToRoot', 'sandboxBash', 'attachmentPaths', 'envInPrompt'],
       render: () => <RootOptions cfg={cfg} patch={patch} sessionId={chat?.mainSessionId} />
     },
     'chat/signature': {

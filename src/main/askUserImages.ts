@@ -16,6 +16,7 @@ import {
 import type { AskUserOption, AskUserQuestion } from '@shared/types'
 import { saveStoreFile } from './attachments'
 import { assertInsideRoot, resolvePath } from './tools/util'
+import { isAttachmentCopy } from './attachmentCopies'
 
 export interface ImageResolveCtx {
   /** Diretório raiz (base dos caminhos relativos). */
@@ -132,7 +133,8 @@ async function download(url: string, ctx: ImageResolveCtx): Promise<string> {
 
 async function readLocal(ref: string, ctx: ImageResolveCtx): Promise<string> {
   const abs = resolvePath(ctx.root, ref)
-  if (ctx.confine) {
+  // cópias dos anexos (1.20.0): leitura liberada como na read_file
+  if (ctx.confine && !isAttachmentCopy(abs)) {
     try {
       await assertInsideRoot(ctx.root, abs, ref)
     } catch {

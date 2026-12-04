@@ -38,6 +38,7 @@ import { withCallNotes } from '@shared/voiceCallMarks'
 import { withoutCallAudioTags } from '@shared/audioTags'
 import { bwrapAvailable, shellLabel } from '../tools/bash'
 import { expandAttachments, hoistToolMedia } from '../attachments'
+import { attachmentCopyDir, withAttachmentPaths } from '../attachmentCopies'
 import { paramSupport, type ParamSupport } from '@shared/modelParams'
 import { cachedModelInfo } from '../providers'
 import { adapterFor, buildHeaders, chatCompletionsUrl } from './adapters'
@@ -849,7 +850,25 @@ export function buildRequest(
     sentHistory(history, kind, native, opts.noReplay, callTagsActive(chat, session)),
     opts.replay === false ? null : { providerId: provider.id, model: session.model }
   )
-  const hist = nd.messages
+  // anexos (1.20.0, `attachmentPaths` — ausente = ligado): linha com o caminho de uma cópia para as
+  // tools depois de cada anexo das mensagens do usuário (a cópia é refeita aqui se sumiu)
+  const paths =
+    cfg.attachmentPaths !== false
+      ? withAttachmentPaths(nd.messages)
+      : { messages: nd.messages, added: 0, failed: [] as string[] }
+  const hist = paths.messages
+  const attachmentNotes = [
+    ...(paths.added
+      ? [
+          `Anexos: cada um vai com o caminho de uma cópia em ${attachmentCopyDir()} (as tools leem mesmo confinadas à raiz; a pasta temporária pode ser limpa — a cópia é refeita a cada request). Desligue em Configurações do chat › Chat › Raiz e ambiente › "Caminho dos anexos".`
+        ]
+      : []),
+    ...(paths.failed.length
+      ? [
+          `Não foi possível criar a cópia de ${paths.failed.map((n) => `"${n}"`).join(', ')} em ${attachmentCopyDir()}: ${paths.failed.length > 1 ? 'foram' : 'foi'} sem o caminho.`
+        ]
+      : [])
+  ]
   // prompt fixo: o da versão local, ou o nativo com as adiadas EFETIVAS desta request
   const sys = systemContent(
     chat,
@@ -884,7 +903,11 @@ export function buildRequest(
   const extra = parseExtraBody(params.extraBody)
   // Só o que o modelo aceita (o resto fica salvo no chat, mas não vai) — ver @shared/modelParams.
   const support = filterParams(params, kind, provider.id, session.model, extra)
-  const notes = [...toolSearchNotes(toolSearch, plan.full.length), ...support.notes]
+  const notes = [
+    ...toolSearchNotes(toolSearch, plan.full.length),
+    ...support.notes,
+    ...attachmentNotes
+  ]
   const extras = { ...(notes.length ? { notes } : {}), toolSearch }
 
   if (kind === 'claude-code') {
@@ -905,9 +928,13 @@ export function buildRequest(
     delete body.stream
     const chatId = (chat as { id?: string }).id
     const engineRead = nativeRead
-      ? [cfg.cwd, chatToolOutputDir(chatId), chatProcessLogGlob(chatId)].filter(
-          (d): d is string => !!d
-        )
+      ? [
+          cfg.cwd,
+          chatToolOutputDir(chatId),
+          chatProcessLogGlob(chatId),
+          // as cópias dos anexos (attachmentPaths) — a Read nativa lê como a read_file
+          ...(paths.added ? [attachmentCopyDir()] : [])
+        ].filter((d): d is string => !!d)
       : undefined
     const engineNotes = [
       `Motor Claude Code (assinatura): o \`claude\` deste computador roda o turno. Antes do system prompt ele acrescenta a linha fixa "${CLAUDE_CODE_PREFIX}" — o resto é só o que está aqui (sem CLAUDE.md nem lembretes de ambiente/data).`,

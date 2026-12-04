@@ -249,6 +249,11 @@ export interface ChatConfig {
   confineToRoot: boolean
   /** Roda o shell (tool `shell` e process_start) via bubblewrap (raiz gravável, resto do FS somente leitura). Padrão false. */
   sandboxBash: boolean
+  /**
+   * Protocolo 1.20.0: junto de cada anexo vai o caminho de uma cópia para as tools (pasta temporária
+   * do sistema — main/attachmentCopies.ts). Ausente = ligado; só `false` desliga.
+   */
+  attachmentPaths?: boolean
   /** Janela de contexto (tokens) — sobrescreve a informada pelo provider (/models). */
   contextWindow?: number | null
   /** Fração da janela a partir da qual o app sugere compactar (padrão 0.9). */

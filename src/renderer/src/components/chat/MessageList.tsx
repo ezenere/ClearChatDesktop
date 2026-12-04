@@ -795,7 +795,12 @@ function SyntheticMessage({
   const m = msg.message
   const text = messageText(m.content)
   const isToolResult = /^<tool_result/.test(text)
-  return (
+  // tarefa de subagente com anexos (delegate_task `attachments`): as miniaturas abaixo da linha
+  const media =
+    m.role === 'user' && Array.isArray(m.content) && m.content.some((p) => p._attachment)
+      ? m.content
+      : null
+  const row = (
     <div className="group/msg flex items-center gap-2 py-1.5 pl-1 text-[12px] text-subtle">
       <span className="h-px w-4 bg-border-strong" />
       <span className="shrink-0">
@@ -816,6 +821,15 @@ function SyntheticMessage({
         </span>
       )}
       <MsgTime ts={msg.createdAt} />
+    </div>
+  )
+  if (!media) return row
+  return (
+    <div>
+      {row}
+      <div className="pb-1.5 pl-7">
+        <MessageAttachments parts={media} align="start" />
+      </div>
     </div>
   )
 }

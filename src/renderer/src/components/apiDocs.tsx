@@ -494,6 +494,31 @@ export function ConfineInfo(): React.JSX.Element {
   )
 }
 
+export function AttachmentPathsInfo(): React.JSX.Element {
+  return (
+    <ApiInfo title="Caminho dos anexos" side="left">
+      <p>
+        Cada anexo que você manda (imagem, PDF, áudio ou arquivo de texto) continua indo inteiro ao
+        modelo; com isto ligado, logo depois dele vai também a linha{' '}
+        <C>
+          {
+            '[cópia do anexo "foto.png" (imagem, 140 KB) para as tools: /tmp/clearchat-1000/attachments/3fa2c9d1e8b04f71-foto.png]'
+          }
+        </C>
+        .
+      </p>
+      <p>
+        É uma cópia na pasta temporária do sistema (só do seu usuário), refeita a cada request — o
+        sistema pode limpá-la, e o app apaga as que passam de 7 dias. O modelo pode lê-la mesmo com
+        &quot;Confinar ferramentas à raiz&quot; (<C>read_file</C>, <C>present_file</C>), usá-la no
+        shell (no sandbox ela é montada só leitura), copiá-la para o projeto ou mandá-la a um
+        subagente (<C>delegate_task</C> com <C>attachments</C>). Gravar nela é recusado.
+      </p>
+      <p>A linha aparece no &quot;Ver request&quot;. Desligado, o anexo vai sem ela.</p>
+    </ApiInfo>
+  )
+}
+
 export function SandboxInfo(): React.JSX.Element {
   return (
     <ApiInfo title="Shell em sandbox (bubblewrap)" side="left">

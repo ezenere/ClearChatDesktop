@@ -4,7 +4,15 @@
 // Rodar: npm run test:unit
 import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
-import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import Database from 'better-sqlite3'
@@ -22,11 +30,13 @@ import {
   validateAttachments
 } from '../src/main/attachments.ts'
 import { buildRequest } from '../src/main/agent/request.ts'
+import { attachmentCopyDir, setAttachmentCopyBase } from '../src/main/attachmentCopies.ts'
 import { buildCompactionRequest } from '../src/main/agent/compaction.ts'
 import { mapModel } from '../src/main/providers.ts'
 import {
   classifyAttachment,
   contentText,
+  formatSize,
   modalitySupport,
   modalityWarning,
   parseAttachmentUrl,
@@ -41,6 +51,7 @@ import type { ApiMessage, Chat, Provider, StoredMessage } from '../src/shared/ty
 const TMP = mkdtempSync(join(process.env.CLEARCHAT_TEST_TMP || tmpdir(), 'clearchat-att-'))
 const STORE = join(TMP, 'attachments')
 setAttachmentsDir(STORE)
+setAttachmentCopyBase(join(TMP, 'copies'))
 after(() => rmSync(TMP, { recursive: true, force: true }))
 
 const env = { os: 'Linux 6.0 (x64)', shell: 'bash' }
@@ -207,22 +218,52 @@ test('buildRequest: expande referências (base64), remove _attachment, determin�
   assert.ok(!wire.includes('_attachment'), 'campo privado vazou')
   assert.ok(!wire.includes('clearchat-attachment://'), 'referência não expandida')
   const u = (r1.body as any).messages[1].content
+  // cada anexo + a linha com o caminho da cópia (attachmentPaths, ligada por padrão)
+  const line = (name: string, what: string, file: string): any => ({
+    type: 'text',
+    text: `[cópia do anexo "${name}" (${what}) para as tools: ${join(attachmentCopyDir(), `${file.slice(0, 16)}-${name}`)}]`
+  })
   assert.deepEqual(u[0], {
     type: 'image_url',
     image_url: { url: `data:image/png;base64,${Buffer.from(PNG).toString('base64')}` }
   })
-  assert.deepEqual(u[1], {
+  assert.deepEqual(u[1], line('a.png', `imagem, ${formatSize(PNG.length)}`, img.file))
+  assert.deepEqual(u[2], {
     type: 'file',
     file: {
       filename: 'r.pdf',
       file_data: `data:application/pdf;base64,${Buffer.from(PDF).toString('base64')}`
     }
   })
-  assert.deepEqual(u[2], {
+  assert.deepEqual(u[3], line('r.pdf', `PDF, ${formatSize(PDF.length)}`, pdf.file))
+  assert.deepEqual(u[4], {
     type: 'input_audio',
     input_audio: { data: Buffer.from(WAV).toString('base64'), format: 'wav' }
   })
-  assert.deepEqual(u[3], { type: 'text', text: 'o que é isso?' })
+  assert.deepEqual(u[5], line('voz.wav', `áudio, ${formatSize(WAV.length)}`, wav.file))
+  assert.deepEqual(u[6], { type: 'text', text: 'o que é isso?' })
+  assert.equal(u.length, 7)
+  // as cópias existem, com os mesmos bytes do anexo
+  assert.deepEqual(
+    readFileSync(join(attachmentCopyDir(), `${img.file.slice(0, 16)}-a.png`)),
+    Buffer.from(PNG)
+  )
+  // a nota do preview (Ver request — não vai ao modelo) fala das cópias e de onde desligar
+  assert.ok(r1.notes?.some((n) => /^Anexos: cada um vai com o caminho de uma cópia/.test(n)))
+  assert.ok(!JSON.stringify(r1.body).includes('Anexos: cada um'))
+  // desligado: sem linhas nem nota (formato antigo)
+  const off = buildRequest(
+    chat({ attachmentPaths: false }),
+    { depth: 0, model: 'm' },
+    hist,
+    provider,
+    env
+  )
+  const uo = (off.body as any).messages[1].content
+  assert.equal(uo.length, 4)
+  assert.deepEqual(uo[3], { type: 'text', text: 'o que é isso?' })
+  assert.ok(!JSON.stringify(off.body).includes('cópia do anexo'))
+  assert.ok(!off.notes?.some((n) => n.startsWith('Anexos:')))
   // expandAttachments isolado: mensagens sem anexo ficam como estão (mesmo objeto)
   const plain: ApiMessage = { role: 'user', content: 'x' }
   assert.equal(expandAttachments([plain])[0], plain)
@@ -231,19 +272,31 @@ test('buildRequest: expande referências (base64), remove _attachment, determin�
 test('cache_control com parts mistos: último text part; só anexo marca o último part; text de arquivo conta', () => {
   const img = saveAttachment({ name: 'a.png', data: PNG })
   const txt = saveAttachment({ name: 'n.md', data: new TextEncoder().encode('# t') })
-  // última user = [imagem, texto] → breakpoint no texto (fim da mensagem)
+  // última user = [imagem, linha da cópia, texto] → breakpoint no texto (fim da mensagem)
   let hist = [sm({ role: 'user', content: buildUserContent('veja', [img]) })]
   let body = buildRequest(chat(), { depth: 0, model: 'm' }, hist, provider, env).body as any
   let last = body.messages.at(-1).content
   assert.equal(last[0].cache_control, undefined)
-  assert.deepEqual(last[1], { type: 'text', text: 'veja', cache_control: { type: 'ephemeral' } })
+  assert.equal(last[1].cache_control, undefined)
+  assert.match(last[1].text, /^\[cópia do anexo "a\.png"/)
+  assert.deepEqual(last[2], { type: 'text', text: 'veja', cache_control: { type: 'ephemeral' } })
+  // só imagem, com a linha → a linha (último part) recebe o breakpoint
+  hist = [sm({ role: 'user', content: buildUserContent('', [img]) })]
+  body = buildRequest(chat(), { depth: 0, model: 'm' }, hist, provider, env).body as any
+  last = body.messages.at(-1).content
+  assert.equal(last.length, 2)
+  assert.equal(last[0].cache_control, undefined)
+  assert.deepEqual(last[1].cache_control, { type: 'ephemeral' })
+  // daqui em diante, o formato sem as linhas (attachmentPaths desligada)
+  const noPaths = (over: Partial<Chat['config']> = {}): Chat =>
+    chat({ attachmentPaths: false, ...over })
   // só imagem (sem texto) → o próprio part da imagem recebe o breakpoint; o anterior não
   hist = [
     sm({ role: 'user', content: 'antes' }),
     sm({ role: 'assistant', content: 'ok' }),
     sm({ role: 'user', content: buildUserContent('', [img]) })
   ]
-  body = buildRequest(chat(), { depth: 0, model: 'm' }, hist, provider, env).body as any
+  body = buildRequest(noPaths(), { depth: 0, model: 'm' }, hist, provider, env).body as any
   last = body.messages.at(-1).content
   assert.equal(last.length, 1)
   assert.equal(last[0].type, 'image_url')
@@ -253,7 +306,7 @@ test('cache_control com parts mistos: último text part; só anexo marca o últi
   assert.equal(body.messages.at(-2).content, 'ok')
   // só arquivo de texto → o part text do arquivo recebe o breakpoint
   hist = [sm({ role: 'user', content: buildUserContent('', [txt]) })]
-  body = buildRequest(chat(), { depth: 0, model: 'm' }, hist, provider, env).body as any
+  body = buildRequest(noPaths(), { depth: 0, model: 'm' }, hist, provider, env).body as any
   last = body.messages.at(-1).content
   assert.equal(last.length, 1)
   assert.deepEqual(last[0].cache_control, { type: 'ephemeral' })
@@ -261,8 +314,13 @@ test('cache_control com parts mistos: último text part; só anexo marca o últi
   assert.equal(last[0]._attachment, undefined)
   // sem cache: nenhum cache_control, mas expansão/remoção continuam
   hist = [sm({ role: 'user', content: buildUserContent('veja', [img]) })]
-  body = buildRequest(chat({ cacheEnabled: false }), { depth: 0, model: 'm' }, hist, provider, env)
-    .body as any
+  body = buildRequest(
+    noPaths({ cacheEnabled: false }),
+    { depth: 0, model: 'm' },
+    hist,
+    provider,
+    env
+  ).body as any
   assert.ok(!JSON.stringify(body).includes('cache_control'))
   assert.ok(body.messages.at(-1).content[0].image_url.url.startsWith('data:image/png;base64,'))
 })
@@ -290,8 +348,13 @@ test('preview: base64 encurtado com tamanho, original intacto', () => {
   const parts = (body as any).messages.at(-1).content
   const b64 = Buffer.from(data).toString('base64')
   assert.equal(parts[0].image_url.url, `data:image/png;base64,${b64.slice(0, 24)}…(2.9 KB)`)
-  assert.match(parts[1].input_audio.data, /^[A-Za-z0-9+/]{24}…\(2\.0 KB\)$/)
-  assert.deepEqual(parts[2], { type: 'text', text: 'oi', cache_control: { type: 'ephemeral' } })
+  assert.match(
+    parts[1].text,
+    /^\[cópia do anexo "g\.png" \(imagem, 2\.9 KB\) para as tools: .+-g\.png\]$/
+  )
+  assert.match(parts[2].input_audio.data, /^[A-Za-z0-9+/]{24}…\(2\.0 KB\)$/)
+  assert.match(parts[3].text, /^\[cópia do anexo "g\.wav"/) // o caminho não é encurtado
+  assert.deepEqual(parts[4], { type: 'text', text: 'oi', cache_control: { type: 'ephemeral' } })
   // nada a encurtar → mesmo objeto
   const plain = { messages: [{ role: 'user', content: 'x' }] }
   assert.equal(truncateBodyForPreview(plain).body, plain)

@@ -128,6 +128,7 @@ export function rootOptionsChanges(cfg: ChatConfig, bwrap: boolean): string[] {
   const changes: string[] = []
   if (cfg.confineToRoot === false) changes.push('sem confinar')
   if (bwrap && cfg.sandboxBash) changes.push('sandbox')
+  if (cfg.attachmentPaths === false) changes.push('sem caminho dos anexos')
   if (!cfg.envInPrompt) changes.push('sem bloco de ambiente')
   return changes
 }

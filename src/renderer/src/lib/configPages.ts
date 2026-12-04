@@ -88,7 +88,16 @@ const CHAT: PageShape = {
     {
       id: 'root',
       title: 'Raiz e ambiente',
-      keywords: ['confinar à raiz', 'sandbox', 'bwrap', 'bloco de ambiente', 'ambiente no prompt']
+      keywords: [
+        'confinar à raiz',
+        'sandbox',
+        'bwrap',
+        'caminho dos anexos',
+        'cópia dos anexos',
+        'anexos para as tools',
+        'bloco de ambiente',
+        'ambiente no prompt'
+      ]
     },
     {
       id: 'signature',

@@ -216,6 +216,8 @@ import { canResume } from '../engines/cursor'
 import { outcomeToMcp } from '../engines/mcpResult'
 import { claudeProjectsDir } from '../engines/claudeCode'
 import { attachmentPart, expandAttachments, saveAttachment } from '../attachments'
+import { attachmentCopyDirIfReady } from '../attachmentCopies'
+import { delegateAttachmentParts } from './delegateAttachments'
 import { connectionErrorText, isConnectionFailure, retryAppClosedText } from '@shared/network'
 import {
   callWithNetworkRetry,
@@ -2555,12 +2557,14 @@ async function localToolContext(
   const sessionProvider =
     name === 'read_file' || name === 'skill_read' ? providerFor(chat, session) : null
   const sandbox = !!chat.config.sandboxBash
-  // skills: as ativas desta sessão (tools) e, no sandbox, as pastas delas montadas só leitura
+  // skills: as ativas desta sessão (tools) e, no sandbox, as pastas delas montadas só leitura —
+  // com as cópias dos anexos (1.20.0; o /tmp do sandbox é privado)
   const skills = SKILL_TOOL_NAMES.includes(name) ? await sessionSkills(chat, session) : undefined
-  const roBinds =
-    sandbox && (name === 'shell' || name === 'process_start')
-      ? await sandboxSkillDirs(chat, session)
-      : undefined
+  let roBinds: string[] | undefined
+  if (sandbox && (name === 'shell' || name === 'process_start')) {
+    const copies = chat.config.attachmentPaths !== false ? attachmentCopyDirIfReady() : null
+    roBinds = [...(await sandboxSkillDirs(chat, session)), ...(copies ? [copies] : [])]
+  }
   const allProviders = name === 'list_models' ? modelSources(chat, session) : []
   return {
     cwd: root,
@@ -2703,7 +2707,20 @@ async function runDelegate(
   const target = await resolveSubagent(chat, session, args)
   if ('error' in target) return { content: target.error, status: 'error' }
   const { model, providerId } = target
-  const providerName = providersRepo.get(providerId)?.name ?? providerId
+  const childProvider = providersRepo.get(providerId)
+  const providerName = childProvider?.name ?? providerId
+  // anexos (1.20.0): imagens/PDFs que vão na mensagem do subagente — conferidos antes de criá-lo
+  const attached = await delegateAttachmentParts(
+    args.attachments,
+    { cwd: chat.config.cwd, confine: chat.config.confineToRoot !== false, chatId: chat.id },
+    childProvider
+      ? {
+          providerKind: providerKind(childProvider),
+          model: async () => (await listModels(childProvider)).find((m) => m.id === model) ?? null
+        }
+      : undefined
+  )
+  if ('error' in attached) return { content: attached.error, status: 'error' }
   // nota de resolução (ex.: modelo achado em outro provedor) — vai no início do resultado
   const note = target.note ? `[nota: ${target.note}]\n\n` : ''
   const rawTitle =
@@ -2725,7 +2742,11 @@ async function runDelegate(
   emit({ type: 'session-created', session: child })
   const taskMsg = append(
     child.id,
-    { role: 'user', content: task },
+    // com anexos: os parts antes da tarefa (Anthropic recomenda imagens antes do texto)
+    {
+      role: 'user',
+      content: attached.parts.length ? [...attached.parts, { type: 'text', text: task }] : task
+    },
     {
       synthetic: true,
       ...delegateTaskMeta(effort)

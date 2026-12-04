@@ -350,6 +350,11 @@ servidor só guarda dados cifrados). Contrato completo em [`docs/SYNC_PROTOCOL.m
 - Aviso quando o modelo não declara a modalidade (`input_modalities` do `/models`); enviar assim
   mesmo exige confirmação. PDF no OpenRouter funciona com qualquer modelo (o OpenRouter extrai o texto).
 - Arquivos órfãos (chat/mensagem apagados) são removidos no próximo início do app.
+- **Caminho dos anexos** (padrão ligado; Configurações do chat › Chat › Raiz e ambiente): junto de
+  cada anexo vai a linha `[cópia do anexo "nome" (tipo, tamanho) para as tools: <caminho>]` — uma
+  cópia em `<tmp>/clearchat-<uid>/attachments/` (pasta 0700; apagada pelo sistema ou após 7 dias,
+  refeita a cada request). As tools de leitura a leem mesmo confinadas à raiz, o shell em sandbox a vê
+  só leitura e o `delegate_task` aceita `attachments` (imagens/PDFs) para o subagente ver o arquivo.
 
 ## Mock de UI (sem backend)
 
@@ -372,6 +377,8 @@ npm run test:unit   # seletor de modelos (e2e/models.test.ts: grupos por provedo
                     # personas (snapshot/aplicar: campos copiados, cwd opcional, params, sanitização),
                     # anexos (e2e/attachments.test.ts: codificação por tipo, expansão determinística, _attachment removido,
                     # cache_control com parts mistos, preview encurtado, arquivo ausente, compactação, GC),
+                    # cópias dos anexos (e2e/attachmentCopies.test.ts: nome, pasta 0700/symlink, cópia refeita,
+                    # poda, linha após cada anexo, leitura confinada, escrita recusada, delegate_task attachments),
                     # confinação de caminhos, janelas do read_file, bash (corte início/fim + cd persistente),
                     # search/find_files, list_models (filtro/ordem/formato/corte) e erro de delegate,
                     # read_history (faixa/busca/corte), cabeçalho/saltos/ciclo de espera entre chats,
@@ -480,6 +487,10 @@ OPENROUTER_API_KEY=... node e2e/ui.spec.ts 'delegate'
   arquivo ausente e GC no reinício. UI (`node e2e/ui.spec.ts anexos`): botão (diálogo mockado no main),
   colar imagem, chips, aviso de modalidade + confirmação, miniatura/lightbox/prévia na mensagem enviada e
   "Ver request" encurtado.
+- Caminho dos anexos (`npm run build` + `CLEARCHAT_E2E_DIR=… node e2e/attachment-paths.spec.ts`, provedor
+  falso local, sem custo): imagem colada → imagem + linha da cópia na request; `read_file` da cópia com o
+  chat confinado; `delegate_task` com `attachments` (o subagente recebe a imagem e a linha dele; a mensagem
+  de tarefa mostra o anexo); interruptor desligado → sem a linha; cópias em `<userData>/tmp-copies`.
 - O E2E do backend cobre ainda: compactação ponta a ponta (resumo persistido, request a partir da
   fronteira, conversa coerente depois, Parar cancela sem salvar), compactação automática e
   "tentar de novo", compactação reaproveitando o cache (Haiku), aviso de arquivo grande,

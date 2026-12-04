@@ -7,6 +7,7 @@ import type { MediaContext } from './media'
 import type { HistoryStore } from '../historyStore'
 import type { SkillInfo } from '@shared/skills'
 import type { FileReader } from '@shared/tools'
+import { isAttachmentCopy } from '../attachmentCopies'
 import {
   isReadableToolOutput,
   isToolOutputTarget,
@@ -312,8 +313,9 @@ export async function resolveToolPath(
 
 /**
  * Caminho de LEITURA (read_file, search_files): como resolveToolPath, mas com confineToRoot também
- * aceita as saídas salvas deste chat (toolOutputs.ts) e os logs dos processos dele — só arquivos
- * comuns, pelo realpath (symlink para fora continua negado). Saída salva que já foi apagada → erro
+ * aceita as saídas salvas deste chat (toolOutputs.ts), os logs dos processos dele e as cópias dos
+ * anexos (attachmentCopies.ts, 1.20.0) — só arquivos comuns, pelo realpath (symlink para fora
+ * continua negado). Saída salva que já foi apagada → erro
  * explicando (em vez de "caminho não encontrado").
  */
 export async function resolveReadPath(
@@ -337,16 +339,21 @@ export async function resolveReadPath(
     await assertInsideRoot(ctx.cwd, abs, original)
   } catch (e) {
     if (e instanceof ToolError && (await isReadableToolOutput(ctx.chatId, abs))) return abs
+    if (e instanceof ToolError && isAttachmentCopy(abs)) return abs
     throw e
   }
   return abs
 }
 
-/** write_file/edit_file: as saídas salvas são somente leitura (com ou sem confinação). */
+/** write_file/edit_file: as saídas salvas e as cópias dos anexos são somente leitura (com ou sem confinação). */
 export async function assertWritable(abs: string, original?: string): Promise<void> {
   if (await isToolOutputTarget(abs))
     throw new ToolError(
       `Erro: "${original || abs}" é uma saída salva de ferramenta (somente leitura). Grave em outro caminho.`
+    )
+  if (isAttachmentCopy(abs))
+    throw new ToolError(
+      `Erro: "${original || abs}" é a cópia de um anexo (somente leitura). Para editar, copie para o diretório raiz e grave lá.`
     )
 }
 

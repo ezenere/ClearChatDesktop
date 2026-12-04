@@ -53,6 +53,7 @@ const FIELD_LABELS: Record<string, string> = {
   maxToolOutputChars: 'limites',
   confineToRoot: 'raiz',
   sandboxBash: 'raiz',
+  attachmentPaths: 'anexos',
   cwd: 'diretório raiz'
 }
 

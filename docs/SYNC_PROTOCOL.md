@@ -1,6 +1,6 @@
 # ClearChat Sync — Protocolo v1 (contrato)
 
-> **Versão do protocolo: 1.19.0** · status: contrato inicial (ainda sem implementação) · data: 2026-12-01
+> **Versão do protocolo: 1.20.0** · status: contrato inicial (ainda sem implementação) · data: 2026-12-04
 >
 > ⚠️ **AVISO — CONTRATO COMPARTILHADO ENTRE OS REPOSITÓRIOS**
 > Fonte única: `docs/SYNC_PROTOCOL.md` e `docs/test-vectors/` do repositório pai `ezenere/ClearChat`.
@@ -376,7 +376,7 @@ Todo plaintext é um objeto JSON com `sv` (versão do esquema do tipo, hoje `1`)
 `environment`/`capture`/`capturePrompts`/`thinkingTokens`/`cache` (os dois últimos desde 1.4.1), `ContextCaptureConfig.thinkingTokens`/`cache` (desde 1.4.1),
 `MessageMeta.autoTitle`/`presentFiles`/`reasoningMs`; desde 1.5.0, tipos do app com o áudio (depois do 0.9.0):
 `ChatConfig.voice` (§4.3.6), `MessageMeta.voice`/`voiceCall` e `MessageMeta.kind: 'voice-call'` (§4.3.8),
-`VoiceCallConfig.endCall`/`promptMode`; desde 1.10.0, `ChatConfig.overrides` — herança ao vivo da persona, §4.3.6; desde 1.11.0, `ChatConfig.toolsCompact`/`toolsFull` e as tools `datetime`/`search_tool`, §4.3.6; desde 1.12.0, `ApiMessage.native`, `MessageMeta.toolSearch` e a tool `tool_search` (antes `search_tool`), §4.3.6/§4.3.8; desde 1.13.0, `MessageMeta.openFile`, §4.3.8; desde 1.14.0, `ChatConfig.mcpServers`/`mcpSubagents` — conectores, §4.3.10; desde 1.15.0, as tools de agendamento e `MessageMeta.kind: 'schedule'`/`schedule`, §4.3.6/§4.3.8; desde 1.16.0, a tool `weather`, §4.3.6; desde 1.17.0, o provedor do `nearby_places`, §4.3.6; desde 1.18.0, `SmartApproveConfig.maxTokens`, a coleta do chat/persona campo a campo, as frases próprias `VoiceCallConfig.toolPhrasePool`/`fillerPool` e `MessageMeta.delegate`, §4.3.6/§4.3.8; desde 1.19.0, os tipos de provedor `claude-code`/`antigravity` — motores de assinatura, §4.3.1). Leitores DEVEM ignorar campos
+`VoiceCallConfig.endCall`/`promptMode`; desde 1.10.0, `ChatConfig.overrides` — herança ao vivo da persona, §4.3.6; desde 1.11.0, `ChatConfig.toolsCompact`/`toolsFull` e as tools `datetime`/`search_tool`, §4.3.6; desde 1.12.0, `ApiMessage.native`, `MessageMeta.toolSearch` e a tool `tool_search` (antes `search_tool`), §4.3.6/§4.3.8; desde 1.13.0, `MessageMeta.openFile`, §4.3.8; desde 1.14.0, `ChatConfig.mcpServers`/`mcpSubagents` — conectores, §4.3.10; desde 1.15.0, as tools de agendamento e `MessageMeta.kind: 'schedule'`/`schedule`, §4.3.6/§4.3.8; desde 1.16.0, a tool `weather`, §4.3.6; desde 1.17.0, o provedor do `nearby_places`, §4.3.6; desde 1.18.0, `SmartApproveConfig.maxTokens`, a coleta do chat/persona campo a campo, as frases próprias `VoiceCallConfig.toolPhrasePool`/`fillerPool` e `MessageMeta.delegate`, §4.3.6/§4.3.8; desde 1.19.0, os tipos de provedor `claude-code`/`antigravity` — motores de assinatura, §4.3.1; desde 1.20.0, `ChatConfig.attachmentPaths` e o `attachments` da tool `delegate_task`, §4.3.6). Leitores DEVEM ignorar campos
 desconhecidos e DEVEM preservá-los ao regravar (merge por campo); escritores NÃO DEVEM enviar `undefined`.
 
 #### 4.3.1 `provider`
@@ -650,7 +650,7 @@ ChatConfig.overrides?: { [unidade: string]: true }   // unidades próprias do ch
   | `mcpServers.<id>` | `mcpServers[<id>]` (desde 1.14.0 — cada conector é uma unidade; ausente = desligado, §4.3.10) |
   | `appSignature` | `appSignature` + `appSignatureCustom` |
   | `smartApprove`, `memory`, `skills` | a seção inteira |
-  | qualquer outra chave de `PresetConfig` (`systemPrompt`, `nativeTools`, `toolsInPrompt`, `toolsPromptText`, `envInPrompt`, `cacheEnabled`, `subagentSystemPrompt`, `acceptEditsInRoot`, `contextWindow`, `compactThreshold`, `autoCompact`, `compactPrompt`, `maxToolOutputChars`, `confineToRoot`, `sandboxBash` e as que vierem) | a própria chave |
+  | qualquer outra chave de `PresetConfig` (`systemPrompt`, `nativeTools`, `toolsInPrompt`, `toolsPromptText`, `envInPrompt`, `cacheEnabled`, `subagentSystemPrompt`, `acceptEditsInRoot`, `contextWindow`, `compactThreshold`, `autoCompact`, `compactPrompt`, `maxToolOutputChars`, `confineToRoot`, `sandboxBash`, `attachmentPaths` e as que vierem) | a própria chave |
 
   Ficam **fora** de `overrides`: `voice` (cada campo `null` da `voice` do chat já herda a persona ao vivo
   desde 1.5.0 — "voltar a herdar" = `null`), `cwd` (local, §4.4), `presetId` e `capturedContext`
@@ -948,6 +948,39 @@ gravado na config):
   (o OpenRouter só reconhece tools de busca por nomes como `tool_search`). Leitores DEVEM tratar
   `search_tool` como `tool_search` (chamadas no histórico e execução); o histórico não é regravado — o
   host PODE trocar o nome na cópia enviada. Nenhum dos dois nomes vai em `enabledTools`/`toolsFull`.
+
+**Caminho dos anexos para as tools (desde 1.20.0).**
+```ts
+ChatConfig.attachmentPaths?: boolean   // "Caminho dos anexos"; ausente = true (padrão do app)
+```
+- **O que faz (host com tools de arquivo — hoje o computador).** Ligado, o host acrescenta **na cópia
+  enviada** (nunca no histórico), logo depois de cada anexo de uma mensagem `user` (parts com
+  referência `clearchat-attachment://`, §14 — imagem, PDF, áudio ou arquivo de texto), um part de texto
+  `[cópia do anexo "<nome>" (<tipo>, <tamanho>) para as tools: <caminho>]`, onde `<caminho>` é uma
+  **cópia** do arquivo numa pasta temporária do próprio host (detalhe local; no app de computador,
+  `<tmp>/clearchat-<uid>/attachments/<sha256[0:16]>-<nome>`, pasta só do usuário). O modelo continua
+  recebendo o conteúdo do anexo como antes; a linha só lhe dá um caminho para usar o arquivo com as
+  tools (ler, passar a um subagente, usar no shell, copiar para o projeto). A linha é derivada do part
+  persistido e da pasta do host: o mesmo texto a cada request (não quebra o cache de prefixo). Cópia que
+  não deu para criar → aquele anexo vai sem linha (o preview da request avisa).
+- **Regras das tools no host:** as cópias são **só leitura** e podem ser lidas pelas tools de leitura
+  mesmo com `confineToRoot` (só arquivos comuns dentro da pasta, depois de `realpath` — symlink para fora
+  continua recusado); gravar nelas é recusado. O host as refaz a cada request montada (a limpeza do
+  sistema pode apagá-las) e PODE apagar as que não foram usadas há dias. As cópias **nunca** sincronizam:
+  são do aparelho, como o store de anexos.
+- **`delegate_task` `attachments`** (`string[]`, opcional, até o limite de anexos por mensagem): imagens
+  (png/jpg/webp/gif) ou PDFs que o subagente recebe **como anexos** na mensagem de TAREFA (a 1ª da
+  subsessão: os parts de cada arquivo — descrição em texto + o anexo, como num resultado de `read_file`
+  — antes do texto da tarefa), com a mesma regra de caminho da `read_file` (raiz do chat, ou uma cópia de
+  anexo) e a mesma decisão por capacidade, contra o modelo **do subagente**: tipo que ele não lê (ou PDF
+  com capacidade desconhecida), outro tipo de arquivo ou caminho recusado → erro para o agente e nenhum
+  subagente criado. Os anexos são salvos no store como qualquer anexo (§14), então a mensagem sincroniza
+  como as outras.
+- **Herança (§4.3.6):** `attachmentPaths` é uma unidade; ausente vale `true` na comparação (como
+  `toolsCompact`). Persona sem o campo → ligado.
+- **Clientes:** só o host que monta a request usa o campo; o celular e o site o preservam. Apps
+  < 1.20.0 ignoram o campo (não mandam a linha) e não conhecem `attachments` no `delegate_task` (a
+  chamada roda sem os anexos).
 
 #### 4.3.7 `session`
 
@@ -2802,6 +2835,7 @@ gastem o limite do dono do e-mail ou o bloqueiem.
 | 1.17.0 | 2026-11-16 | Adição compatível — **lugares próximos pelo Google**: setting `placesProvider` (`'osm' \| 'google'`, §4.3.2; Google só com `googleMapsApiKey`); o `nearby_places` do celular usa o searchText do Google Maps Experience agent tools (viés no centro conhecido ou `near` no texto, 5 lugares por padrão, resumo do Google + lugares com distância e links do Maps, pedido de citar o link), e qualquer falha do Google vai ao OpenStreetMap com o motivo (§4.3.6). Apps < 1.17.0 ignoram o id e seguem no OpenStreetMap. Sem mudança no servidor além da versão. |
 | 1.18.0 | 2026-11-17 | Adições compatíveis (só campos opcionais em objetos que já sincronizam) — **Smart-Approve e frases por persona**: `SmartApproveConfig.maxTokens` (chat/persona) e `SmartApproveDefaults.judgeMaxTokens` (global), `number \| null`, inteiro ≥ 16, ausente/`null` = herda (chat/persona → global → 300) — o `max_tokens` da resposta do juiz deixa de ser fixo; `ContextCaptureConfig.maxTokens` sem teto (os apps prendiam em 4000); `SmartApproveConfig.capture` do chat/persona passa a ser **sobrescrita campo a campo** (`Partial<ContextCaptureConfig>`: cada campo presente vale, o ausente/`null` herda o `smartApproveDefaults.capture`; um bloco completo de antes continua valendo campo a campo — `maxTokens: null` nele agora herda o global em vez de 400; escritores gravam só os campos sobrescritos); frases próprias da persona/chat `VoiceCallConfig.toolPhrasePool` (`{ text ≤ 80, categories }[]`, máx. 40) e `fillerPool` (`{ text ≤ 80, contexts: FillerContext[] }[]`, máx. 16; `FillerContext` = `'question' \| 'command' \| 'correction' \| 'complex' \| 'generic'`), ausentes/`null` = herda (chat → persona → `voiceCallDefaults` do dispositivo → os do app) — a chamada escolhe as frases e os clipes por eles (os clipes ficam numa pasta própria por pool, detalhe local). Esforço de raciocínio próprio do subagente: a tool `delegate_task` ganha `reasoning_effort` (`'none' \| 'minimal' \| 'low' \| 'medium' \| 'high' \| 'xhigh' \| 'max'`, opcional) e a mensagem de TAREFA do subagente (a 1ª da subsessão) leva `MessageMeta.delegate` = `{ reasoningEffort?: ReasoningEffort \| null }` — o host aplica esse esforço nas requests da subsessão no lugar do `params.reasoning_effort` do chat (ajustado ao modelo como qualquer parâmetro). Apps < 1.18.0: ignoram os campos novos (juiz em 300, frases do dispositivo, subagente com o esforço do chat) e leem a coleta parcial completando com os padrões do app em vez do global. Sem mudança no servidor além da versão. |
 | 1.19.0 | 2026-12-01 | Adições compatíveis — **motores de assinatura**: `ProviderKind` ganha `claude-code` e `antigravity` (§4.3.1). O dispositivo que roda o turno dirige o CLI oficial instalado e logado nele (`claude`, `agy`), com a cota da assinatura; o registro `provider` não leva segredo (`baseUrl` = `claude-code://local`/`antigravity://local`, `apiKey` vazio), o login nunca sincroniza. Mensagens no formato de sempre (`usage` sem `cost`). Dispositivo sem o CLI não roda o turno. Apps < 1.19.0: inferem `openai` pela URL e o chat falha com erro de URL. **ChatGPT pela assinatura**: `ProviderKind` ganha `chatgpt` (Responses API com o login "Sign in with ChatGPT" feito em cada dispositivo; `baseUrl` = `https://api.openai.com/v1`, `apiKey` vazio; o login nunca sincroniza; apps < 1.19.0 inferem `openai` e recebem 401). Sem mudança no servidor além da versão. Merge do primeiro login (§12): personas e coleções **semeadas** pela instalação (ids fixos) e não alteradas não contam como dados locais e seguem o online (inclusive o tombstone) em qualquer prioridade. |
+| 1.20.0 | 2026-12-04 | Adição compatível — **caminho dos anexos para as tools** (§4.3.6): `ChatConfig.attachmentPaths` (`boolean`, ausente = ligado; unidade de herança, ausente vale `true`). Ligado, o host acrescenta na cópia enviada, depois de cada anexo de mensagem do usuário, o part `[cópia do anexo "<nome>" (<tipo>, <tamanho>) para as tools: <caminho>]` — o caminho de uma cópia numa pasta temporária do host (só leitura; liberada para as tools de leitura mesmo com `confineToRoot`; refeita a cada request; nunca sincroniza). A tool `delegate_task` ganha `attachments` (`string[]`, imagens/PDFs que o subagente recebe como anexos na mensagem de tarefa, com a decisão por capacidade do modelo dele). Apps < 1.20.0 ignoram o campo e o parâmetro. Sem mudança no servidor além da versão. |
 | 1.16.0 | 2026-11-16 | Adição compatível — **previsão do tempo**: tool `weather` (`place`/`country`, `latitude`+`longitude` ou a posição do aparelho que a fornece — o celular, com a aprovação de localização dele; `days`, `hours`, `past_days`), pelo Open-Meteo (geocodificação + previsão, sem chave; crédito CC BY 4.0 na saída) ou, escolhido em "Tempo e mapas", pelo Google (Maps Experience agent tools, um pedido por momento, atribuição na saída; o que ele não cobre e as falhas dele vão ao Open-Meteo); no padrão de tools do app, em qualquer aparelho, sem aprovação; chat antigo sem ela herda (§4.3.6). Settings novos `weatherProvider` e `googleMapsApiKey` (§4.3.2; apps < 1.16.0 ignoram os ids). Apps < 1.16.0 mostram a tool como desconhecida. Sem mudança no servidor além da versão. |
 | 1.15.0 | 2026-11-15 | Adição compatível — **agendamentos**: tools `schedule` (lembrete e/ou tool num horário fixo, daqui a X ou a cada X, com `times`), `schedule_list` e `schedule_stop` (só no computador, só na sessão principal; §4.3.6), item de aprovação `schedule` (padrão perguntar; vale o mais restritivo entre ele e a tool agendada; §4.3.2), mensagens `meta.kind: 'schedule'` (disparo que acorda o agente; aviso de cancelamento que não acorda) com `MessageMeta.schedule` (§4.3.8). Estado só do host e só com o app aberto (tabela local, §4.4): fechar o app ou o chat ir para outro aparelho cancela, com aviso. Stream: `snapshot.schedules` e o evento `schedules` (§11); comando `schedule.stop` (§8.6) — o servidor passa a aceitar o tipo. Apps < 1.15.0 mostram as tools como desconhecidas e as mensagens como sintéticas genéricas (vão ao modelo). |
 | 1.14.0 | 2026-11-15 | Adição compatível — **conectores (servidores MCP)**: registro `mcp_server` (LWW por campo; cadastro da conta: transporte stdio/HTTP, OAuth, aprovação por conector/tool, teto, última lista de tools vista) e a escolha por persona/chat em `ChatConfig.mcpServers` (unidade da herança por conector) e `mcpSubagents` (§4.3.10, §4.3.6). Estado do aparelho nunca sincronizado: stdio só roda depois de "Ativar neste computador" (comando exato; muda → confirma de novo), login OAuth e tokens por aparelho (`mcpLocal`/`mcpAuth`, §4.4). Servidor: aceita o tipo e anuncia `features.mcpServers` (§6.2); clientes só enviam o tipo com a feature. Merge do primeiro login deduplica conectores pelo nome e remapeia as chaves de `mcpServers` (§12). Conector ligado conta como ferramenta local na troca de host (§8.9). Apps < 1.14.0 ignoram o tipo (opaco) e preservam os campos da config. |

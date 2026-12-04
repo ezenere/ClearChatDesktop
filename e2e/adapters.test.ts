@@ -146,8 +146,13 @@ test('anthropic: imagem → image base64, PDF → document, áudio → placehold
   const pdf = saveAttachment({ name: 'doc.pdf', data: Buffer.from('%PDF-1.4 teste') })
   const wav = saveAttachment({ name: 'voz.wav', data: Uint8Array.from([82, 73, 70, 70, 0, 0]) })
   const hist = [sm({ role: 'user', content: buildUserContent('leia', [img, pdf, wav]) })]
-  const b = buildRequest(chat({ cacheEnabled: false }), { depth: 0, model: 'm' }, hist, anth, env)
-    .body as any
+  const b = buildRequest(
+    chat({ cacheEnabled: false, attachmentPaths: false }),
+    { depth: 0, model: 'm' },
+    hist,
+    anth,
+    env
+  ).body as any
   const c = b.messages[0].content
   assert.deepEqual(c[0], {
     type: 'image',
@@ -167,6 +172,17 @@ test('anthropic: imagem → image base64, PDF → document, áudio → placehold
   })
   assert.deepEqual(c[2], { type: 'text', text: '[áudio não suportado por este provider: voz.wav]' })
   assert.deepEqual(c[3], { type: 'text', text: 'leia' })
+  // com as linhas das cópias (padrão): cada anexo seguido do caminho, em text
+  const on = buildRequest(chat(), { depth: 0, model: 'm' }, hist, anth, env).body as any
+  const k = on.messages[0].content
+  assert.deepEqual(
+    k.map((p: any) => p.type),
+    ['image', 'text', 'document', 'text', 'text', 'text', 'text']
+  )
+  assert.match(k[1].text, /^\[cópia do anexo "a\.png" \(imagem, 6 B\) para as tools: .+-a\.png\]$/)
+  assert.match(k[3].text, /^\[cópia do anexo "doc\.pdf"/)
+  assert.match(k[5].text, /^\[cópia do anexo "voz\.wav"/)
+  assert.equal(k[6].text, 'leia')
   assert.ok(!JSON.stringify(b).includes('_attachment'))
   assert.ok(!JSON.stringify(b).includes('clearchat-attachment'))
 })

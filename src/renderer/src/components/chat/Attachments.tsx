@@ -345,12 +345,27 @@ function FileChip({ meta, text }: { meta: AttachmentMeta; text?: string }): Reac
   )
 }
 
-/** Anexos (e skills carregadas) de uma mensagem do usuário (acima do balão). */
-export function MessageAttachments({ parts }: { parts: ContentPart[] }): React.JSX.Element | null {
+/**
+ * Anexos (e skills carregadas) de uma mensagem do usuário (acima do balão). `align="start"`: a tarefa
+ * de um subagente com anexos (delegate_task `attachments`).
+ */
+export function MessageAttachments({
+  parts,
+  align = 'end'
+}: {
+  parts: ContentPart[]
+  align?: 'start' | 'end'
+}): React.JSX.Element | null {
   const items = parts.filter((p) => p._attachment || (p.type === 'text' && p._skill))
   if (!items.length) return null
   return (
-    <div className="flex max-w-[85%] flex-wrap justify-end gap-2" data-message-attachments>
+    <div
+      className={cn(
+        'flex max-w-[85%] flex-wrap gap-2',
+        align === 'end' ? 'justify-end' : 'justify-start'
+      )}
+      data-message-attachments
+    >
       {items.map((p, i) => {
         if (p.type === 'text' && p._skill)
           return <SkillPartCard key={i} meta={p._skill} text={p.text} />

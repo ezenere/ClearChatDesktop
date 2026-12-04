@@ -31,6 +31,7 @@ import {
 } from '@shared/fileViewer'
 import { classifyFileAction } from '@shared/fileActions'
 import { assertInsideRoot, binaryKind, isInside, resolvePath } from './tools/util'
+import { isAttachmentCopy } from './attachmentCopies'
 
 export interface ViewerGrant {
   token: string
@@ -288,7 +289,9 @@ export async function locate(
   path: string
 ): Promise<{ real: string } | Unavailable> {
   try {
-    if (chat.config.confineToRoot !== false) await assertInsideRoot(chat.config.cwd, path, path)
+    // cópias dos anexos (1.20.0): leitura liberada como na read_file
+    if (chat.config.confineToRoot !== false && !isAttachmentCopy(path))
+      await assertInsideRoot(chat.config.cwd, path, path)
   } catch {
     return unavailable('denied', 'Acesso negado: o arquivo fica fora do diretório raiz do chat.')
   }

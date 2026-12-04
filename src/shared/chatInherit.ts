@@ -246,12 +246,12 @@ export function writeUnit(cfg: Partial<ChatConfig>, unit: string, value: unknown
 
 /**
  * Igualdade de valores de uma unidade (memória/skills normalizadas; tools como booleano;
- * `toolsCompact` ausente = true; ausente = null).
+ * `toolsCompact`/`attachmentPaths` ausentes = true; ausente = null).
  */
 export function sameUnit(unit: string, a: unknown, b: unknown): boolean {
   if (unit === 'memory') return canon(normalizeMemoryConfig(a)) === canon(normalizeMemoryConfig(b))
   if (unit === 'skills') return canon(normalizeSkillsConfig(a)) === canon(normalizeSkillsConfig(b))
-  if (unit === 'toolsCompact') return (a !== false) === (b !== false)
+  if (unit === 'toolsCompact' || unit === 'attachmentPaths') return (a !== false) === (b !== false)
   if (unit === 'mcpSubagents') return !!a === !!b
   if (unit.startsWith('mcpServers.')) {
     const off = { on: false }

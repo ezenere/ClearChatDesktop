@@ -47,6 +47,7 @@ const KEY_LABELS: Record<string, string> = {
   maxToolOutputChars: 'Saída máx. por ferramenta',
   confineToRoot: 'Confinar ferramentas à raiz',
   sandboxBash: 'Shell em sandbox',
+  attachmentPaths: 'Caminho dos anexos',
   memory: 'Memória',
   skills: 'Skills',
   mcpSubagents: 'Conectores nos subagentes'

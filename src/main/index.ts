@@ -32,6 +32,7 @@ import {
   setProcessLogDir
 } from './tools/processes'
 import { gcToolOutputs, setToolOutputDir } from './tools/toolOutputs'
+import { pruneAttachmentCopies, setAttachmentCopyBase } from './attachmentCopies'
 import { chatsRepo } from './repo'
 import { migrateLegacyData } from './migrate'
 import { initUpdates, shutdownUpdates } from './updates'
@@ -64,6 +65,9 @@ process.env.PATH = withMacToolPaths(process.env.PATH ?? '')
 const isolatedUserData = process.env['CLEARCHAT_USER_DATA']
 if (isolatedUserData) {
   app.setPath('userData', resolve(isolatedUserData))
+  // cópias dos anexos para as tools também isoladas (não a pasta temporária do app de verdade)
+  if (!process.env['CLEARCHAT_ATTACHMENT_COPY_BASE'])
+    setAttachmentCopyBase(join(resolve(isolatedUserData), 'tmp-copies'))
 }
 
 // Uma instância por userData: um segundo processo abriria outro cliente de sync com a mesma sessão do
@@ -190,6 +194,8 @@ app.whenReady().then(() => {
   } catch (e) {
     console.error('[clearchat] gc de anexos', e)
   }
+  // cópias dos anexos para as tools (pasta temporária): as velhas saem; são refeitas quando precisa
+  pruneAttachmentCopies()
   protocol.handle(ATTACHMENT_SCHEME, async (req) => {
     const file = parseAttachmentUrl(req.url.replace(/\/+$/, ''))
     if (!file) return new Response('bad request', { status: 400 })

@@ -58,6 +58,7 @@ export const PRESET_FIELDS = [
   'maxToolOutputChars',
   'confineToRoot',
   'sandboxBash',
+  'attachmentPaths',
   'memory',
   'skills',
   'mcpServers',

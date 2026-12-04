@@ -58,7 +58,7 @@ export const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
   list_models:
     'Lista os modelos disponíveis nos provedores configurados (para escolher o de um subagente).',
   delegate_task:
-    'Delega uma tarefa a um subagente, em primeiro ou segundo plano, com modelo e esforço opcionais.',
+    'Delega uma tarefa a um subagente, em primeiro ou segundo plano, com modelo, esforço e imagens/PDFs opcionais.',
   get_chat_info:
     'Informações deste chat: título, modelo, esforço de raciocínio, provedor, diretório raiz e ids da sessão.',
   list_chats: 'Lista os outros chats do app, com id, título, modelo e status.',

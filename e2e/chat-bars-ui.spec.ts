@@ -343,6 +343,9 @@ app.on('window-all-closed', () => app.quit())
       // o resumo fica ao lado do botão, na mesma linha
       const reqSummary = req.locator('xpath=..').getByTestId('page-link-summary')
       assert.doesNotMatch(await reqSummary.innerText(), /não se aplica/)
+      // o raciocínio acima deixou um patch pendente (450 ms): gravado agora, a resposta do mock não
+      // sobrescreve depois o provedor injetado abaixo
+      await store(`return s.getState().flushConfig(s.getState().view.chatId)`)
       const before = await store<string>(
         `const st = s.getState(); const c = st.chats.find((x) => x.id === st.view.chatId);
          s.setState({ providers: [...st.providers, { id: 'cc-e2e', name: 'Claude Code', kind: 'claude-code', baseUrl: '', apiKey: '', headers: {} }],

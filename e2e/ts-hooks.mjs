@@ -27,3 +27,15 @@ registerHooks({
     return next(specifier, context)
   }
 })
+
+// Cópias dos anexos para as tools (attachmentCopies.ts): os testes nunca escrevem na pasta temporária
+// do app de verdade (`<tmp>/clearchat-<uid>`). Cada processo de teste (no Node 26 o `--import` roda
+// em cada filho do `node --test`, não no orquestrador) usa uma pasta descartável, apagada na saída —
+// e a passa por env ao Electron dos specs.
+if (!process.env.CLEARCHAT_ATTACHMENT_COPY_BASE) {
+  const { mkdtempSync, rmSync } = await import('node:fs')
+  const { tmpdir } = await import('node:os')
+  const dir = mkdtempSync(resolve(process.env.CLEARCHAT_TEST_TMP || tmpdir(), 'clearchat-copies-'))
+  process.env.CLEARCHAT_ATTACHMENT_COPY_BASE = dir
+  process.on('exit', () => rmSync(dir, { recursive: true, force: true }))
+}

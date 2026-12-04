@@ -63,6 +63,7 @@ import {
   CacheInfo,
   CompactPromptInfo,
   CompactToolsInfo,
+  AttachmentPathsInfo,
   ConfineInfo,
   ContextWindowInfo,
   EnvInfo,
@@ -598,6 +599,14 @@ export function RootOptions({
           </Chip>
         </div>
       )}
+      <ToggleRow
+        label="Caminho dos anexos"
+        help="Junto de cada anexo, o caminho de uma cópia para as tools"
+        checked={cfg.attachmentPaths !== false}
+        onChange={(attachmentPaths) => patch({ attachmentPaths })}
+        info={<AttachmentPathsInfo />}
+        inherit={['attachmentPaths']}
+      />
       <ToggleRow
         label="Bloco de ambiente"
         help="Raiz, SO, shell e regras no system prompt"
