@@ -8,6 +8,12 @@
 // tool é o JSON Schema do ClearChat e os argumentos não são validados aqui (o executeTool já
 // responde ao modelo com o erro de argumentos ruins). `createMcpHandler` atende as duas eras do
 // protocolo (2026-07-28, do Claude Code; 2025, stateless).
+//
+// Chamadas longas (a tool pode esperar o usuário — aprovação, ask_user — ou um subagente): a
+// resposta abre já como SSE (cabeçalhos na hora; keepalive a cada 15 s), para o cliente não tomar a
+// espera por servidor travado; e se o cliente desiste (fecha a conexão), a tool é cancelada (o
+// `signal` do `call`) — o questionário/aprovação fecha em vez de esperar uma resposta que o motor
+// não vai mais ler.
 import {
   createServer,
   type IncomingMessage,
@@ -59,33 +65,36 @@ export class McpBridge {
   readonly #handler: McpHttpHandler
 
   constructor() {
-    this.#handler = createMcpHandler((ctx) => {
-      const client = ctx.authInfo ? this.#clients.get(ctx.authInfo.clientId) : undefined
-      const server = new Server({ name: 'tools', version: '1' }, { capabilities: { tools: {} } })
-      server.setRequestHandler('tools/list', async () => ({
-        tools: (client?.tools() ?? []).map((t) => ({
-          name: t.name,
-          description: t.description,
-          inputSchema: t.inputSchema as { type: 'object' },
-          ...(t.meta ? { _meta: t.meta } : {})
+    this.#handler = createMcpHandler(
+      (ctx) => {
+        const client = ctx.authInfo ? this.#clients.get(ctx.authInfo.clientId) : undefined
+        const server = new Server({ name: 'tools', version: '1' }, { capabilities: { tools: {} } })
+        server.setRequestHandler('tools/list', async () => ({
+          tools: (client?.tools() ?? []).map((t) => ({
+            name: t.name,
+            description: t.description,
+            inputSchema: t.inputSchema as { type: 'object' },
+            ...(t.meta ? { _meta: t.meta } : {})
+          }))
         }))
-      }))
-      server.setRequestHandler('tools/call', async (req, c) => {
-        if (!client)
-          return {
-            content: [{ type: 'text', text: 'Erro: sessão encerrada.' }],
-            isError: true
-          }
-        const p = req.params
-        const args =
-          p.arguments && typeof p.arguments === 'object' && !Array.isArray(p.arguments)
-            ? (p.arguments as Record<string, unknown>)
-            : {}
-        const meta = { ...((p._meta as Record<string, unknown> | undefined) ?? {}) }
-        return client.call({ name: p.name, args, meta }, c.mcpReq.signal)
-      })
-      return server
-    })
+        server.setRequestHandler('tools/call', async (req, c) => {
+          if (!client)
+            return {
+              content: [{ type: 'text', text: 'Erro: sessão encerrada.' }],
+              isError: true
+            }
+          const p = req.params
+          const args =
+            p.arguments && typeof p.arguments === 'object' && !Array.isArray(p.arguments)
+              ? (p.arguments as Record<string, unknown>)
+              : {}
+          const meta = { ...((p._meta as Record<string, unknown> | undefined) ?? {}) }
+          return client.call({ name: p.name, args, meta }, c.mcpReq.signal)
+        })
+        return server
+      },
+      { responseMode: 'sse' }
+    )
   }
 
   /** Porta em uso (0 = parado). */
@@ -163,9 +172,16 @@ export class McpBridge {
         else headers.set(k, v)
       }
       const hasBody = req.method !== 'GET' && req.method !== 'HEAD'
+      // o cliente fechou a conexão antes do fim da resposta (desistiu da chamada): aborta o pedido —
+      // o SDK fecha a troca e o `signal` da tool em andamento
+      const gone = new AbortController()
+      res.on('close', () => {
+        if (!res.writableFinished) gone.abort()
+      })
       const request = new Request(url, {
         method: req.method,
         headers,
+        signal: gone.signal,
         ...(hasBody
           ? { body: Readable.toWeb(req) as unknown as ReadableStream, duplex: 'half' }
           : {})
@@ -177,8 +193,10 @@ export class McpBridge {
       response.headers.forEach((v, k) => (out[k] = v))
       res.writeHead(response.status, out)
       if (response.body) {
+        // SSE: cabeçalhos já (o resto vem quando a tool terminar)
+        res.flushHeaders()
         const reader = response.body.getReader()
-        req.on('close', () => void reader.cancel().catch(() => {}))
+        gone.signal.addEventListener('abort', () => void reader.cancel().catch(() => {}))
         for (;;) {
           const { done, value } = await reader.read()
           if (done) break

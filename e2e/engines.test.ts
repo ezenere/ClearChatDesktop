@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { McpBridge } from '../src/main/engines/bridge.ts'
 import {
+  BRIDGE_TOOL_TIMEOUT_MS,
   CLAUDE_TOOL_PREFIX,
   claudeArgs,
   claudeEnv,
@@ -18,6 +19,7 @@ import {
   toClaudeToolName
 } from '../src/main/engines/claudeCode.ts'
 import { mkdtempSync, readFileSync, readdirSync, existsSync as fsExists } from 'node:fs'
+import { request as httpRequest } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join as pjoin, resolve as presolve } from 'node:path'
 import { claudeInfo, claudeProjectsDir } from '../src/main/engines/claudeCode.ts'
@@ -90,6 +92,91 @@ test('ponte MCP: lista as tools da sessão, chama com o _meta e recusa sem token
   }
 })
 
+for (const era of ['modern', 'legacy'] as const)
+  test(`ponte MCP (${era}): chamada longa abre a resposta na hora; cliente que desiste cancela a tool`, async () => {
+    // o Claude Code corta a tools/call sem cabeçalhos em 60 s — e uma aprovação/ask_user espera o
+    // usuário. Aqui: cabeçalhos antes do fim da tool; e conexão cortada → `signal` da tool abortado
+    const bridge = new McpBridge()
+    let started = 0
+    let abortedAfter = -1
+    const reg = await bridge.register({
+      tools: () => [{ name: 'espera', description: 'x', inputSchema: { type: 'object' } }],
+      call: (_c, signal) =>
+        new Promise((resolve) => {
+          started = Date.now()
+          let done = false
+          // (o SDK também aborta o signal depois da resposta, como limpeza — só conta antes do fim)
+          signal.addEventListener('abort', () => {
+            if (!done) abortedAfter = Date.now() - started
+          })
+          setTimeout(() => {
+            done = true
+            resolve({ content: [{ type: 'text', text: 'respondido' }] })
+          }, 1500)
+        })
+    })
+    try {
+      let call: { headers: Record<string, string>; body: string } | null = null
+      let headersAt = -1
+      const spy: typeof fetch = async (url, init) => {
+        const body = typeof init?.body === 'string' ? init.body : ''
+        if (!body.includes('"tools/call"')) return fetch(url, init)
+        const headers: Record<string, string> = {}
+        new Headers(init?.headers).forEach((v, k) => (headers[k] = v))
+        call = { headers, body }
+        const t = Date.now()
+        const r = await fetch(url, init)
+        headersAt = Date.now() - t
+        return r
+      }
+      const client = new Client({ name: 'teste', version: '1' }, {
+        versionNegotiation: era === 'modern' ? { mode: { pin: '2026-07-28' } } : { mode: 'legacy' }
+      } as ConstructorParameters<typeof Client>[1])
+      await client.connect(
+        new StreamableHTTPClientTransport(new URL(reg.url), {
+          requestInit: { headers: reg.headers },
+          fetch: spy
+        })
+      )
+      const r = await client.callTool({ name: 'espera', arguments: {} })
+      assert.deepEqual(r.content, [{ type: 'text', text: 'respondido' }])
+      assert.ok(headersAt >= 0 && headersAt < 1000, `cabeçalhos em ${headersAt} ms`)
+      assert.equal(abortedAfter, -1, 'chamada que terminou normalmente não é cancelada')
+      await client.close()
+
+      // a mesma chamada, mas o cliente fecha a conexão no meio (como o CLI ao estourar o tempo)
+      const c = call!
+      await new Promise<void>((resolve) => {
+        const u = new URL(reg.url)
+        const rq = httpRequest(
+          {
+            host: u.hostname,
+            port: u.port,
+            path: u.pathname,
+            method: 'POST',
+            headers: { ...c.headers, 'content-length': Buffer.byteLength(c.body) }
+          },
+          (res) => {
+            assert.equal(res.headers['content-type'], 'text/event-stream')
+            res.on('data', () => {})
+            res.on('error', () => {})
+            setTimeout(() => {
+              rq.destroy()
+              resolve()
+            }, 200)
+          }
+        )
+        rq.on('error', () => {})
+        rq.end(c.body)
+      })
+      for (let i = 0; i < 50 && abortedAfter < 0; i++) await new Promise((r) => setTimeout(r, 20))
+      assert.ok(abortedAfter >= 0 && abortedAfter < 1000, `tool cancelada em ${abortedAfter} ms`)
+    } finally {
+      reg.dispose()
+      await bridge.close()
+    }
+  })
+
 test('claude: ambiente por lista — nunca leva chave de API; corta o que o Claude Code injetaria', () => {
   const env = claudeEnv(
     {
@@ -146,7 +233,9 @@ test('claude: argumentos — zero tools nativas, prompt por arquivo, ponte liber
   assert.deepEqual(mcp.mcpServers.tools, {
     type: 'http',
     url: 'http://127.0.0.1:1/mcp',
-    headers: { Authorization: 'Bearer t' }
+    headers: { Authorization: 'Bearer t' },
+    // sem isso o CLI corta a chamada em 60 s (ask_user/aprovação esperando o usuário)
+    timeout: BRIDGE_TOOL_TIMEOUT_MS
   })
   assert.ok(a.includes('--strict-mcp-config') && a.includes('--include-partial-messages'))
   const withRead = claudeArgs({

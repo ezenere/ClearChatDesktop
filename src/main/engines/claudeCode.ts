@@ -30,6 +30,15 @@ export const CLAUDE_CODE_PREFIX = "You are a Claude agent, built on Anthropic's 
 export const BRIDGE_SERVER = 'tools'
 export const CLAUDE_TOOL_PREFIX = `mcp__${BRIDGE_SERVER}__`
 
+/**
+ * Tempo-limite (ms) de cada chamada à ponte na config MCP do Claude Code. Sem ele, o cliente HTTP
+ * do CLI (2.1.337) desiste de uma `tools/call` cujos cabeçalhos não chegam em 60 s (e de qualquer
+ * uma após 5 min sem dados) — e a chamada pode esperar o usuário (aprovação, ask_user) ou um
+ * subagente. Este valor (o mesmo teto padrão do próprio CLI, ~27 h) vale para os três limites;
+ * cancelar continua sendo do ClearChat (parar o turno).
+ */
+export const BRIDGE_TOOL_TIMEOUT_MS = 100_000_000
+
 /** Nome da tool como o modelo do Claude Code vê ↔ nome no ClearChat. */
 export const toClaudeToolName = (name: string): string =>
   name.startsWith(CLAUDE_TOOL_PREFIX) ? name : CLAUDE_TOOL_PREFIX + name
@@ -199,7 +208,14 @@ export function claudeArgs(i: ClaudeArgsInput): string[] {
     args.push(
       '--mcp-config',
       JSON.stringify({
-        mcpServers: { [BRIDGE_SERVER]: { type: 'http', url: i.mcp.url, headers: i.mcp.headers } }
+        mcpServers: {
+          [BRIDGE_SERVER]: {
+            type: 'http',
+            url: i.mcp.url,
+            headers: i.mcp.headers,
+            timeout: BRIDGE_TOOL_TIMEOUT_MS
+          }
+        }
       }),
       // a aprovação de cada chamada é do ClearChat (executeTool), não do Claude Code
       '--allowedTools',
