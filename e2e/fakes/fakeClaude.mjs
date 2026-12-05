@@ -4,6 +4,10 @@
 // - FAKE_CLAUDE_LOG: arquivo onde grava {args, stdin, cwd, env} de cada execução (JSON por linha);
 // - FAKE_CLAUDE_SCENARIO: 'text' (padrão) | 'tool' (chama read_file pela ponte MCP e responde com o
 //   resultado) | 'error' (resultado com erro) | 'hang' (não responde — para testar o cancelamento).
+// - Fila como a do CLI real (2.1.337): mensagem com `uuid` → `command_lifecycle` queued/started/
+//   completed; no cenário 'tool', o que chegou durante a tool é absorvido depois do resultado dela
+//   (`absorb: false` = não absorve: vira um turno seguinte); `toolDelayMs` atrasa a chamada da tool;
+//   `toolError: true` = o turno termina com erro depois da tool.
 /* eslint-disable */
 import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -31,6 +35,20 @@ const log = (o) => logFile && appendFileSync(logFile, JSON.stringify(o) + '\n')
 const sessionId = flag('--resume') || flag('--session-id') || 'nova'
 const model = flag('--model') || 'default'
 const se = (event) => out({ type: 'stream_event', event, session_id: sessionId })
+const lifecycle = (uuid, state) =>
+  uuid &&
+  fileCfg.lifecycle !== false &&
+  out({ type: 'command_lifecycle', command_uuid: uuid, state })
+const textOf = (m) =>
+  (m.message?.content ?? [])
+    .filter((b) => b.type === 'text')
+    .map((b) => b.text)
+    .join('\n')
+/** Fila do CLI: mensagens do stdin esperando a vez (ou a absorção no meio do turno). */
+const queue = []
+let running = false
+/** Absorvidas no turno em andamento: concluídas no fim dele. */
+let absorbed = []
 
 function textMessage(text, id) {
   se({
@@ -66,9 +84,29 @@ async function callBridge(path) {
   }
 }
 
-async function turn(msg) {
-  log({ args, stdin: msg, cwd: process.cwd(), env: Object.keys(process.env).sort() })
+async function turn(msg, followUp) {
+  log({
+    args,
+    stdin: msg,
+    cwd: process.cwd(),
+    env: Object.keys(process.env).sort(),
+    pid: process.pid
+  })
   out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: [] })
+  if (followUp) {
+    // turno seguinte com uma mensagem da fila: responde ecoando
+    textMessage(`recebi: ${textOf(msg)}`, `mf-${msg.uuid}`)
+    lifecycle(msg.uuid, 'completed')
+    out({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: `recebi: ${textOf(msg)}`,
+      session_id: sessionId,
+      usage: {}
+    })
+    return
+  }
   if (scenario === 'hang') return new Promise(() => {})
   if (scenario === 'error') {
     out({
@@ -162,11 +200,32 @@ async function turn(msg) {
     })
     se({ type: 'content_block_stop', index: 0 })
     // como o real: a tool começa assim que o bloco fecha, antes do fim da mensagem
-    const call = callBridge('a.txt')
+    let call = fileCfg.toolDelayMs ? null : callBridge('a.txt')
     se({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } })
     se({ type: 'message_stop' })
+    // `toolDelayMs`: a tool só começa depois (o teste manda mensagem enquanto ela "roda")
+    if (!call) {
+      await new Promise((r) => setTimeout(r, fileCfg.toolDelayMs))
+      call = callBridge('a.txt')
+    }
     const { tools, descs, result } = await call
     log({ bridgeTools: tools, bridgeDescs: descs, bridgeResult: result })
+    // como o real: o que chegou durante a tool entra antes da próxima chamada ao modelo
+    if (fileCfg.absorb !== false && queue.length) {
+      absorbed = queue.splice(0)
+      for (const q of absorbed) lifecycle(q.uuid, 'started')
+      log({ absorbed: absorbed.map(textOf) })
+    }
+    if (fileCfg.toolError) {
+      out({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        result: 'falhou depois da tool',
+        session_id: sessionId
+      })
+      return
+    }
     out({
       type: 'rate_limit_event',
       rate_limit_info: {
@@ -176,12 +235,14 @@ async function turn(msg) {
         unifiedWindows: { five_hour: { utilization: 0.1 } }
       }
     })
-    textMessage(`li: ${result.content[0].text}`, 'm2')
+    const extra = absorbed.length ? ` | absorvi: ${absorbed.map(textOf).join(' / ')}` : ''
+    textMessage(`li: ${result.content[0].text}${extra}`, 'm2')
+    for (const q of absorbed.splice(0)) lifecycle(q.uuid, 'completed')
     out({
       type: 'result',
       subtype: 'success',
       is_error: false,
-      result: `li: ${result.content[0].text}`,
+      result: `li: ${result.content[0].text}${extra}`,
       session_id: sessionId,
       usage: {}
     })
@@ -199,7 +260,22 @@ async function turn(msg) {
 }
 
 const rl = createInterface({ input: process.stdin })
-let pending = Promise.resolve()
+let turns = 0
+let closed = false
+async function pump() {
+  if (running) return
+  const next = queue.shift()
+  if (!next) {
+    if (closed) process.exit(0)
+    return
+  }
+  running = true
+  const followUp = turns++ > 0
+  lifecycle(next.uuid, 'started')
+  await turn(next, followUp)
+  running = false
+  void pump()
+}
 rl.on('line', (line) => {
   let m
   try {
@@ -225,6 +301,13 @@ rl.on('line', (line) => {
     })
     return
   }
-  if (m.type === 'user') pending = pending.then(() => turn(m))
+  if (m.type === 'user') {
+    queue.push(m)
+    lifecycle(m.uuid, 'queued')
+    void pump()
+  }
 })
-rl.on('close', () => void pending.then(() => process.exit(0)))
+rl.on('close', () => {
+  closed = true
+  if (!running && !queue.length) process.exit(0)
+})

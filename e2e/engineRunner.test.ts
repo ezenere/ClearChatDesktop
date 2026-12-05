@@ -211,6 +211,109 @@ test('motor no runner: tool pela ponte roda no executeTool — chamada e resulta
   assert.ok(bridge.bridgeTools.includes('list_dir'))
 })
 
+/**
+ * Turno com uma tool que demora (o fake espera `toolDelayMs` depois de gravar a chamada): a
+ * mensagem é enviada enquanto ela "roda" e cai na fila do ClearChat.
+ */
+async function turnWithQueued(extra: Record<string, unknown>): Promise<{
+  sid: string
+  msgs: any[]
+  logged: any[]
+}> {
+  scenario('tool', { toolName: 'list_dir', toolArgs: { path: '.' }, toolDelayMs: 400, ...extra })
+  const { repo, runner } = await load()
+  const sid = await newChat({ enabledTools: ['list_dir', 'read_file'] })
+  const n0 = runs().length
+  runner.send(sid, 'liste a pasta')
+  await waitFor(
+    () => repo.messagesRepo.path(sid).some((m) => m.message.tool_calls?.length),
+    'a chamada da tool gravada'
+  )
+  assert.deepEqual(runner.send(sid, 'e conte os arquivos'), { queued: true })
+  await waitFor(
+    () =>
+      !runner.isRunning(sid) &&
+      ['idle', 'error'].includes(repo.sessionsRepo.get(sid)!.status) &&
+      repo.sessionsRepo.get(sid),
+    'fim do turno'
+  )
+  return { sid, msgs: repo.messagesRepo.path(sid), logged: runs().slice(n0) }
+}
+
+test('motor no runner: mensagem enviada durante a tool vai ao CLI no fim dela e entra no MESMO turno (não espera o turno inteiro)', async () => {
+  const { runner } = await load()
+  const { sid, msgs, logged } = await turnWithQueued({})
+  assert.deepEqual(
+    msgs.map((m) => m.message.role).slice(-5),
+    ['user', 'assistant', 'tool', 'user', 'assistant'],
+    'a mensagem entra depois do resultado da tool, antes da próxima resposta'
+  )
+  const q = msgs[msgs.length - 2]
+  assert.equal(q.meta.kind, 'queued')
+  assert.match(JSON.stringify(q.message.content), /e conte os arquivos/)
+  assert.match(msgs[msgs.length - 1].message.content, /absorvi: e conte os arquivos/)
+  assert.equal(logged.length, 1, 'um turno só do CLI (ela não abriu outro)')
+  assert.deepEqual(runner.getQueue(sid), [], 'a fila esvaziou')
+})
+
+test('motor no runner: CLI que não absorve no meio do turno → ele abre o turno seguinte no MESMO processo e a mensagem entra antes da resposta dele', async () => {
+  const { runner, cursors } = await load()
+  const { sid, msgs, logged } = await turnWithQueued({ absorb: false })
+  assert.deepEqual(msgs.map((m) => m.message.role).slice(-6), [
+    'user',
+    'assistant',
+    'tool',
+    'assistant',
+    'user',
+    'assistant'
+  ])
+  assert.doesNotMatch(msgs[msgs.length - 3].message.content, /absorvi/)
+  assert.equal(msgs[msgs.length - 2].meta.kind, 'queued')
+  assert.equal(msgs[msgs.length - 1].message.content, 'recebi: e conte os arquivos')
+  assert.equal(logged.length, 2, 'dois turnos do CLI')
+  assert.equal(logged[0].pid, logged[1].pid, 'no mesmo processo (o stdin ficou aberto)')
+  assert.ok(logged[1].stdin.uuid, 'a mensagem foi com uuid (command_lifecycle)')
+  assert.deepEqual(runner.getQueue(sid), [])
+  assert.equal(
+    cursors.engineCursors.get(sid)?.lastMessageId,
+    msgs[msgs.length - 1].id,
+    'o cursor aponta para a última resposta (o próximo turno retoma)'
+  )
+})
+
+test('motor no runner: CLI sem command_lifecycle → a mensagem entra no histórico na próxima resposta do modelo', async () => {
+  const { runner } = await load()
+  const { sid, msgs, logged } = await turnWithQueued({ lifecycle: false })
+  assert.deepEqual(msgs.map((m) => m.message.role).slice(-5), [
+    'user',
+    'assistant',
+    'tool',
+    'user',
+    'assistant'
+  ])
+  assert.equal(msgs[msgs.length - 2].meta.kind, 'queued')
+  assert.match(msgs[msgs.length - 1].message.content, /absorvi: e conte os arquivos/)
+  assert.equal(logged.length, 1)
+  assert.deepEqual(runner.getQueue(sid), [])
+})
+
+test('motor no runner: turno do CLI com erro antes de tomar a mensagem → ela VOLTA para a fila (nada some) e o turno seguinte dele é ignorado', async () => {
+  const { repo, runner } = await load()
+  const { sid, msgs } = await turnWithQueued({ absorb: false, toolError: true })
+  assert.equal(repo.sessionsRepo.get(sid)!.status, 'error')
+  assert.deepEqual(
+    runner.getQueue(sid).map((q) => q.text),
+    ['e conte os arquivos'],
+    'de volta na fila (⚡ ou a próxima mensagem a entrega)'
+  )
+  assert.ok(!msgs.some((m) => m.meta?.kind === 'queued'), 'não entrou no histórico')
+  assert.ok(
+    !msgs.some((m) => /recebi:/.test(String(m.message.content ?? ''))),
+    'o turno que o CLI começou com ela depois do erro não entra no histórico'
+  )
+  runner.removeQueued(runner.getQueue(sid)[0].id)
+})
+
 test('motor no runner: com a Read nativa, descrições e avisos dos resultados falam da Read (nunca da read_file)', async () => {
   scenario('tool', { toolName: 'shell', toolArgs: { command: 'seq 1 40000' } })
   const sid = await newChat({

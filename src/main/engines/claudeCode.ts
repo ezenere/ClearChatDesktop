@@ -297,9 +297,16 @@ export function claudeSessionLines(input: {
   return lines.length ? lines.join('\n') + '\n' : ''
 }
 
-/** Mensagem de usuário do stdin (stream-json). */
-export const stdinUserMessage = (content: ClaudeBlock[]): string =>
-  JSON.stringify({ type: 'user', message: { role: 'user', content: content.map(cleanBlock) } })
+/**
+ * Mensagem de usuário do stdin (stream-json). `uuid` = id nosso: o CLI avisa no stdout quando a
+ * enfileira, a toma para o modelo e a conclui (`command_lifecycle`).
+ */
+export const stdinUserMessage = (content: ClaudeBlock[], uuid?: string): string =>
+  JSON.stringify({
+    type: 'user',
+    message: { role: 'user', content: content.map(cleanBlock) },
+    ...(uuid ? { uuid } : {})
+  })
 
 // ---------------- processo ----------------
 
@@ -332,7 +339,31 @@ export interface ClaudeRunHandlers {
   onInit?: (init: Record<string, unknown>) => void
   /** Mensagem de usuário que o Claude Code emite (resultados das tools que ELE rodou — o Read). */
   onUserMessage?: (msg: Record<string, unknown>) => void
+  /**
+   * Ciclo de uma mensagem do stdin que levou `uuid` (verificado no claude 2.1.337, só leitura do
+   * binário): 'queued' (na fila dele) → 'started' (vai na próxima chamada ao modelo — absorvida no
+   * turno em andamento ou abrindo um turno seguinte) → 'completed'; ou 'cancelled' / 'discarded' /
+   * 'refused' (não vai).
+   */
+  onCommandLifecycle?: (uuid: string, state: string) => void
+  /**
+   * Fim de um turno do CLI (`result`). 'close' (padrão) = fecha o stdin e espera o processo sair;
+   * 'wait' = mantém o stdin aberto (sobrou mensagem nossa na fila dele: ele roda outro turno com
+   * ela); 'stop' = fecha e encerra o processo (sobrou mensagem que não deve mais rodar).
+   */
+  onResult?: (r: ClaudeResult) => 'close' | 'wait' | 'stop'
 }
+
+/** Escrita no stdin durante a execução (preenchida por `runClaude`). */
+export interface ClaudeStdin {
+  /** Escreve uma linha; false = o stdin já fechou. */
+  write?: (line: string) => boolean
+  /** Fecha o stdin (o processo termina o que tem e sai). */
+  end?: () => void
+}
+
+/** 'wait' sem sinal do turno seguinte por esse tempo → fecha o stdin (nada ficou preso). */
+const WAIT_IDLE_MS = 30_000
 
 export function parseRateLimit(e: Record<string, unknown>): ClaudeRateLimit | null {
   const info = e.rate_limit_info as Record<string, unknown> | undefined
@@ -368,12 +399,15 @@ export interface ClaudeSpawn {
  * Roda UM turno: escreve as linhas no stdin (mensagens de usuário / pedidos de controle), lê o
  * stdout (JSON por linha) até o `result` e fecha o stdin. Abortar = mata o processo (o que já
  * foi gravado no histórico do ClearChat fica; a sessão do motor é reescrita no próximo turno).
+ * `stdin` recebe o `write` para mandar mais mensagens durante o turno (a fila do ClearChat);
+ * `handlers.onResult` decide se o processo segue para outro turno com elas.
  */
 export function runClaude(
   sp: ClaudeSpawn,
   stdinLines: string[],
   handlers: ClaudeRunHandlers,
-  signal: AbortSignal
+  signal: AbortSignal,
+  stdin?: ClaudeStdin
 ): Promise<ClaudeResult> {
   return new Promise((resolve) => {
     if (signal.aborted) return resolve({ ok: false, aborted: true, error: 'Cancelado.' })
@@ -381,15 +415,35 @@ export function runClaude(
     let result: ClaudeResult | null = null
     let stderr = ''
     let buf = ''
+    let stdinOpen = true
+    let idle: NodeJS.Timeout | null = null
+    /** 'stop': o que o processo ainda mandar (um turno seguinte já começando) é ignorado. */
+    let stopped = false
     const child = spawn(sp.bin, sp.args, {
       cwd: sp.cwd,
       env: sp.env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
     })
+    const endStdin = (): void => {
+      if (idle) clearTimeout(idle)
+      idle = null
+      if (!stdinOpen) return
+      stdinOpen = false
+      child.stdin.end()
+    }
+    if (stdin) {
+      stdin.write = (line) => {
+        if (!stdinOpen || settled) return false
+        child.stdin.write(line + '\n')
+        return true
+      }
+      stdin.end = endStdin
+    }
     const done = (r: ClaudeResult): void => {
       if (settled) return
       settled = true
+      if (idle) clearTimeout(idle)
       signal.removeEventListener('abort', onAbort)
       resolve(r)
     }
@@ -400,7 +454,7 @@ export function runClaude(
     }
     signal.addEventListener('abort', onAbort, { once: true })
     const onLine = (line: string): void => {
-      if (!line.trim()) return
+      if (!line.trim() || stopped) return
       let e: Record<string, unknown>
       try {
         e = JSON.parse(line)
@@ -408,7 +462,20 @@ export function runClaude(
         return
       }
       const t = e.type
-      if (t === 'stream_event' && e.event && typeof e.event === 'object') {
+      // 'wait': o turno seguinte começou
+      if (
+        idle &&
+        (t === 'stream_event' ||
+          (t === 'system' && e.subtype === 'init') ||
+          (t === 'command_lifecycle' && e.state === 'started'))
+      ) {
+        clearTimeout(idle)
+        idle = null
+      }
+      if (t === 'command_lifecycle') {
+        if (typeof e.command_uuid === 'string' && typeof e.state === 'string')
+          handlers.onCommandLifecycle?.(e.command_uuid, e.state)
+      } else if (t === 'stream_event' && e.event && typeof e.event === 'object') {
         // eventos de subagentes internos (parent_tool_use_id) não existem aqui: sem tools nativas
         handlers.onStreamEvent?.(e.event as Record<string, unknown>)
       } else if (t === 'rate_limit_event') {
@@ -436,8 +503,19 @@ export function runClaude(
               }
             : {})
         }
+        const next = handlers.onResult?.(result) ?? 'close'
+        if (next === 'wait' && stdinOpen) {
+          // sobrou mensagem nossa na fila do CLI: ele abre outro turno com ela (sem sinal → fecha)
+          idle = setTimeout(endStdin, WAIT_IDLE_MS)
+          idle.unref?.()
+          return
+        }
         // o turno acabou: fecha o stdin (o processo sai sozinho)
-        child.stdin.end()
+        endStdin()
+        if (next === 'stop') {
+          stopped = true
+          child.kill('SIGTERM')
+        }
       }
     }
     child.stdout.setEncoding('utf8')
@@ -480,6 +558,9 @@ export function runClaude(
       })
     })
     child.stdin.on('error', () => {})
+    child.stdin.on('close', () => {
+      stdinOpen = false
+    })
     for (const l of stdinLines) child.stdin.write(l + '\n')
   })
 }

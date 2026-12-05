@@ -42,7 +42,12 @@ import { attachmentCopyDir, withAttachmentPaths } from '../attachmentCopies'
 import { paramSupport, type ParamSupport } from '@shared/modelParams'
 import { cachedModelInfo } from '../providers'
 import { adapterFor, buildHeaders, chatCompletionsUrl } from './adapters'
-import { buildAnthropicBody, dropAudioParts, messagesUrl } from './adapters/anthropic'
+import {
+  buildAnthropicBody,
+  dropAudioParts,
+  messagesUrl,
+  toAnthropicMessages
+} from './adapters/anthropic'
 import { asChatgptRequest } from './adapters/responses'
 import { CLAUDE_CODE_PREFIX, CLAUDE_TOOL_PREFIX } from '../engines/claudeCode'
 import { AGY_PROMPT_WRAP, AGY_TOOL_PREFIX } from '../engines/antigravity'
@@ -628,6 +633,28 @@ export function nativeDeferral(
   }
 }
 
+/**
+ * Conteúdo (Messages API, como no body do motor Claude Code) de uma mensagem do usuário que entra
+ * no MEIO de um turno do motor (fila do ClearChat → stdin do CLI): as transformações da request
+ * aplicadas a ela como a próxima do histórico — arquivo aberto e notas da chamada (`sentMessages`),
+ * caminho dos anexos (`attachmentPaths`), anexos expandidos, sem áudio. null = não vai ao modelo
+ * (mensagem só de exibição).
+ */
+export function engineUserBlocks(
+  chat: Pick<Chat, 'config'>,
+  history: StoredMessage[],
+  msg: StoredMessage
+): Record<string, unknown>[] | null {
+  const sent = sentMessages([...history, msg])
+  const last = sent[sent.length - 1]
+  if (last?.id !== msg.id) return null
+  const one = [last.message]
+  const withPaths = chat.config.attachmentPaths !== false ? withAttachmentPaths(one).messages : one
+  const conv = toAnthropicMessages(expandAttachments(dropAudioParts(withPaths)))
+  const blocks = conv.messages.flatMap((m) => m.content as Record<string, unknown>[])
+  return blocks.length ? blocks : null
+}
+
 /** Histórico que vai na request (sanitizado; `noReplay` tira o `native` dessas mensagens). */
 export function sentHistory(
   history: StoredMessage[],
@@ -941,7 +968,8 @@ export function buildRequest(
       `Histórico: se desde o último turno do motor só chegaram mensagens suas, ele retoma a sessão dele (cache); senão as mensagens acima são importadas numa sessão nova. A última mensagem vai como entrada.`,
       ...(cfg.nativeTools && tools.length
         ? [
-            `Tools pela ponte MCP local, com o nome ${CLAUDE_TOOL_PREFIX}<tool>; a aprovação de cada chamada é do ClearChat.`
+            `Tools pela ponte MCP local, com o nome ${CLAUDE_TOOL_PREFIX}<tool>; a aprovação de cada chamada é do ClearChat.`,
+            `Fila: o que você manda durante o turno vai ao Claude Code no fim da tool em andamento e entra na próxima chamada do mesmo turno, com a moldura dele ("The user sent a new message while you were working: …" e uma linha pedindo que o modelo a trate no turno).`
           ]
         : []),
       ...(engineRead

@@ -10,6 +10,9 @@
 // mensagem do assistente no histórico do ClearChat (`onCommit`), e cada tool espera essa mensagem
 // estar gravada antes de rodar (o Claude Code dispara a tool quando o bloco fecha, ainda no meio
 // do stream — os cards e a ordem do histórico continuam os de sempre).
+// Fila do ClearChat: no limite das tools (o mesmo ponto em que os outros provedores a recebem),
+// as mensagens que chegaram durante o turno vão ao stdin; o CLI as toma antes da próxima chamada
+// ao modelo (ou abre um turno seguinte com elas) e só então elas entram no histórico.
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
@@ -25,8 +28,11 @@ import {
   fromClaudeToolName,
   runClaude,
   stdinUserMessage,
+  type ClaudeBlock,
   type ClaudeMessage,
-  type ClaudeRateLimit
+  type ClaudeRateLimit,
+  type ClaudeResult,
+  type ClaudeStdin
 } from './claudeCode'
 
 export interface ClaudeTurnInput {
@@ -73,7 +79,28 @@ export interface ClaudeTurnDeps {
     blocks?: Record<string, unknown>[]
   ) => void
   bridge?: McpBridge
+  /**
+   * Fila do ClearChat no limite das tools: as mensagens que chegaram durante o turno (tiradas da
+   * fila), já no formato da Messages API. Vão ao stdin do CLI.
+   */
+  takeQueued?: () => EngineQueued[]
+  /** O CLI tomou a mensagem (vai na próxima chamada ao modelo): grava no histórico. */
+  onQueuedTaken?: (id: string) => void
+  /** Mensagens entregues ao CLI que ele não tomou (erro, cancelamento, recusa): voltam à fila. */
+  onQueuedReturned?: (ids: string[]) => void
 }
+
+/** Mensagem da fila do ClearChat a entregar no meio do turno. */
+export interface EngineQueued {
+  id: string
+  content: ClaudeBlock[]
+}
+
+/**
+ * Espera pelo 'queued' do CLI antes de devolver o resultado da tool (assim a mensagem já está na
+ * fila dele quando ele decide a próxima chamada ao modelo). Sem o aviso, segue depois disso.
+ */
+const QUEUED_ACK_MS = 1500
 
 export type ClaudeTurnResult =
   | { kind: 'final'; text: string; sessionId: string }
@@ -166,6 +193,62 @@ export async function runClaudeTurn(
   }
 
   const gate = new CommitGate()
+  const stdin: ClaudeStdin = {}
+  /** Tool calls da ponte da última resposta ainda sem resultado (a fila vai quando zera). */
+  const toolsLeft = new Set<string>()
+  /** Mensagens da fila entregues ao CLI: id → estado. */
+  const forwarded = new Map<string, 'sent' | 'queued' | 'taken' | 'done' | 'returned'>()
+  const acks = new Map<string, () => void>()
+  /** O CLI emite `command_lifecycle` (sem isso, a mensagem entra no histórico no message_start). */
+  let lifecycle = false
+  /** Entre turnos do CLI (depois de um `result` com mensagem nossa ainda na fila dele). */
+  let between = false
+  const open = (): string[] =>
+    [...forwarded].filter(([, st]) => st === 'sent' || st === 'queued').map(([id]) => id)
+  const take = (id: string): void => {
+    const st = forwarded.get(id)
+    if (st !== 'sent' && st !== 'queued') return
+    forwarded.set(id, 'taken')
+    acks.get(id)?.()
+    acks.delete(id)
+    d.onQueuedTaken?.(id)
+  }
+  const giveBack = (ids: string[]): void => {
+    const back = ids.filter((id) => {
+      const st = forwarded.get(id)
+      return st === 'sent' || st === 'queued'
+    })
+    if (!back.length) return
+    for (const id of back) {
+      forwarded.set(id, 'returned')
+      acks.get(id)?.()
+      acks.delete(id)
+    }
+    d.onQueuedReturned?.(back)
+  }
+  const forwardQueue = async (): Promise<void> => {
+    if (!d.takeQueued || !stdin.write || d.signal.aborted) return
+    const items = d.takeQueued()
+    if (!items.length) return
+    const waits: Promise<void>[] = []
+    for (const it of items) {
+      forwarded.set(it.id, 'sent')
+      if (!stdin.write(stdinUserMessage(it.content, it.id))) {
+        giveBack([it.id])
+        continue
+      }
+      waits.push(new Promise<void>((r) => acks.set(it.id, r)))
+    }
+    if (!waits.length) return
+    let timer: NodeJS.Timeout | undefined
+    await Promise.race([
+      Promise.all(waits),
+      new Promise<void>((r) => {
+        timer = setTimeout(r, QUEUED_ACK_MS)
+      })
+    ])
+    clearTimeout(timer)
+  }
   let chain: Promise<unknown> = Promise.resolve()
   const tools = bridgeToolsFrom(i.body)
   const bridge = d.bridge ?? mcpBridge
@@ -185,7 +268,13 @@ export async function runClaudeTurn(
             d.runTool(id, fromClaudeToolName(c.name), JSON.stringify(c.args), signal)
           )
           chain = run.catch(() => undefined)
-          return run
+          try {
+            return await run
+          } finally {
+            // a última tool da resposta terminou: a fila do ClearChat vai junto com o resultado
+            toolsLeft.delete(id)
+            if (!toolsLeft.size) await forwardQueue().catch(() => undefined)
+          }
         }
       })
     : null
@@ -195,6 +284,8 @@ export async function runClaudeTurn(
   let lastText = ''
   /** Tool calls de tools NATIVAS do Claude Code (o Read): id → nome (registradas ao abrir o bloco). */
   const builtin = new Map<string, string>()
+  /** Ids de todas as chamadas a tools nativas (o `builtin` esvazia quando o resultado chega). */
+  const nativeIds = new Set<string>()
   /** Ids já gravados no histórico (mensagem do assistente commitada). */
   const committed = new Set<string>()
   /** Resultados de tools nativas que chegaram antes da mensagem que as chamou ser gravada. */
@@ -224,14 +315,19 @@ export async function runClaudeTurn(
       {
         onStreamEvent: (ev) => {
           if (ev.type === 'message_start') {
+            // CLI sem `command_lifecycle`: o que foi entregue entra nesta chamada (ou já entrou)
+            if (!lifecycle) for (const id of open()) take(id)
+            between = false
             acc = newAccumulator()
             t0 = Date.now()
           }
           if (!acc) return
           if (ev.type === 'content_block_start') {
             const b = (ev.content_block ?? {}) as { type?: string; id?: string; name?: string }
-            if (b.type === 'tool_use' && b.id && b.name && !b.name.startsWith(CLAUDE_TOOL_PREFIX))
+            if (b.type === 'tool_use' && b.id && b.name && !b.name.startsWith(CLAUDE_TOOL_PREFIX)) {
               builtin.set(b.id, b.name)
+              nativeIds.add(b.id)
+            }
           }
           applyAnthropicEvent(acc, ev)
           markReasoning(acc, Date.now())
@@ -244,6 +340,8 @@ export async function runClaudeTurn(
             d.onCommit(a, t0)
             const ids = a.toolCalls.filter(Boolean).map((t) => t.id)
             for (const id of ids) committed.add(id)
+            toolsLeft.clear()
+            for (const id of ids) if (!nativeIds.has(id)) toolsLeft.add(id)
             gate.commit(ids)
             // resultados de tools nativas que chegaram antes (o Claude Code roda a tool no meio
             // do stream): entram agora, depois da mensagem que as chamou
@@ -256,6 +354,35 @@ export async function runClaudeTurn(
           } else d.onDraft(acc)
         },
         onRateLimit: d.onRateLimit,
+        onCommandLifecycle: (id, state) => {
+          const st = forwarded.get(id)
+          if (!st) return
+          lifecycle = true
+          if (state === 'queued') {
+            if (st === 'sent') forwarded.set(id, 'queued')
+            acks.get(id)?.()
+            acks.delete(id)
+          } else if (state === 'started') take(id)
+          else if (state === 'completed') {
+            take(id)
+            forwarded.set(id, 'done')
+          } else if (state === 'cancelled' || state === 'discarded' || state === 'refused') {
+            giveBack([id])
+            // esperando o turno seguinte só por ela: não vem mais
+            if (between && !open().length) stdin.end?.()
+          }
+        },
+        onResult: (res: ClaudeResult) => {
+          const left = open()
+          if (!left.length) return 'close'
+          // erro/cancelamento: o que ele não tomou volta à fila do ClearChat (e não roda mais lá)
+          if (!res.ok || d.signal.aborted) {
+            giveBack(left)
+            return 'stop'
+          }
+          between = true
+          return 'wait'
+        },
         onUserMessage: (msg) => {
           const blocks = Array.isArray(msg.content)
             ? (msg.content as Record<string, unknown>[])
@@ -274,7 +401,8 @@ export async function runClaudeTurn(
           }
         }
       },
-      d.signal
+      d.signal,
+      stdin
     )
     if (r.aborted || d.signal.aborted)
       return { kind: 'aborted', partial: (acc as StreamAccumulator | null)?.content ?? '' }
@@ -285,6 +413,8 @@ export async function runClaudeTurn(
       sessionId: r.sessionId ?? resume ?? sessionId ?? ''
     }
   } finally {
+    // entregue e não tomado (processo morto, cancelado, saiu antes): volta à fila do ClearChat
+    giveBack(open())
     gate.close()
     reg?.dispose()
     rmSync(promptFile, { force: true })

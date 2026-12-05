@@ -180,7 +180,8 @@ import {
   mcpEntryFor,
   mcpSourceFor,
   filterParams,
-  parseExtraBody
+  parseExtraBody,
+  engineUserBlocks
 } from './request'
 import type { BuildOptions, BuiltRequest } from './request'
 import {
@@ -195,7 +196,8 @@ import {
 } from '@shared/toolSearch'
 import { getToolSearchCaps, markToolSearchFailure } from '../toolSearchCaps'
 import { adapterFor } from './adapters'
-import { runClaudeTurn } from '../engines/claudeTurn'
+import { runClaudeTurn, type EngineQueued } from '../engines/claudeTurn'
+import type { ClaudeBlock } from '../engines/claudeCode'
 import { engineComplete } from '../engines/complete'
 import { engineQuota, noteClaudeRateLimit } from '../engines/quota'
 import {
@@ -1731,6 +1733,42 @@ async function engineStep(
   }
   dbg('engine', kind, session.id.slice(0, 8), x.reqSession.model, resumable ? 'retoma' : 'importa')
 
+  // Fila no meio do turno (Claude Code): no fim da última tool de cada resposta, as mensagens da
+  // fila saem dela e vão ao CLI; entram no histórico quando ele as toma (antes da próxima chamada
+  // ao modelo) e voltam à fila se ele não as tomar (erro, cancelamento).
+  const inFlight = new Map<string, QueuedMessage>()
+  const queueDeps = {
+    takeQueued: (): EngineQueued[] => {
+      const out: EngineQueued[] = []
+      const history = messagesRepo.path(session.id)
+      for (const q of getQueue(session.id)) {
+        let content: Record<string, unknown>[] | null
+        try {
+          content = engineUserBlocks(chat, history, queuedAsStored(session.id, q))
+        } catch {
+          content = null
+        }
+        // na ordem: a primeira que não vai agora (só de exibição, anexo ilegível) segura as de
+        // trás — todas entram no fim do turno, como antes
+        if (!content || !takeQueued(q.id)) break
+        inFlight.set(q.id, q)
+        out.push({ id: q.id, content: content as ClaudeBlock[] })
+      }
+      return out
+    },
+    onQueuedTaken: (id: string): void => {
+      const q = inFlight.get(id)
+      if (!q) return
+      inFlight.delete(id)
+      appendUser(session, q.text, { kind: 'queued', ...q.meta }, q.attachments, q.skillParts)
+    },
+    onQueuedReturned: (ids: string[]): void => {
+      const back = ids.map((id) => inFlight.get(id)).filter((q): q is QueuedMessage => !!q)
+      for (const q of back) inFlight.delete(q.id)
+      requeueFront(session.id, back)
+    }
+  }
+
   let r:
     | { kind: 'final'; text: string; sessionId: string }
     | { kind: 'error'; error: string }
@@ -1757,8 +1795,10 @@ async function engineStep(
         resume: resumable ? cursor!.nativeSessionId : null,
         readDirs: req.engineRead
       },
-      { ...deps, onRateLimit: noteClaudeRateLimit }
+      { ...deps, ...queueDeps, onRateLimit: noteClaudeRateLimit }
     )
+    // nada some: o que ficou entre a fila e o histórico volta para a fila
+    if (inFlight.size) queueDeps.onQueuedReturned([...inFlight.keys()])
   } else {
     const rt = await agyRuntime(session.id)
     if ('error' in rt) return { kind: 'error', error: rt.error }
@@ -1802,6 +1842,21 @@ async function engineStep(
   }
   if (r.kind === 'aborted') return { kind: 'aborted', partial: r.partial }
   return { kind: 'error', error: r.error }
+}
+
+/** Item da fila como a mensagem que ele vira no histórico (para montar o conteúdo antes). */
+function queuedAsStored(sessionId: string, q: QueuedMessage): StoredMessage {
+  return {
+    id: `queued-${q.id}`,
+    sessionId,
+    seq: Number.MAX_SAFE_INTEGER,
+    message: {
+      role: 'user',
+      content: buildUserContent(q.text, q.attachments ?? [], q.skillParts ?? [])
+    },
+    meta: { kind: 'queued', ...q.meta },
+    createdAt: q.createdAt
+  }
 }
 
 /**
