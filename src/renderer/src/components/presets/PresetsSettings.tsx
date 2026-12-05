@@ -16,11 +16,11 @@ import { newChatBase, presetProviderMissing, presetSummary, resolvePreset } from
 import { useStore } from '../../store'
 import { RootInfo } from '../apiDocs'
 import { ConfigTree } from '../config/ConfigTree'
-import { CollapsibleSection, ToggleRow } from '../panel/fields'
+import { CollapsibleSection } from '../panel/fields'
 import { SettingsPages } from '../SettingsPages'
 import { Chip } from '../ui/Chip'
-import { Button, IconButton, Label } from '../ui/controls'
-import { ModelLabel } from '../ui/ModelLabel'
+import { Button, IconButton, Switch } from '../ui/controls'
+import { SettingsGroup, SettingsRow } from '../ui/settingsRows'
 import { HelpTip, Tip } from '../ui/Tooltip'
 import { IconPicker, PresetIcon } from './PresetIcon'
 
@@ -46,40 +46,46 @@ function PresetRow({ preset, onEdit }: { preset: Preset; onEdit: () => void }): 
   const resolve = useResolver()
   const cfg = resolve(preset)
   const following = useStore((s) => s.chats.filter((c) => c.config.presetId === preset.id).length)
+  const providerName = useStore((s) => s.providers.find((p) => p.id === cfg.providerId)?.name)
+  // linha do card agrupado (DESIGN §7 "Listas de entidades"): o botão do nome cobre a linha; as
+  // ações aparecem no hover (ou com o foco) por cima dele
   return (
     <div
       data-testid="preset-row"
-      className="group relative flex items-center gap-3 rounded-xl border border-border bg-bg/30 px-3.5 py-2.5 transition-colors hover:bg-hover/60"
+      className="settings-row group flex-row! items-center gap-3 hover:bg-hover"
       onMouseLeave={() => setConfirm(false)}
     >
       <PresetIcon icon={preset.icon} />
       <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-2 text-[13px] font-medium">
+        <div className="flex items-center gap-2 text-[14px] leading-5 font-medium text-fg">
           {/* o botão cobre a linha toda (as ações ficam por cima) */}
           <button
             type="button"
             data-testid="preset-open"
             onClick={onEdit}
             aria-label={`Editar persona ${preset.name}`}
-            className="truncate text-left outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-accent/40"
+            className="truncate text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset"
           >
             {preset.name}
           </button>
-          {isDefault && (
-            <span className="shrink-0 rounded bg-accent-soft px-1.5 py-px text-[10px] font-medium text-accent-strong">
-              padrão
-            </span>
-          )}
+          {isDefault && <Chip tone="accent">padrão</Chip>}
         </div>
-        <div className="truncate text-[11.5px] text-subtle">
+        <div
+          className="mt-0.5 truncate text-[13px] leading-[18px] text-subtle"
+          title={cfg.model || undefined}
+        >
           {cfg.model ? (
-            <ModelLabel
-              providerId={cfg.providerId}
-              model={cfg.model}
-              modelClassName="font-mono text-[11px]"
-            />
+            <>
+              {providerName === undefined ? (
+                <span className="text-warning">provedor removido</span>
+              ) : (
+                providerName
+              )}
+              {' · '}
+              {cfg.model.split('/').pop() || cfg.model}
+            </>
           ) : (
-            <span className="font-mono text-[11px]">sem modelo</span>
+            <span>sem modelo</span>
           )}
           <span className="text-faint"> · {preset.description || presetSummary(preset)}</span>
           {following > 0 && (
@@ -90,7 +96,12 @@ function PresetRow({ preset, onEdit }: { preset: Preset; onEdit: () => void }): 
           )}
         </div>
       </div>
-      <div className="relative z-10 flex items-center gap-0.5 opacity-60 transition-opacity group-hover:opacity-100">
+      <div
+        className={cn(
+          'relative z-10 flex items-center gap-0.5 group-focus-within:opacity-100 group-hover:opacity-100',
+          !confirm && 'opacity-0'
+        )}
+      >
         <IconButton label="Duplicar" size="sm" onClick={() => void duplicatePreset(preset.id)}>
           <Copy />
         </IconButton>
@@ -103,17 +114,22 @@ function PresetRow({ preset, onEdit }: { preset: Preset; onEdit: () => void }): 
           <Star className={cn(isDefault && 'fill-accent-strong text-accent-strong')} />
         </IconButton>
         {confirm ? (
-          <Tip
-            label={
-              following
-                ? `${following === 1 ? 'O chat que segue' : `Os ${following} chats que seguem`} esta persona ficam com os valores atuais, sem persona.`
-                : 'Apagar esta persona'
-            }
-          >
-            <Button size="sm" variant="danger" onClick={() => void deletePreset(preset.id)}>
-              Apagar?
+          <span className="ml-1 flex items-center gap-1.5">
+            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+              Cancelar
             </Button>
-          </Tip>
+            <Tip
+              label={
+                following
+                  ? `${following === 1 ? 'O chat que segue' : `Os ${following} chats que seguem`} esta persona ficam com os valores atuais, sem persona.`
+                  : 'Apagar esta persona'
+              }
+            >
+              <Button size="sm" variant="danger" onClick={() => void deletePreset(preset.id)}>
+                Apagar?
+              </Button>
+            </Tip>
+          </span>
         ) : (
           <IconButton
             label="Apagar"
@@ -125,7 +141,7 @@ function PresetRow({ preset, onEdit }: { preset: Preset; onEdit: () => void }): 
           </IconButton>
         )}
       </div>
-      <ChevronRight aria-hidden className="size-4 shrink-0 text-faint group-hover:text-muted" />
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-faint" />
     </div>
   )
 }
@@ -147,23 +163,31 @@ export function PresetsList({
 }): React.JSX.Element {
   const presets = useStore((s) => s.presets)
   return (
-    <div className="space-y-2.5">
+    <div className="group-card">
       {presets.map((p) => (
         <PresetRow key={p.id} preset={p} onEdit={() => onEdit(p.id)} />
       ))}
       {presets.length === 0 && (
-        <p className="rounded-xl border border-border bg-bg/30 px-3.5 py-3 text-xs text-subtle">
+        <p className="settings-row text-[13px] text-subtle">
           Nenhuma persona. Chats novos usam os padrões de “Novos chats”.
         </p>
       )}
-      <button
-        type="button"
-        onClick={() => onEdit('new')}
-        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
-      >
-        <Plus className="size-4" /> Nova persona
-      </button>
     </div>
+  )
+}
+
+/** "Nova persona" no cabeçalho da página (DESIGN §7: nada de botão tracejado). */
+function NewPresetButton({ onClick }: { onClick: () => void }): React.JSX.Element {
+  return (
+    <Button
+      size="sm"
+      variant="secondary"
+      icon={<Plus className="size-3.5" />}
+      className="ml-auto"
+      onClick={onClick}
+    >
+      Nova persona
+    </Button>
   )
 }
 
@@ -194,7 +218,12 @@ export function PresetsPages(): React.JSX.Element {
         root={{
           id: 'presets',
           title: 'Personas',
-          aside: <PresetsHelp />,
+          aside: (
+            <>
+              <PresetsHelp />
+              <NewPresetButton onClick={() => setPath(['new'])} />
+            </>
+          ),
           links: 'none',
           render: () => <PresetsList onEdit={(next) => setPath([next])} />
         }}
@@ -236,7 +265,7 @@ function PersonaEditor({ preset }: { preset: Preset | null }): React.JSX.Element
   const ownModel = !!draft.model?.trim() && !missing
   // de onde vem o modelo: chip (o porquê no tooltip) + "Usar o padrão" quando é desta persona
   const modelNote = (
-    <div className="flex items-center gap-1.5 text-[11.5px]">
+    <div className="flex items-center gap-1.5 text-[12px]">
       {missing ? (
         <Chip
           testId="preset-provider-missing"
@@ -253,8 +282,9 @@ function PersonaEditor({ preset }: { preset: Preset | null }): React.JSX.Element
         <Chip tip="Segue o modelo padrão de “Novos chats”.">padrão de “Novos chats”</Chip>
       )}
       {(ownModel || missing) && (
-        <button
-          type="button"
+        <Button
+          size="sm"
+          variant="ghost"
           onClick={() =>
             setDraft((d) => {
               const next = { ...d }
@@ -263,10 +293,9 @@ function PersonaEditor({ preset }: { preset: Preset | null }): React.JSX.Element
               return next
             })
           }
-          className="inline-flex items-center gap-1 text-subtle underline-offset-2 hover:text-fg hover:underline"
         >
           Usar o padrão
-        </button>
+        </Button>
       )}
     </div>
   )
@@ -295,7 +324,7 @@ function PersonaEditor({ preset }: { preset: Preset | null }): React.JSX.Element
   const footer = dirty && (
     <div
       data-testid="preset-editor-footer"
-      className="sticky -bottom-5 -mx-5 -mb-5 mt-auto flex animate-fade-in items-center justify-end gap-2 border-t border-border bg-surface/95 px-5 py-3 backdrop-blur"
+      className="sticky -bottom-6 -mx-6 -mb-6 mt-auto flex h-[60px] shrink-0 animate-fade-in items-center justify-end gap-2 border-t border-border bg-bg px-6"
     >
       {stored ? (
         <Button variant="ghost" onClick={discard}>
@@ -385,48 +414,57 @@ function PersonaHead({
   const following = useStore(
     (s) => s.chats.filter((c) => !!stored && c.config.presetId === stored.id).length
   )
+  // identidade da persona como opções do card agrupado (DESIGN §7): ícone, nome e descrição à
+  // direita de cada linha; a grade de ícones abre dentro da própria linha
   return (
-    <div className="space-y-3">
-      <div className="flex items-end gap-3">
-        <div>
-          <Label>Ícone</Label>
-          <button
-            type="button"
-            aria-label="Escolher ícone"
-            aria-expanded={iconsOpen}
-            onClick={() => setIconsOpen((o) => !o)}
-            className="rounded-lg transition-opacity hover:opacity-80"
-          >
-            <PresetIcon icon={icon} size="lg" />
-          </button>
-        </div>
-        <div className="min-w-0 flex-1">
-          <Label>Nome</Label>
-          <input
-            className="field h-10"
-            aria-label="Nome da persona"
-            placeholder="Ex.: Revisor de código"
-            value={name}
-            onChange={(e) => onName(e.target.value)}
-          />
-        </div>
-      </div>
-      {iconsOpen && (
-        <div className="animate-fade-in rounded-xl border border-border bg-bg/40 p-2.5">
-          <IconPicker value={icon} onChange={onIcon} />
-        </div>
-      )}
-      <div>
-        <Label>Descrição</Label>
-        <input
-          className="field"
-          aria-label="Descrição da persona"
-          placeholder="Opcional — para que serve esta persona"
-          value={description}
-          onChange={(e) => onDescription(e.target.value)}
+    <div className="space-y-2">
+      <SettingsGroup>
+        <SettingsRow
+          title="Ícone"
+          control={
+            <button
+              type="button"
+              aria-label="Escolher ícone"
+              aria-expanded={iconsOpen}
+              onClick={() => setIconsOpen((o) => !o)}
+              className="press rounded-xl outline-none hover:bg-hover focus-visible:ring-[1.5px] focus-visible:ring-subtle"
+            >
+              <PresetIcon icon={icon} size="lg" />
+            </button>
+          }
+        >
+          {iconsOpen && (
+            <div className="mt-3 animate-fade-in">
+              <IconPicker value={icon} onChange={onIcon} />
+            </div>
+          )}
+        </SettingsRow>
+        <SettingsRow
+          title="Nome"
+          control={
+            <input
+              className="field w-[340px]"
+              aria-label="Nome da persona"
+              placeholder="Ex.: Revisor de código"
+              value={name}
+              onChange={(e) => onName(e.target.value)}
+            />
+          }
         />
-      </div>
-      <div className="flex items-center gap-1.5 text-[11.5px] text-subtle">
+        <SettingsRow
+          title="Descrição"
+          control={
+            <input
+              className="field w-[340px]"
+              aria-label="Descrição da persona"
+              placeholder="Opcional — para que serve esta persona"
+              value={description}
+              onChange={(e) => onDescription(e.target.value)}
+            />
+          }
+        />
+      </SettingsGroup>
+      <div className="flex items-center gap-1.5 px-0.5 text-[13px] text-subtle">
         <span data-testid="persona-following" data-count={following}>
           {following > 0
             ? `${following === 1 ? '1 chat segue' : `${following} chats seguem`} esta persona ao vivo`
@@ -465,23 +503,44 @@ function PersonaRootSection({
       summary={rootSummary(cfg, !!bwrap, cwd ? baseName(cwd) : 'escolhido no Novo chat')}
       aside={<RootInfo side="left" />}
     >
-      <ToggleRow
-        label="Definir diretório raiz"
-        help="Desligado: o Novo chat usa a pasta escolhida na hora"
-        checked={!!cwd}
-        onChange={(v) => (v ? void pick() : setCwd(undefined))}
-      />
-      {cwd && (
-        <div className="flex items-center gap-2 rounded-lg border border-border bg-bg/40 py-1.5 pr-1.5 pl-3">
-          <FolderOpen className="size-3.5 shrink-0 text-accent-strong/80" />
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg/90" title={cwd}>
-            {compactPath(cwd, homeDir, 48)}
-          </span>
-          <Button size="sm" variant="ghost" onClick={() => void pick()}>
-            Alterar…
-          </Button>
-        </div>
-      )}
+      <SettingsGroup>
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-1.5">
+              Definir diretório raiz
+              <HelpTip label="Definir diretório raiz">
+                Desligado: o Novo chat usa a pasta escolhida na hora
+              </HelpTip>
+            </span>
+          }
+          description={
+            cwd ? (
+              <span className="block truncate font-mono text-[12px]" title={cwd}>
+                {compactPath(cwd, homeDir, 48)}
+              </span>
+            ) : undefined
+          }
+          control={
+            <>
+              {cwd && (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  icon={<FolderOpen className="size-3.5" />}
+                  onClick={() => void pick()}
+                >
+                  Alterar…
+                </Button>
+              )}
+              <Switch
+                label="Definir diretório raiz"
+                checked={!!cwd}
+                onChange={(v) => (v ? void pick() : setCwd(undefined))}
+              />
+            </>
+          }
+        />
+      </SettingsGroup>
     </CollapsibleSection>
   )
 }

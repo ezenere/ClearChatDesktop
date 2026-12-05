@@ -35,6 +35,7 @@ import { gcToolOutputs, setToolOutputDir } from './tools/toolOutputs'
 import { pruneAttachmentCopies, setAttachmentCopyBase } from './attachmentCopies'
 import { chatsRepo } from './repo'
 import { migrateLegacyData } from './migrate'
+import { initialWindowColors, TITLEBAR_HEIGHT } from './windowTheme'
 import { initUpdates, shutdownUpdates } from './updates'
 import { setImageProcessor } from './tools/media'
 import { nativeImageProcessor } from './imageResize'
@@ -101,9 +102,9 @@ protocol.registerSchemesAsPrivileged([
   { scheme: VIEWER_SCHEME, privileges: { standard: true, secure: true, stream: true } }
 ])
 
-const THEME_BG = '#0b0b0f'
-
 function createWindow(): BrowserWindow {
+  // cores da moldura na aparência gravada (o renderer atualiza a cada troca de tema)
+  const theme = initialWindowColors()
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -111,10 +112,14 @@ function createWindow(): BrowserWindow {
     minHeight: 600,
     show: false,
     title: APP_NAME,
-    backgroundColor: THEME_BG,
+    backgroundColor: theme.background,
     autoHideMenuBar: true,
     titleBarStyle: 'hidden',
-    titleBarOverlay: { color: THEME_BG, symbolColor: '#a1a1aa', height: 40 },
+    titleBarOverlay: {
+      color: theme.background,
+      symbolColor: theme.symbol,
+      height: TITLEBAR_HEIGHT
+    },
     ...(process.platform === 'linux' ? { icon } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),

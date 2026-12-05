@@ -558,7 +558,11 @@ app.on('window-all-closed', () => app.quit())
     assert.equal(await p.getByTestId('panel-title').innerText(), 'Arquivos')
     await p.getByRole('button', { name: 'Ver request' }).waitFor()
     await p.getByRole('button', { name: 'Configurações do chat' }).waitFor()
-    await elementShot(page, p.locator('div.h-11').first(), join(SHOTS, '09c-abas-idle.png'))
+    await elementShot(
+      page,
+      p.getByTestId('panel-title').locator('..'),
+      join(SHOTS, '09c-abas-idle.png')
+    )
     const dlg = await openChatConfig(page, 'memory')
     const nav = dlg.getByTestId('config-nav')
     for (const name of ['Geral', 'Modelo', 'Chat', 'Tools', 'Memória', 'Voz']) {

@@ -78,8 +78,8 @@ export function Select<T extends string>({
           }
         }}
         className={cn(
-          'field no-drag flex items-center gap-2 text-left disabled:opacity-50',
-          open && 'border-border-strong',
+          'field no-drag flex items-center gap-2 text-left hover:bg-hover disabled:opacity-[.42]',
+          open && 'bg-hover',
           className
         )}
       >
@@ -87,7 +87,7 @@ export function Select<T extends string>({
           {current ? current.label : placeholder}
         </span>
         <ChevronDown
-          className={cn('size-3.5 shrink-0 text-subtle transition-transform', open && 'rotate-180')}
+          className={cn('size-4 shrink-0 text-subtle transition-transform', open && 'rotate-180')}
         />
       </button>
       <Popover
@@ -97,7 +97,7 @@ export function Select<T extends string>({
         minWidth={menuMinWidth}
         align={menuMinWidth ? 'end' : 'start'}
       >
-        <div className="overflow-y-auto p-1">
+        <div className="overflow-y-auto p-1.5">
           {options.length === 0 && (
             <div className="px-2.5 py-2 text-xs text-subtle">Nenhuma opção</div>
           )}
@@ -110,18 +110,18 @@ export function Select<T extends string>({
               onMouseEnter={() => setHi(i)}
               onClick={() => !o.disabled && pick(o.value)}
               className={cn(
-                'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px]',
-                i === hi ? 'bg-hover text-fg' : 'text-fg/90',
+                'flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[13px]',
+                i === hi ? 'bg-hover text-fg' : 'text-fg',
                 o.disabled && 'cursor-not-allowed opacity-50'
               )}
             >
               <span className="min-w-0 flex-1">
                 <span className="block truncate">{o.label}</span>
                 {o.description && (
-                  <span className="block truncate text-[11px] text-subtle">{o.description}</span>
+                  <span className="block truncate text-[12px] text-subtle">{o.description}</span>
                 )}
               </span>
-              {o.value === value && <Check className="size-3.5 shrink-0 text-accent-strong" />}
+              {o.value === value && <Check className="size-4 shrink-0 text-fg" />}
             </button>
           ))}
         </div>

@@ -232,7 +232,13 @@ async function main(): Promise<void> {
       const [c, m] = [await call.boundingBox(), await mic.boundingBox()]
       assert.ok(c && m, 'botões visíveis')
       assert.ok(Math.abs(c.width - m.width) <= 1, `mesma largura (${c.width} × ${m.width})`)
-      assert.ok(c.width >= 29 && c.width <= 31, `largura 30 px (${c.width})`)
+      // design system (DESIGN.md §6, 2026-12-05): mesma pílula dos outros botões da barra (anexar)
+      const clip = await page.getByRole('button', { name: 'Anexar arquivos' }).boundingBox()
+      assert.ok(clip, 'anexar visível')
+      assert.ok(
+        Math.abs(c.width - clip.width) <= 1,
+        `largura da pílula (${c.width} × ${clip.width})`
+      )
       assert.ok(Math.abs(c.width - c.height) <= 3, `quase quadrado (${c.width}×${c.height})`)
       const icons = await page.evaluate(() => {
         const box = (sel: string): DOMRect =>

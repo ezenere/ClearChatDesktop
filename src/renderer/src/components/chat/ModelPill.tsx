@@ -47,7 +47,7 @@ export function ModelPill({
             <span className="text-muted">{provider?.name ?? 'Provedor removido'}</span>
             <span className="text-faint"> · </span>
             <span className="font-mono">{model || 'sem modelo'}</span>
-            <span className="block text-[11px] text-subtle">
+            <span className="block text-[12px] text-subtle">
               {provider && isEngineKind(providerKind(provider)) ? (
                 <>
                   Roda pelo{' '}
@@ -84,10 +84,10 @@ export function ModelPill({
             else setOpen((v) => !v)
           }}
           className={cn(
-            'no-drag flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-lg text-[11.5px] whitespace-nowrap text-subtle transition-colors hover:bg-hover hover:text-fg',
-            level === 2 ? 'w-7 justify-center' : 'px-1.5',
+            'no-drag flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-full bg-hover text-[12px] whitespace-nowrap text-subtle hover:bg-active hover:text-fg',
+            level === 2 ? 'w-7 justify-center' : 'px-2.5',
             level === 0 && 'max-w-[300px]',
-            open && 'bg-hover text-fg'
+            open && 'bg-active text-fg'
           )}
         >
           <Sparkles className="size-3.5 shrink-0 text-accent-strong" />
@@ -97,7 +97,7 @@ export function ModelPill({
                 data-testid="model-pill-provider"
                 className={cn(
                   'max-w-[110px] shrink-0 truncate',
-                  provider ? 'text-subtle' : 'text-warning/85'
+                  provider ? 'text-subtle' : 'text-warning'
                 )}
               >
                 {provider?.name ?? 'provedor removido'}
@@ -107,7 +107,7 @@ export function ModelPill({
             </>
           )}
           {level < 2 && (
-            <span className={cn('truncate font-medium text-fg/85', level === 1 && 'max-w-[150px]')}>
+            <span className={cn('truncate font-medium text-fg', level === 1 && 'max-w-[150px]')}>
               {name || 'sem modelo'}
             </span>
           )}
@@ -159,7 +159,7 @@ function ModelQuick({ chat, onClose }: { chat: Chat; onClose: () => void }): Rea
       >
         <div>
           <div className="mb-1.5 flex items-center gap-1.5">
-            <span className="text-xs font-medium text-muted">Modelo</span>
+            <span className="text-[13px] text-subtle">Modelo</span>
             <InheritMark units={['model']} className="ml-auto" />
           </div>
           <ModelPicker
@@ -179,10 +179,12 @@ function ModelQuick({ chat, onClose }: { chat: Chat; onClose: () => void }): Rea
             onClose()
             openChatConfig(chat.id, 'model')
           }}
-          className="flex w-full items-center gap-1 rounded-md pt-0.5 text-left text-[11.5px] text-subtle hover:text-fg"
+          className="-mx-1.5 -mb-1.5 flex h-8 w-[calc(100%+12px)] items-center gap-2 rounded-lg px-2.5 text-left text-[13px] text-muted hover:bg-hover hover:text-fg"
         >
-          Mais opções do modelo (system prompt, parâmetros…)
-          <ChevronRight className="size-3.5" />
+          <span className="min-w-0 flex-1 truncate">
+            Mais opções do modelo (system prompt, parâmetros…)
+          </span>
+          <ChevronRight className="size-4 shrink-0 text-faint" />
         </button>
       </div>
     </ChatInheritProvider>

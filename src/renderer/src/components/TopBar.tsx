@@ -42,7 +42,7 @@ function ApprovalIndicator(): React.JSX.Element | null {
         {...barAttrs('approval-indicator', level)}
         aria-label={label}
         onClick={() => void openChat(first.chatId)}
-        className="no-drag flex h-7 shrink-0 animate-pop-in items-center gap-1.5 rounded-full border border-warning/45 bg-warning/[0.16] pr-2.5 pl-2 text-xs font-medium whitespace-nowrap text-warning shadow-[0_0_0_3px_rgb(245_181_68/0.08)] transition-colors hover:bg-warning/[0.24]"
+        className="no-drag flex h-7 shrink-0 animate-pop-in items-center gap-1.5 rounded-full bg-warning/15 pr-2.5 pl-2 text-xs font-medium whitespace-nowrap text-warning hover:bg-warning/25"
       >
         <Hand className="size-3.5 shrink-0" />
         {level === 0 ? label : <span className="tabular-nums">{elsewhere.length}</span>}
@@ -74,7 +74,7 @@ function QuestionIndicator(): React.JSX.Element | null {
         {...barAttrs('question-indicator', level)}
         aria-label={label}
         onClick={() => void openChat(first.chatId, first.sessionId)}
-        className="no-drag flex h-7 shrink-0 animate-pop-in items-center gap-1.5 rounded-full border border-warning/30 bg-warning/[0.08] pr-2.5 pl-2 text-xs whitespace-nowrap text-warning transition-colors hover:bg-warning/[0.14]"
+        className="no-drag flex h-7 shrink-0 animate-pop-in items-center gap-1.5 rounded-full bg-warning/12 pr-2.5 pl-2 text-xs font-medium whitespace-nowrap text-warning hover:bg-warning/20"
       >
         <MessageCircleQuestion className="size-3.5 shrink-0" />
         {level === 0 ? label : <span className="tabular-nums">{elsewhere.length}</span>}
@@ -117,7 +117,7 @@ function RetryIndicator(): React.JSX.Element | null {
         aria-label={label}
         onClick={() => void openChat(first.chatId, first.sessionId)}
         className={cn(
-          'no-drag flex h-7 shrink-0 animate-pop-in items-center gap-1.5 rounded-full border border-warning/30 bg-warning/[0.08] text-xs whitespace-nowrap text-warning transition-colors hover:bg-warning/[0.14]',
+          'no-drag flex h-7 shrink-0 animate-pop-in items-center gap-1.5 rounded-full bg-warning/12 text-xs font-medium whitespace-nowrap text-warning hover:bg-warning/20',
           level === 0 || elsewhere.length > 1 ? 'pr-2.5 pl-2' : 'w-7 justify-center'
         )}
       >
@@ -150,7 +150,7 @@ export function TopBar({
       <header
         ref={barRef}
         data-testid="top-bar"
-        className="drag flex h-titlebar shrink-0 items-center gap-2 border-b border-border/70 pl-4"
+        className="drag flex h-titlebar shrink-0 items-center gap-2 pl-4"
       >
         <div data-bar-clip className="flex min-w-0 flex-1 items-center gap-2 overflow-x-clip">
           {children}

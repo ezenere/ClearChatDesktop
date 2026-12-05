@@ -2,6 +2,7 @@
 // toolPhrases`): liga/desliga e as frases por categoria de tool (recolhidas; uma por linha). A
 // frase sai na 1ª tool do turno — clipe pré-gerado (`TOOL_<n>`, "Gerar clipes") ou síntese ao vivo
 // sem ele. Ver SPEC.md → "Frases de ferramenta".
+import { ChevronRight } from 'lucide-react'
 import {
   DEFAULT_TOOL_PHRASE_POOL,
   DEFAULT_TOOL_PHRASES,
@@ -10,6 +11,7 @@ import {
 import { ToggleRow } from '../panel/fields'
 import { Button } from '../ui/controls'
 import { ToolPhrasePoolFields } from './PhrasePoolFields'
+import { DISCLOSURE } from './audioUi'
 
 export function ToolPhrasesSettings({
   value,
@@ -35,17 +37,21 @@ export function ToolPhrasesSettings({
       />
       {tp.enabled && (
         <details data-testid="voice-call-tool-phrases-pools" className="group">
-          <summary className="cursor-pointer text-[12px] text-subtle select-none hover:text-fg">
+          <summary className={DISCLOSURE}>
+            <ChevronRight
+              aria-hidden
+              className="size-3 transition-transform group-open:rotate-90"
+            />
             Editar as frases
           </summary>
           <div className="mt-2 space-y-3">
             {tp.pool && (
-              <div className="flex items-center gap-2 text-[11.5px] text-subtle">
+              <div className="flex items-center gap-2 text-[13px] text-subtle">
                 <span>Frases personalizadas — gere os clipes de novo depois de editar.</span>
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="ml-auto h-6 px-2 text-[11px]"
+                  className="ml-auto"
                   data-testid="voice-call-tool-phrases-reset"
                   onClick={() => set({ pool: null })}
                 >

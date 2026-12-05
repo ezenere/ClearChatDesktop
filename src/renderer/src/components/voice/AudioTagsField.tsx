@@ -9,7 +9,7 @@ import { DEFAULT_AUDIO_TAGS_PROMPT, AUDIO_TAGS_PROMPT_MAX } from '@shared/audioT
 import { useCallTtsTagsSupport } from '../../lib/voice/audioTagsSupport'
 import { InheritChoice } from '../ui/InheritChoice'
 import { Button, Switch } from '../ui/controls'
-import { HelpTip } from '../ui/Tooltip'
+import { OptionRow } from '../panel/fields'
 import { Chip } from '../ui/Chip'
 import { WarnNote } from './audioUi'
 
@@ -53,42 +53,48 @@ export function AudioTagsField({
     onPromptChange(!t || t === inheritedPrompt.trim() ? null : t.slice(0, AUDIO_TAGS_PROMPT_MAX))
   }
   return (
-    <div className="space-y-1.5" data-testid="voice-call-audio-tags">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="flex items-center gap-1 text-[13px] text-fg/90">
-          Tags de voz
-          <HelpTip label="Tags de voz">
+    <div className="space-y-3" data-testid="voice-call-audio-tags">
+      {/* linha de opção (card agrupado): controle à direita, como os outros switches */}
+      <OptionRow
+        label="Tags de voz"
+        help={
+          <>
             <p>{HELP}</p>
             <p className="mt-1.5">Funcionam com ElevenLabs v3/v4 e Fish Audio Drama 3/S2.</p>
             <p className="mt-1.5">Instrução somada ao prompt da chamada quando ligadas:</p>
-            <p className="mt-1 font-mono text-[11px] whitespace-pre-wrap">{effectivePrompt}</p>
-          </HelpTip>
-        </span>
-        {global ? (
-          <Switch size="sm" checked={on} label="Tags de voz" onChange={(v) => onChange(v)} />
-        ) : (
-          <InheritChoice
-            label="Tags de voz"
-            testId="voice-call-audio-tags-choice"
-            options={[
-              { value: true, label: 'Ligadas' },
-              { value: false, label: 'Desligadas' }
-            ]}
-            value={value}
-            inherited={inherited}
-            inheritedFrom={inheritedFrom}
-            onChange={onChange}
-          />
-        )}
-      </div>
+            <p className="mt-1 font-mono text-[12px] whitespace-pre-wrap">{effectivePrompt}</p>
+          </>
+        }
+        control={
+          global ? (
+            <Switch checked={on} label="Tags de voz" onChange={(v) => onChange(v)} />
+          ) : (
+            <InheritChoice
+              label="Tags de voz"
+              testId="voice-call-audio-tags-choice"
+              options={[
+                { value: true, label: 'Ligadas' },
+                { value: false, label: 'Desligadas' }
+              ]}
+              value={value}
+              inherited={inherited}
+              inheritedFrom={inheritedFrom}
+              onChange={onChange}
+            />
+          )
+        }
+      />
       {on && !supported && (
         <WarnNote testId="voice-call-audio-tags-unsupported" role="note">
           O modelo de voz atual{model ? ` (${model})` : ''} não interpreta tags — elas saem da fala.
         </WarnNote>
       )}
-      <div className={on ? '' : 'opacity-60'}>
-        <div className="mb-1 flex items-center gap-2">
-          <span className="text-xs font-medium text-muted">Instrução das tags</span>
+      {/* desligadas: o campo fica `disabled` (.42 do primitivo), sem esmaecer o bloco */}
+      <div>
+        <div className="mb-1.5 flex min-h-7 items-center gap-2">
+          <span className="text-[13px] leading-[18px] font-medium text-muted">
+            Instrução das tags
+          </span>
           {prompt == null && (
             <Chip
               testId="voice-call-audio-tags-source"
@@ -105,7 +111,7 @@ export function AudioTagsField({
             <Button
               size="sm"
               variant="ghost"
-              className="ml-auto h-6 px-2 text-[11px]"
+              className="ml-auto"
               data-testid="voice-call-audio-tags-reset"
               disabled={!on}
               onClick={() => {
@@ -126,7 +132,7 @@ export function AudioTagsField({
           rows={4}
           onChange={(e) => setDraft(e.target.value)}
           onBlur={commit}
-          className="field min-h-[72px] resize-y text-[12px] leading-relaxed"
+          className="field min-h-[72px] resize-y text-[13px] leading-relaxed disabled:opacity-[.42]"
         />
       </div>
     </div>

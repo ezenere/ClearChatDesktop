@@ -65,8 +65,9 @@ function ModelLatencyBadge({ m }: { m: VoiceCatalogModel }): React.JSX.Element |
   return (
     <span
       className={cn(
-        'inline-block rounded-full border px-1.5 py-px text-[10px] leading-4 tabular-nums',
-        m.slow ? 'border-warning/30 text-warning' : 'border-success/30 text-success'
+        // a pílula do `Chip` (10,5 px 500), com o tom do estado
+        'inline-block rounded-full px-1.5 py-px text-[10.5px] leading-4 font-medium tabular-nums',
+        m.slow ? 'bg-warning/12 text-warning' : 'bg-success/12 text-success'
       )}
       data-testid={`model-latency-${m.id}`}
       title={
@@ -272,29 +273,20 @@ export function VoiceModelField({
         emptyText={`Nenhum provedor cadastrado serve ${what}.`}
         badges={(p, m) => {
           const lo = localByKey.get(`${p}\u0000${m.id}`)
-          if (lo)
-            return lo.installed ? null : (
-              <span className="shrink-0 rounded-full border border-warning/30 px-1.5 py-px text-[10px] leading-4 text-warning">
-                não instalado
-              </span>
-            )
+          if (lo) return lo.installed ? null : <Chip tone="warning">não instalado</Chip>
           const x = byKey.get(`${p}\u0000${m.id}`)
-          return x?.ptVoices?.length ? (
-            <span className="shrink-0 rounded-full border border-border px-1.5 py-px text-[10px] leading-4 text-subtle">
-              pt-BR
-            </span>
-          ) : null
+          return x?.ptVoices?.length ? <Chip>pt-BR</Chip> : null
         }}
         meta={(p, m) => {
           const lo = localByKey.get(`${p}\u0000${m.id}`)
           if (lo)
-            return lo.detail ? <span className="text-[10px] text-faint">{lo.detail}</span> : null
+            return lo.detail ? <span className="text-[11px] text-faint">{lo.detail}</span> : null
           const x = byKey.get(`${p}\u0000${m.id}`)
           if (!x) return null
           return (
             <span className="flex flex-col items-end gap-0.5">
               <ModelLatencyBadge m={x} />
-              {x.priceHint && <span className="text-[10px] text-faint">{x.priceHint}</span>}
+              {x.priceHint && <span className="text-[11px] text-faint">{x.priceHint}</span>}
             </span>
           )
         }}
@@ -353,7 +345,7 @@ export function VoiceModelField({
         )}
         {note && (
           <p
-            className="text-[11.5px] text-accent-strong"
+            className="text-[12px] text-accent-strong"
             role="status"
             data-testid={`${testId}-corrected`}
           >
@@ -378,20 +370,14 @@ const GENDER_LABEL: Record<NonNullable<VoiceCatalogVoice['gender']>, string> = {
   neutral: 'neutra'
 }
 
-const BADGE = 'shrink-0 whitespace-nowrap rounded-full border px-1.5 py-px text-[10px] leading-4'
-
-/** Badges de uma voz do catálogo (recomendada, idioma, gênero, sotaque). */
+/** Badges de uma voz do catálogo (recomendada, idioma, gênero, sotaque) — sempre `<Chip>`. */
 export function VoiceBadges({ v }: { v: VoiceCatalogVoice }): React.JSX.Element {
   return (
     <>
-      {v.recommended && (
-        <span className={cn(BADGE, 'border-success/30 text-success')}>recomendada</span>
-      )}
-      {v.language && <span className={cn(BADGE, 'border-border text-subtle')}>{v.language}</span>}
-      {v.gender && (
-        <span className={cn(BADGE, 'border-border text-subtle')}>{GENDER_LABEL[v.gender]}</span>
-      )}
-      {v.accent && <span className={cn(BADGE, 'border-border text-subtle')}>{v.accent}</span>}
+      {v.recommended && <Chip tone="success">recomendada</Chip>}
+      {v.language && <Chip>{v.language}</Chip>}
+      {v.gender && <Chip>{GENDER_LABEL[v.gender]}</Chip>}
+      {v.accent && <Chip>{v.accent}</Chip>}
     </>
   )
 }
@@ -567,7 +553,7 @@ export function VoicePicker({
         maxHeight={440}
       >
         <div className="flex max-h-[440px] min-h-0 flex-col" data-testid={`${testId}-menu`}>
-          <div className="flex shrink-0 items-center gap-2 border-b border-border px-3">
+          <div className="mx-1.5 mt-1.5 mb-1 flex h-8 shrink-0 items-center gap-2 rounded-lg bg-hover px-2.5">
             <Search className="size-3.5 shrink-0 text-subtle" />
             <input
               ref={input}
@@ -589,13 +575,13 @@ export function VoicePicker({
                   else if (free) pick(free)
                 }
               }}
-              className="h-10 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle"
+              className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle"
             />
           </div>
           {hint && !q && (
             <p
               data-testid={`${testId}-hint`}
-              className="shrink-0 border-b border-border/60 px-3 py-2 text-[11.5px] leading-snug text-subtle"
+              className="shrink-0 px-3 py-2 text-[12px] leading-snug text-subtle"
             >
               {hint}
             </p>
@@ -617,14 +603,12 @@ export function VoicePicker({
               <div key={g.key} data-testid={`${testId}-group-${g.key}`}>
                 <div
                   className={cn(
-                    'flex h-8 items-center gap-1.5 bg-elevated px-3',
-                    (gi > 0 || defaultLabel) && 'border-t border-border/60'
+                    'flex h-8 items-center gap-1.5 px-3',
+                    (gi > 0 || defaultLabel) && 'mt-1'
                   )}
                 >
-                  <span className="truncate text-[11.5px] font-semibold tracking-[0.02em] text-muted">
-                    {g.title}
-                  </span>
-                  <span className="text-[10.5px] text-faint tabular-nums">{g.voices.length}</span>
+                  <span className="truncate text-[12.5px] font-medium text-subtle">{g.title}</span>
+                  <span className="text-[11px] text-faint tabular-nums">{g.voices.length}</span>
                 </div>
                 {g.voices.map((v) => (
                   <div
@@ -650,7 +634,7 @@ export function VoicePicker({
                         {v.label}
                       </span>
                       {v.badges}
-                      <span className="ml-auto min-w-0 truncate pl-2 font-mono text-[10.5px] text-faint">
+                      <span className="ml-auto min-w-0 truncate pl-2 font-mono text-[11.5px] text-subtle">
                         {v.meta}
                       </span>
                       <span className="flex w-3.5 shrink-0 justify-center">
@@ -667,13 +651,13 @@ export function VoicePicker({
               </div>
             ))}
             {!shown.length && !free && (
-              <div className="px-3 py-3 text-xs text-subtle">
+              <div className="px-3 py-3 text-[13px] text-subtle">
                 {all.length ? 'Nenhuma voz com essa busca.' : 'O provedor não listou vozes.'}
               </div>
             )}
             {free && (
               <>
-                <div className="flex h-[30px] items-end border-t border-border/60 px-3 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-faint uppercase">
+                <div className="flex h-[30px] items-end px-3 pb-1 text-[12.5px] font-medium text-subtle">
                   ID livre
                 </div>
                 <button
@@ -682,11 +666,11 @@ export function VoicePicker({
                   aria-selected={false}
                   data-testid={`${testId}-custom-use`}
                   onClick={() => pick(free)}
-                  className="mx-1 flex h-[32px] w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px] hover:bg-hover"
+                  className="mx-1 flex h-[32px] w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2.5 text-left text-[13px] hover:bg-hover"
                 >
                   <CornerDownLeft className="size-3.5 shrink-0 text-subtle" />
                   <span className="shrink-0 text-muted">Usar</span>
-                  <span className="min-w-0 truncate font-mono text-[11.5px] text-fg">
+                  <span className="min-w-0 truncate font-mono text-[12px] text-fg">
                     &ldquo;{free}&rdquo;
                   </span>
                   <span className="shrink-0 text-muted">como id de voz</span>
@@ -716,21 +700,12 @@ export function DismissibleError({
 }): React.JSX.Element | null {
   if (!error) return null
   return (
-    <div
-      role="alert"
-      data-testid={testId}
-      className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/[0.06] px-2.5 py-1.5 text-[12px] text-danger"
-    >
-      <TriangleAlert className="size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1">{error}</span>
-      <button
-        type="button"
-        aria-label={dismissLabel}
-        onClick={onDismiss}
-        className="shrink-0 rounded-md p-1 transition-colors hover:bg-danger/15"
-      >
-        <X className="size-3.5" />
-      </button>
+    <div role="alert" data-testid={testId} className="alert alert-danger items-center">
+      <TriangleAlert aria-hidden />
+      <span className="min-w-0 flex-1 text-danger">{error}</span>
+      <IconButton size="xs" label={dismissLabel} onClick={onDismiss} className="-my-1 text-danger">
+        <X />
+      </IconButton>
     </div>
   )
 }
@@ -761,13 +736,14 @@ export function LocalModelList({
     else groups.push({ engine: m.engine, items: [m] })
   }
   return (
-    <div className="mt-2.5 space-y-2.5">
+    // um card agrupado por motor (rótulo 13 px, sem mono), uma linha por modelo, divisor recuado
+    <div className="space-y-3">
       {groups.map((g) => (
         <div key={g.engine} data-testid={`voice-models-${g.engine}`}>
-          <div className="mb-1 font-mono text-[10px] tracking-wide text-faint uppercase">
+          <div className="mb-1.5 px-0.5 text-[13px] leading-[18px] font-medium text-subtle">
             {g.engine}
           </div>
-          <div className="divide-y divide-border/60 overflow-hidden rounded-lg border border-border/70">
+          <div className="group-card">
             {g.items.map((m) => (
               <ModelRow key={m.id} model={m} progress={progress[m.id]} onAction={onAction} />
             ))}
@@ -792,28 +768,38 @@ function ModelRow({
   const total = progress?.total || model.sizeBytes || 1
   const pct = progress ? Math.max(0, Math.min(100, Math.round((progress.bytes / total) * 100))) : 0
   return (
-    <div className="bg-bg/20 px-3 py-2" data-testid={`voice-model-${model.id}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[12.5px] font-medium text-fg/90">{model.name}</span>
-        <span
-          className={cn(
-            BADGE,
-            model.state === 'installed'
-              ? 'border-success/30 text-success'
-              : model.state === 'corrupt'
-                ? 'border-danger/30 text-danger'
-                : 'border-border text-subtle'
-          )}
-        >
-          {a.badge}
-        </span>
-        {model.state === 'installed' && (
-          <span className="inline-flex items-center gap-1 text-[11px] text-success">
-            <Check className="size-3" />
-            {formatModelSize(model.installedBytes ?? model.sizeBytes)}
-          </span>
-        )}
-        <span className="ml-auto flex items-center gap-1.5">
+    <div className="settings-row" data-testid={`voice-model-${model.id}`}>
+      <div className="flex items-start gap-4">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[14px] leading-5 text-fg">{model.name}</span>
+            <Chip
+              tone={
+                model.state === 'installed'
+                  ? 'success'
+                  : model.state === 'corrupt'
+                    ? 'danger'
+                    : 'neutral'
+              }
+            >
+              {a.badge}
+            </Chip>
+            {model.state === 'installed' && (
+              <span className="inline-flex items-center gap-1 text-[12px] text-success">
+                <Check className="size-3" />
+                {formatModelSize(model.installedBytes ?? model.sizeBytes)}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 text-[13px] leading-[18px] text-subtle">{model.description}</p>
+          <p className="text-[12px] leading-4 text-faint">
+            {formatModelLanguages(model.languages)}
+            {model.sizeBytes > 0
+              ? ` · ${formatModelSize(model.sizeBytes)}`
+              : ' · tamanho desconhecido'}
+          </p>
+        </div>
+        <span className="flex shrink-0 items-center gap-1.5">
           {a.action ? (
             <Button
               size="sm"
@@ -835,20 +821,15 @@ function ModelRow({
               <Button size="sm" variant="secondary" disabled>
                 {a.label}
               </Button>
-              <span className="text-[10.5px] text-subtle">download indisponível</span>
+              <span className="text-[12px] text-subtle">download indisponível</span>
             </>
           )}
         </span>
       </div>
-      <p className="mt-0.5 text-[11.5px] leading-snug text-subtle">{model.description}</p>
-      <p className="text-[10.5px] text-faint">
-        {formatModelLanguages(model.languages)}
-        {model.sizeBytes > 0 ? ` · ${formatModelSize(model.sizeBytes)}` : ' · tamanho desconhecido'}
-      </p>
       {model.state === 'downloading' && (
         <div className="mt-1.5">
           <div
-            className="h-1.5 overflow-hidden rounded-full bg-elevated"
+            className="h-1.5 overflow-hidden rounded-full bg-hover"
             role="progressbar"
             aria-label={`Download de ${model.name}`}
             aria-valuenow={pct}
@@ -861,7 +842,7 @@ function ModelRow({
               style={{ width: `${pct}%` }}
             />
           </div>
-          <p className="mt-0.5 text-[10.5px] text-subtle tabular-nums">
+          <p className="mt-1 text-[12px] text-subtle tabular-nums">
             {formatModelSize(progress?.bytes ?? 0)} / {formatModelSize(total)} ({pct}%)
           </p>
         </div>

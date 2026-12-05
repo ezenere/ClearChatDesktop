@@ -28,6 +28,7 @@ const STOP_AFTER = process.argv[2] ?? ''
 const ORDER = [
   'Novos chats',
   'Personas',
+  'Aparência',
   'Áudio',
   'Aprovações',
   'Memórias',

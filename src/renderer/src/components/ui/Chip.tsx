@@ -8,11 +8,11 @@ import { Tip } from './Tooltip'
 export type ChipTone = 'neutral' | 'success' | 'warning' | 'danger' | 'accent'
 
 const TONES: Record<ChipTone, string> = {
-  neutral: 'border-border text-subtle',
-  success: 'border-success/30 text-success',
-  warning: 'border-warning/35 text-warning',
-  danger: 'border-danger/35 text-danger',
-  accent: 'border-accent/30 text-accent-strong'
+  neutral: 'bg-hover text-subtle',
+  success: 'bg-success/12 text-success',
+  warning: 'bg-warning/12 text-warning',
+  danger: 'bg-danger/14 text-danger',
+  accent: 'bg-accent-soft text-accent-strong'
 }
 
 export function Chip({
@@ -46,7 +46,7 @@ export function Chip({
       {...attrs}
       tabIndex={tip ? 0 : undefined}
       className={cn(
-        'inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] leading-4 font-normal tracking-normal whitespace-nowrap normal-case outline-none focus-visible:ring-2 focus-visible:ring-accent/40',
+        'inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10.5px] leading-4 font-medium tracking-normal whitespace-nowrap normal-case outline-none focus-visible:ring-1 focus-visible:ring-subtle',
         TONES[tone],
         className
       )}

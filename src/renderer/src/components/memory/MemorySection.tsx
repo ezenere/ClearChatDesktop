@@ -169,11 +169,12 @@ export function MemorySection({
           </span>
         }
       >
-        <div className={cn('space-y-3', !mem.enabled && 'opacity-55')}>
+        <div className="space-y-3">
           {MEMORY_CATEGORIES.map((cat) => (
             <CategoryBlock
               key={cat}
               cat={cat}
+              dim={!mem.enabled}
               mem={mem}
               cols={cols}
               persona={persona}
@@ -260,16 +261,16 @@ function PersonaLine({
   return (
     <div
       data-testid="memory-persona-line"
-      className="flex items-center gap-2 rounded-lg border border-border bg-bg/40 py-1.5 pr-1.5 pl-2 text-[12px]"
+      className="card flex items-center gap-3 py-2.5 pr-2.5 pl-3"
     >
-      <PresetIcon icon={icon} size="sm" />
+      <PresetIcon icon={icon} />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-[11px] text-subtle">
-          Da persona <span className="text-fg/90">{name}</span>
+        <span className="block truncate text-[13px] leading-[18px] text-subtle">
+          Da persona <span className="text-fg">{name}</span>
         </span>
         <span
           className={cn(
-            'block truncate text-[11.5px]',
+            'block truncate text-[13px] leading-[18px]',
             differs ? 'text-accent-strong' : 'text-muted'
           )}
         >
@@ -281,10 +282,9 @@ function PersonaLine({
           <Button
             size="sm"
             variant="ghost"
-            icon={<RotateCcw className="size-3" />}
+            icon={<RotateCcw className="size-3.5" />}
             onClick={onRestore}
             data-testid="memory-restore"
-            className="h-6 px-2 text-[11px]"
           >
             {restoreLabel.startsWith('Voltar a herdar') ? 'Voltar a herdar' : 'Restaurar'}
           </Button>
@@ -348,32 +348,42 @@ function SendStatus({
   )
 }
 
-const BADGE: Record<Exclude<CollectionBadge, null>, { text: string; cls: string; tip: string }> = {
+const BADGE: Record<
+  Exclude<CollectionBadge, null>,
+  { text: string; tone: 'neutral' | 'accent'; tip: string }
+> = {
   persona: {
     text: 'da persona',
-    cls: 'border-border text-subtle',
+    tone: 'neutral',
     tip: 'Ativa na persona de origem'
   },
   'persona-off': {
     text: 'da persona · desligada aqui',
-    cls: 'border-dashed border-border-strong text-faint',
+    tone: 'neutral',
     tip: 'Ativa na persona, desligada neste chat'
   },
   added: {
     text: 'adicionada',
-    cls: 'border-accent/30 text-accent-strong/90',
+    tone: 'accent',
     tip: 'Ativada só neste chat (a persona não tem)'
   }
 }
 
+/**
+ * Uma categoria = um card agrupado (DESIGN §7): a 1ª linha liga a categoria e escolhe a coleção de
+ * escrita; as linhas seguintes são as coleções (40 px, divisor recuado). Sem caixa dentro de caixa.
+ */
 function CategoryBlock({
   cat,
+  dim,
   mem,
   cols,
   persona,
   onChange
 }: {
   cat: MemoryCategory
+  /** Memória desligada: textos em tom apagado (os controles seguem usáveis). */
+  dim?: boolean
   mem: MemoryConfig
   cols: MemoryCollection[]
   persona: MemoryConfig | null
@@ -389,8 +399,8 @@ function CategoryBlock({
   const personaWrite = persona ? (persona.writeTo[cat] ?? null) : undefined
   const label = MEMORY_CATEGORY_LABELS[cat]
   return (
-    <div data-testid={`memory-cat-${cat}`} className="rounded-lg border border-border bg-bg/30">
-      <div className="flex items-center gap-2 px-2.5 py-2">
+    <div data-testid={`memory-cat-${cat}`} className="group-card">
+      <div className="settings-row flex-row! items-center gap-3">
         <Switch
           size="sm"
           checked={on}
@@ -398,21 +408,24 @@ function CategoryBlock({
           onChange={(v) => onChange(toggleCategory(mem, cat, v))}
         />
         <div className="min-w-0 flex-1">
-          <div className={cn('text-[12.5px] font-medium', on ? 'text-fg/90' : 'text-subtle')}>
+          <div className={cn('text-[14px] leading-5', on && !dim ? 'text-fg' : 'text-subtle')}>
             {label}
           </div>
-          <div className="truncate text-[10.5px] text-faint" title={MEMORY_CATEGORY_HINTS[cat]}>
+          <div
+            className="truncate text-[13px] leading-[18px] text-subtle"
+            title={MEMORY_CATEGORY_HINTS[cat]}
+          >
             {MEMORY_CATEGORY_HINTS[cat]}
           </div>
         </div>
         {on && list.length > 0 && (
-          <div className="flex shrink-0 items-center gap-1.5">
-            <span className="text-[11px] text-subtle">Escrita:</span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="text-[13px] text-subtle">Escrita:</span>
             <Select<string>
               label={`Coleção de escrita: ${label}`}
               value={writeId ?? NONE}
               menuMinWidth={210}
-              className="h-7 w-[118px] px-2 py-0 text-[11.5px]"
+              className="w-[168px]"
               onChange={(v) => {
                 const r = setWriteTarget(mem, cols, cat, v === NONE ? null : v)
                 if (r.error) toast(r.error, 'error')
@@ -423,12 +436,12 @@ function CategoryBlock({
                   value: c.id,
                   label: (
                     <span className="flex items-center gap-1.5">
-                      <PenLine className="size-3 shrink-0 text-accent-strong" />
+                      <PenLine className="size-3.5 shrink-0 text-accent-strong" />
                       <span className="truncate">{c.name}</span>
                       {personaWrite === c.id && (
                         <Star
                           aria-label="escrita da persona"
-                          className="size-2.5 shrink-0 fill-current text-accent-strong"
+                          className="size-3 shrink-0 fill-current text-accent-strong"
                         />
                       )}
                     </span>
@@ -440,7 +453,7 @@ function CategoryBlock({
                     <span className="flex items-center gap-1.5 text-subtle">
                       Nenhuma
                       {personaWrite === null && (
-                        <Star className="size-2.5 shrink-0 fill-current text-accent-strong" />
+                        <Star className="size-3 shrink-0 fill-current text-accent-strong" />
                       )}
                     </span>
                   ),
@@ -453,79 +466,69 @@ function CategoryBlock({
           </div>
         )}
       </div>
-      {on && (
-        <div className="border-t border-border/60 px-1.5 py-1">
-          {list.length === 0 ? (
-            <button
-              type="button"
-              onClick={() => openMemory()}
-              className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1.5 text-left text-[11.5px] text-subtle hover:bg-hover/50 hover:text-fg"
-            >
-              Nenhuma coleção — criar em Configurações → Memórias
-              <ArrowUpRight className="size-3" />
-            </button>
-          ) : (
-            list.map((c) => {
-              const checked = mem.collections.includes(c.id)
-              const badge = collectionBadge(c.id, mem, persona)
-              const isWrite = writeId === c.id
-              return (
-                <label
-                  key={c.id}
-                  data-testid={`memory-col-${c.id}`}
-                  data-checked={checked || undefined}
-                  className="relative flex h-8 cursor-pointer items-center gap-2 rounded-md px-1.5 hover:bg-hover/50"
+      {on &&
+        (list.length === 0 ? (
+          <button
+            type="button"
+            onClick={() => openMemory()}
+            className="settings-row min-h-10! w-full flex-row! items-center justify-start! gap-1.5 text-left text-[13px] text-subtle hover:bg-hover hover:text-fg"
+          >
+            Nenhuma coleção — criar em Configurações → Memórias
+            <ArrowUpRight className="size-3.5" />
+          </button>
+        ) : (
+          list.map((c) => {
+            const checked = mem.collections.includes(c.id)
+            const badge = collectionBadge(c.id, mem, persona)
+            const isWrite = writeId === c.id
+            return (
+              <label
+                key={c.id}
+                data-testid={`memory-col-${c.id}`}
+                data-checked={checked || undefined}
+                className="settings-row min-h-10! cursor-pointer flex-row! items-center gap-2.5 py-1.5! hover:bg-hover"
+              >
+                <Switch
+                  size="sm"
+                  checked={checked}
+                  onChange={(v) => onChange(toggleCollection(mem, c, v))}
+                  label={`${label}: ${c.name}`}
+                />
+                <CollectionIcon collection={c} size="sm" />
+                <span
+                  className={cn(
+                    'min-w-0 flex-1 truncate text-[13px]',
+                    checked && !dim ? 'text-fg' : 'text-subtle'
+                  )}
                 >
-                  <Switch
-                    size="sm"
-                    checked={checked}
-                    onChange={(v) => onChange(toggleCollection(mem, c, v))}
-                    label={`${label}: ${c.name}`}
-                  />
-                  <CollectionIcon collection={c} size="xs" />
-                  <span
-                    className={cn(
-                      'min-w-0 flex-1 truncate text-[12px]',
-                      checked ? 'text-fg/90' : 'text-subtle'
-                    )}
-                  >
-                    {c.name}
+                  {c.name}
+                </span>
+                {badge && (
+                  <span data-testid="memory-badge" data-badge={badge} className="inline-flex">
+                    <Chip tone={BADGE[badge].tone} tip={BADGE[badge].tip}>
+                      {BADGE[badge].text}
+                    </Chip>
                   </span>
-                  {badge && (
-                    <Tip label={BADGE[badge].tip}>
-                      <span
-                        data-testid="memory-badge"
-                        data-badge={badge}
-                        className={cn(
-                          'shrink-0 rounded border px-1 py-px text-[9.5px] leading-tight',
-                          BADGE[badge].cls
-                        )}
-                      >
-                        {BADGE[badge].text}
-                      </span>
-                    </Tip>
-                  )}
-                  {isWrite && (
-                    <Tip label="Coleção de escrita desta categoria">
-                      <PenLine
-                        data-testid="memory-write-mark"
-                        className="size-3 shrink-0 text-accent-strong"
-                      />
-                    </Tip>
-                  )}
-                  <span className="w-5 shrink-0 text-right text-[10.5px] text-faint tabular-nums">
-                    {c.count ?? ''}
-                  </span>
-                </label>
-              )
-            })
-          )}
-          {issue && (
-            <p className="flex items-center gap-1 px-1.5 pb-1 text-[11px] text-warning/90">
-              <TriangleAlert className="size-3 shrink-0" /> Escrita sem efeito: {issue}
-            </p>
-          )}
-        </div>
+                )}
+                {isWrite && (
+                  <Tip label="Coleção de escrita desta categoria">
+                    <PenLine
+                      data-testid="memory-write-mark"
+                      className="size-3.5 shrink-0 text-accent-strong"
+                    />
+                  </Tip>
+                )}
+                <span className="w-6 shrink-0 text-right text-[12px] text-faint tabular-nums">
+                  {c.count ?? ''}
+                </span>
+              </label>
+            )
+          })
+        ))}
+      {on && issue && (
+        <p className="settings-row min-h-10! flex-row! items-center justify-start! gap-1.5 text-[13px] text-warning">
+          <TriangleAlert className="size-4 shrink-0" /> Escrita sem efeito: {issue}
+        </p>
       )}
     </div>
   )
@@ -537,9 +540,9 @@ function ManageLink(): React.JSX.Element {
     <button
       type="button"
       onClick={() => openMemory()}
-      className="inline-flex items-center gap-1.5 text-[11.5px] text-accent-strong hover:underline"
+      className="inline-flex items-center gap-1.5 px-0.5 text-[13px] text-accent-strong hover:underline"
     >
-      <Settings2 className="size-3.5" /> Criar e editar memórias (Configurações → Memórias)
+      <Settings2 className="size-4" /> Criar e editar memórias (Configurações → Memórias)
     </button>
   )
 }
@@ -615,7 +618,7 @@ function PromptEditor({
         onChange={(e) => onChange(e.target.value)}
         minRows={4}
         maxRows={14}
-        className="field font-mono text-[11px] leading-relaxed"
+        className="field font-mono text-[12.5px] leading-relaxed"
       />
     </CollapsibleSection>
   )
@@ -683,7 +686,7 @@ function ExtractionSection({
         onChange={(auto) => setEx({ auto })}
       />
       <div>
-        <div className="mb-1.5 text-[11.5px] text-subtle">Modelo de extração</div>
+        <div className="mb-1.5 text-[12px] text-subtle">Modelo de extração</div>
         <div data-testid="memory-extraction-model" className="flex items-center gap-1.5">
           <ModelPicker
             className="min-w-0 flex-1"

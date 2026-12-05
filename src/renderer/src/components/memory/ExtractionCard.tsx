@@ -10,6 +10,8 @@ import { extractionCounts, extractionOf } from '../../lib/memory'
 import { useStore } from '../../store'
 import { ExtractionMessageInfo } from '../apiDocs'
 import { ModelLabel } from '../ui/ModelLabel'
+import { IconButton } from '../ui/controls'
+import { ConfirmDelete } from '../chat/ConfirmDelete'
 import { Tip } from '../ui/Tooltip'
 import { MemoryChangeChips } from './MemoryToolCard'
 
@@ -34,41 +36,30 @@ export function ExtractionCard({
     <div
       data-testid="memory-extraction-card"
       data-failed={failed || undefined}
-      className={cn(
-        'group/msg my-2 animate-slide-up overflow-hidden rounded-xl border bg-surface/60',
-        failed ? 'border-danger/25' : 'border-border'
-      )}
+      className="group/msg chat-step my-2 animate-slide-up"
       onMouseLeave={() => setConfirm(false)}
     >
-      <div className="flex min-h-9 items-center gap-2 pr-3">
+      <div className="step-head pl-0">
         <button
           type="button"
           aria-expanded={open}
           disabled={total === 0}
           onClick={() => setOpen((o) => !o)}
-          className="flex min-w-0 flex-1 items-center gap-2 self-stretch py-1.5 pl-3 text-left enabled:hover:bg-white/[0.015]"
+          className="flex min-w-0 flex-1 items-center gap-2 self-stretch pl-2 text-left"
         >
           <ChevronRight
-            className={cn(
-              'size-3.5 shrink-0 text-faint transition-transform duration-150',
-              open && 'rotate-90',
-              total === 0 && 'opacity-0'
-            )}
+            className={cn('step-chevron', total === 0 && 'opacity-0')}
+            data-open={open}
           />
           {failed ? (
-            <CircleAlert className="size-3.5 shrink-0 text-danger" />
+            <CircleAlert className="step-icon text-danger" />
           ) : (
-            <BrainCircuit className="size-3.5 shrink-0 text-accent-strong" />
+            <BrainCircuit className="step-icon" />
           )}
-          <span className="shrink-0 text-[12.5px] font-medium text-fg/90">
-            Extração de memórias
-          </span>
+          <span className="step-name">Extração de memórias</span>
           <span
             data-testid="memory-extraction-summary"
-            className={cn(
-              'min-w-0 flex-1 truncate text-[12px]',
-              failed ? 'text-danger/90' : 'text-subtle'
-            )}
+            className={cn('min-w-0 flex-1 truncate', failed ? 'text-danger' : 'text-subtle')}
           >
             · {failed ? 'falhou' : total ? extractionCounts(ex) : 'nada novo para gravar'}
             <span className="text-faint">
@@ -83,8 +74,7 @@ export function ExtractionCard({
               providerId={ex.providerId}
               model={ex.model}
               short
-              className="max-w-[170px] text-[11px] text-faint"
-              modelClassName="font-mono"
+              className="step-meta max-w-[170px]"
             />
           )}
           {(cost || tokens > 0) && (
@@ -95,51 +85,50 @@ export function ExtractionCard({
                   : ''
               }
             >
-              <span className="text-[11px] text-faint tabular-nums">
-                {cost ?? `${formatTokens(tokens)} tok`}
-              </span>
+              <span className="step-meta">{cost ?? `${formatTokens(tokens)} tok`}</span>
             </Tip>
           )}
           <ExtractionMessageInfo extraction={ex} side="left" />
           {canEdit &&
             (confirm ? (
-              <button
-                type="button"
-                onClick={() => void run(() => api.messages.delete(msg.id), 'Erro ao apagar o card')}
-                className="rounded-md bg-danger/10 px-1.5 py-0.5 text-[11px] text-danger hover:bg-danger/20"
-              >
-                Apagar card?
-              </button>
+              <ConfirmDelete
+                question="Apagar card?"
+                onCancel={() => setConfirm(false)}
+                onConfirm={() =>
+                  void run(() => api.messages.delete(msg.id), 'Erro ao apagar o card')
+                }
+              />
             ) : (
-              <Tip label="Apagar card (as memórias continuam)">
-                <button
-                  type="button"
-                  aria-label="Apagar card da extração"
-                  onClick={() => setConfirm(true)}
-                  className="rounded-md p-1 text-subtle opacity-0 transition-opacity group-hover/msg:opacity-100 hover:bg-hover hover:text-danger focus-visible:opacity-100"
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              </Tip>
+              <IconButton
+                size="xs"
+                label="Apagar card (as memórias continuam)"
+                aria-label="Apagar card da extração"
+                onClick={() => setConfirm(true)}
+                tone="danger"
+                className="opacity-0 group-hover/msg:opacity-100 focus-visible:opacity-100"
+              >
+                <Trash2 />
+              </IconButton>
             ))}
+          <Tip label={`${formatFullDateTime(msg.createdAt)} · só exibição — não é enviado à API`}>
+            <span className="step-meta">{formatTime(msg.createdAt)}</span>
+          </Tip>
         </span>
       </div>
-      {failed && (
-        <p className="border-t border-danger/15 bg-danger/[0.04] px-3.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-danger/90">
-          {ex.error}
-        </p>
-      )}
-      {open && total > 0 && (
-        <div className="animate-fade-in border-t border-border/70 px-3.5 py-2.5">
-          <MemoryChangeChips changes={ex.changes} cols={cols} />
+      {(failed || (open && total > 0)) && (
+        <div className="step-body">
+          {failed && (
+            <p className="max-h-40 overflow-auto rounded font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-danger">
+              {ex.error}
+            </p>
+          )}
+          {open && total > 0 && (
+            <div className="animate-fade-in">
+              <MemoryChangeChips changes={ex.changes} cols={cols} />
+            </div>
+          )}
         </div>
       )}
-      <div className="flex items-center gap-2 border-t border-border/50 px-3.5 py-1 text-[10.5px] text-faint">
-        <span>Só exibição — não é enviado à API</span>
-        <Tip label={formatFullDateTime(msg.createdAt)}>
-          <span className="ml-auto tabular-nums">{formatTime(msg.createdAt)}</span>
-        </Tip>
-      </div>
     </div>
   )
 }

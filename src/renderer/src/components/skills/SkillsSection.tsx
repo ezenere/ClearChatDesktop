@@ -16,7 +16,7 @@ import { skillsDetailsSummary, skillsSummary } from '../../lib/configSummary'
 import { useConfigFocus } from '../../lib/configFocus'
 import { useStore } from '../../store'
 import { SkillsSendInfo, SkillsSubagentsInfo, SkillsSupportInfo } from '../apiDocs'
-import { AutoTextarea, Switch } from '../ui/controls'
+import { AutoTextarea, Button, IconButton, Switch } from '../ui/controls'
 import { Tip } from '../ui/Tooltip'
 import type { CfgProps } from '../panel/editors'
 import { CollapsibleSection, RestoreButton, ToggleRow } from '../panel/fields'
@@ -71,12 +71,12 @@ export function SkillsSection({
               onChange={(enabled) => set({ ...sc, enabled })}
             />
 
-            <div className={cn('space-y-1.5', !sc.enabled && 'opacity-55')}>
-              <div className="flex items-center gap-2 text-[11.5px] text-subtle">
+            <div className="space-y-1.5">
+              <div className="flex items-center gap-2 px-0.5 text-[13px] text-subtle">
                 <span>
                   {all.length ? (
                     <>
-                      <span className="text-fg/85 tabular-nums">
+                      <span className={cn('tabular-nums', sc.enabled ? 'text-fg' : 'text-subtle')}>
                         {activeCount}/{all.length}
                       </span>{' '}
                       skills ativas {where}
@@ -85,15 +85,11 @@ export function SkillsSection({
                     'Nenhuma skill encontrada nos locais habilitados'
                   )}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => openSkills()}
-                  className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-accent-strong hover:underline"
-                >
-                  Locais <ArrowUpRight className="size-3" />
-                </button>
+                <Button size="sm" variant="ghost" className="ml-auto" onClick={() => openSkills()}>
+                  Locais <ArrowUpRight className="size-3.5" />
+                </Button>
               </div>
-              {error && <p className="text-[11.5px] text-danger">{error}</p>}
+              {error && <p className="px-0.5 text-[13px] text-danger">{error}</p>}
             </div>
           </>
         )}
@@ -109,10 +105,7 @@ export function SkillsSection({
             {all.length > 0 && (
               <div
                 data-testid="skills-checklist"
-                className={cn(
-                  '-mx-1.5 max-h-[260px] space-y-px overflow-x-hidden overflow-y-auto',
-                  !sc.enabled && 'opacity-55'
-                )}
+                className="group-card max-h-[300px] overflow-x-hidden overflow-y-auto"
               >
                 {all.map((s) => {
                   const on = !off.has(s.name)
@@ -120,7 +113,7 @@ export function SkillsSection({
                     <div
                       key={`${s.locationId}:${s.name}`}
                       data-skill={s.name}
-                      className="flex items-start gap-2.5 rounded-lg px-1.5 py-1.5 hover:bg-hover/50"
+                      className="settings-row min-h-10! flex-row! items-start gap-3 py-2! hover:bg-hover"
                     >
                       <div className="pt-0.5">
                         <Switch
@@ -134,45 +127,42 @@ export function SkillsSection({
                         <div className="flex items-center gap-1.5">
                           <span
                             className={cn(
-                              'truncate font-mono text-[12px]',
-                              on ? 'text-fg/90' : 'text-subtle'
+                              'truncate text-[14px] leading-5',
+                              on && sc.enabled ? 'text-fg' : 'text-subtle'
                             )}
                           >
                             {s.name}
                           </span>
                           {s.warnings.length > 0 && (
                             <Tip label={s.warnings.join(' · ')}>
-                              <TriangleAlert className="size-3 shrink-0 text-warning/70" />
+                              <TriangleAlert className="size-3.5 shrink-0 text-warning" />
                             </Tip>
                           )}
                           <span
-                            className="ml-auto max-w-[45%] shrink-0 truncate text-[10.5px] text-faint"
+                            className="ml-auto max-w-[45%] shrink-0 truncate text-[12px] text-faint"
                             title={s.dir}
                           >
                             {shortLocation(s.locationLabel)}
                           </span>
                         </div>
-                        <p className="line-clamp-2 text-[11.5px] leading-snug text-subtle">
+                        <p className="mt-0.5 line-clamp-2 text-[13px] leading-[18px] text-subtle">
                           {s.description}
                         </p>
                       </div>
-                      <Tip label="Ver SKILL.md em Configurações → Skills">
-                        <button
-                          type="button"
-                          onClick={() => openSkills(s.name)}
-                          className="mt-0.5 shrink-0 rounded p-0.5 text-faint hover:bg-hover hover:text-fg"
-                          aria-label={`Ver a skill ${s.name}`}
-                        >
-                          <ArrowUpRight className="size-3.5" />
-                        </button>
-                      </Tip>
+                      <IconButton
+                        size="xs"
+                        label={`Ver a skill ${s.name}`}
+                        onClick={() => openSkills(s.name)}
+                      >
+                        <ArrowUpRight />
+                      </IconButton>
                     </div>
                   )
                 })}
               </div>
             )}
 
-            <div className={cn('space-y-2', !sc.enabled && 'opacity-55')}>
+            <div className="space-y-2">
               <ToggleRow
                 label="Prompt de apoio"
                 help="Anexado ao system prompt: diz que há skills e para usar list_skills"
@@ -184,7 +174,7 @@ export function SkillsSection({
               />
               {sc.supportPrompt.enabled && (
                 <div className="animate-fade-in">
-                  <div className="mb-1 flex items-center text-[11px] text-subtle">
+                  <div className="mb-1.5 flex min-h-7 items-center px-0.5 text-[13px] font-medium text-subtle">
                     {sc.supportPrompt.text == null ? 'Texto padrão' : 'Texto personalizado'}
                     {sc.supportPrompt.text != null && (
                       <span className="ml-auto">
@@ -211,13 +201,13 @@ export function SkillsSection({
                     }
                     minRows={3}
                     maxRows={8}
-                    className="field text-[12px] leading-relaxed"
+                    className="field text-[13px] leading-relaxed"
                   />
                 </div>
               )}
             </div>
 
-            <div data-section="skills-subagentes" className={cn(!sc.enabled && 'opacity-55')}>
+            <div data-section="skills-subagentes">
               <ToggleRow
                 label="Skills nos subagentes"
                 help="Mesmas tools e prompt de apoio, limitados às skills ativas"
@@ -248,29 +238,25 @@ export function SubagentSkillsLine({
     <div
       data-testid="subagent-skills"
       data-on={on || undefined}
-      className="flex items-center gap-2 rounded-lg border border-border bg-bg/40 px-2.5 py-1.5 text-[12px]"
+      className="card flex min-h-10 items-center gap-2.5 py-1.5 pr-1.5 pl-3 text-[13px]"
     >
-      <Lightbulb className={cn('size-3.5 shrink-0', on ? 'text-accent-strong' : 'text-faint')} />
+      <Lightbulb className={cn('size-4 shrink-0', on ? 'text-accent-strong' : 'text-faint')} />
       <span className="min-w-0 flex-1 text-muted">
         Skills para subagentes:{' '}
-        <span className={on ? 'text-fg/90' : 'text-subtle'}>
+        <span className={on ? 'text-fg' : 'text-subtle'}>
           {sc.subagents ? 'ligadas' : 'desligadas'}
         </span>
         {sc.subagents && !sc.enabled && (
-          <span className="text-warning/85">
+          <span className="text-warning">
             {' '}
             · skills desligadas {chatScope ? 'neste chat' : 'nesta persona'}
           </span>
         )}
       </span>
       {chatScope && (
-        <button
-          type="button"
-          onClick={() => focusConfig('skills-subagentes')}
-          className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] text-accent-strong hover:underline"
-        >
-          Skills <ArrowUpRight className="size-3" />
-        </button>
+        <Button size="sm" variant="ghost" onClick={() => focusConfig('skills-subagentes')}>
+          Skills <ArrowUpRight className="size-3.5" />
+        </Button>
       )}
     </div>
   )

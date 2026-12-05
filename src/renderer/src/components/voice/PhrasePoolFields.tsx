@@ -44,7 +44,7 @@ function GroupField({
   }
   return (
     <div className="space-y-1">
-      <div className="text-[12px] text-fg/85">{label}</div>
+      <div className="text-[13px] leading-[18px] font-medium text-muted">{label}</div>
       <textarea
         value={text}
         spellCheck={false}
@@ -53,7 +53,7 @@ function GroupField({
         rows={Math.min(5, Math.max(2, lines.length))}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
-        className="field min-h-[48px] resize-y text-[12px] leading-relaxed"
+        className="field min-h-[48px] resize-y text-[13px] leading-relaxed"
       />
     </div>
   )

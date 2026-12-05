@@ -2,13 +2,11 @@ import {
   AlarmClock,
   AlarmClockOff,
   ArrowDown,
-  ArrowUpRight,
   Bot,
   Brain,
   ChevronRight,
   CircleAlert,
   Clock,
-  Cpu,
   Layers,
   Maximize2,
   Minimize2,
@@ -83,11 +81,13 @@ import {
 } from '../../lib/messageWindow'
 import { CompactionMessageInfo, MessageInfo } from '../apiDocs'
 import { ApiInfo } from '../ui/Tooltip'
-import { AutoTextarea, Button, Spinner } from '../ui/controls'
+import { AutoTextarea, Button, IconButton, Spinner } from '../ui/controls'
+import { Chip } from '../ui/Chip'
 import { AutoTitleBadge } from './AutoTitleBadge'
 import { Tip } from '../ui/Tooltip'
 import { CopyButton, Markdown } from './Markdown'
-import { OrphanApproval, ToolCard } from './ToolCard'
+import { OpenSubButton, OrphanApproval, ToolCard } from './ToolCard'
+import { ConfirmDelete } from './ConfirmDelete'
 import { PresentFileCards } from '../viewer/PresentFileCards'
 import { presentedFilesOf } from '../../lib/presentFiles'
 import { anchorFor, anchorId } from '../../lib/approvalAnchors'
@@ -221,7 +221,7 @@ function Reasoning({
         <div
           data-testid="reasoning-omitted"
           title="O modelo raciocina sem devolver o texto do raciocínio (só o tempo aparece aqui)."
-          className="-ml-1 inline-flex items-center gap-1.5 px-1 py-0.5 text-[12px] text-subtle"
+          className="-ml-1 inline-flex items-center gap-1.5 px-1 py-0.5 text-[13px] text-subtle"
         >
           <Brain className={cn('size-3.5', live && 'animate-pulse-soft text-accent-strong')} />
           <span data-testid="reasoning-header">
@@ -243,7 +243,7 @@ function Reasoning({
           type="button"
           onClick={() => setView(shown === 'closed' ? 'box' : 'closed')}
           aria-expanded={shown !== 'closed'}
-          className="inline-flex items-center gap-1.5 rounded-md px-1 py-0.5 text-[12px] text-subtle hover:text-fg"
+          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[13px] text-subtle hover:bg-hover hover:text-fg"
         >
           <Brain className={cn('size-3.5', live && 'animate-pulse-soft text-accent-strong')} />
           <span data-testid="reasoning-header">
@@ -259,20 +259,17 @@ function Reasoning({
             className={cn('size-3 transition-transform', shown !== 'closed' && 'rotate-90')}
           />
         </button>
-        <Tip label={full ? 'Voltar para a caixa' : 'Expandir tudo'}>
-          <button
-            type="button"
-            onClick={() => setView(full ? 'box' : 'full')}
-            aria-label={full ? 'Voltar para a caixa' : 'Expandir tudo'}
-            className={cn(
-              'grid size-5 place-items-center rounded-md text-faint transition-opacity hover:bg-hover hover:text-fg',
-              shown === 'closed' &&
-                'opacity-0 group-hover/rsn:opacity-100 focus-visible:opacity-100'
-            )}
-          >
-            {full ? <Minimize2 className="size-3" /> : <Maximize2 className="size-3" />}
-          </button>
-        </Tip>
+        <IconButton
+          size="xs"
+          label={full ? 'Voltar para a caixa' : 'Expandir tudo'}
+          onClick={() => setView(full ? 'box' : 'full')}
+          className={cn(
+            'text-faint',
+            shown === 'closed' && 'opacity-0 group-hover/rsn:opacity-100 focus-visible:opacity-100'
+          )}
+        >
+          {full ? <Minimize2 /> : <Maximize2 />}
+        </IconButton>
       </div>
       {shown !== 'closed' && (
         <div
@@ -280,7 +277,7 @@ function Reasoning({
           onScroll={full ? undefined : onBoxScroll}
           data-testid="reasoning-box"
           className={cn(
-            'mt-1.5 animate-fade-in border-l-2 border-border-strong pl-3.5 text-[12.5px] leading-relaxed whitespace-pre-wrap text-subtle',
+            'mt-1 ml-[9px] animate-fade-in border-l border-border pl-3 text-[13px] leading-relaxed whitespace-pre-wrap text-subtle',
             !full && 'max-h-72 overflow-y-auto'
           )}
         >
@@ -344,7 +341,7 @@ function ToolSearchChips({ native }: { native?: NativeTurn }): React.JSX.Element
         >
           <span
             data-testid="tool-search-chip"
-            className="inline-flex items-center gap-1 rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-subtle"
+            className="inline-flex items-center gap-1 rounded-full bg-hover px-2 py-0.5 text-[12px] text-subtle"
           >
             <SearchCode className="size-3" /> {nativeSearchChip(s)}
           </span>
@@ -376,9 +373,7 @@ function UsageFooter({
         <Tip label="Tokens de entrada / saída / lidos do cache">
           <span className="tabular-nums">
             {formatTokens(u.promptTokens)} in · {formatTokens(u.completionTokens)} out
-            {u.cachedTokens ? (
-              <span className="text-success/70"> · {formatTokens(u.cachedTokens)} cache</span>
-            ) : null}
+            {u.cachedTokens ? <> · {formatTokens(u.cachedTokens)} cache</> : null}
             {u.reasoningTokens ? <> · {formatTokens(u.reasoningTokens)} raciocínio</> : null}
           </span>
         </Tip>
@@ -431,8 +426,7 @@ function UsageFooter({
     })
   if (parts.length === 0) return null
   return (
-    <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-faint transition-colors group-hover/msg:text-subtle">
-      <Cpu className="size-3 shrink-0" />
+    <div className="meta-reveal flex min-w-0 items-center gap-1.5 text-[12px] text-subtle">
       {parts.map((p, i) => (
         <span
           key={i}
@@ -441,7 +435,7 @@ function UsageFooter({
             p.truncate ? 'min-w-0' : 'shrink-0 whitespace-nowrap'
           )}
         >
-          {i > 0 && <span className="text-faint/60">·</span>}
+          {i > 0 && <span>·</span>}
           {p.node}
         </span>
       ))}
@@ -456,7 +450,7 @@ function MsgTime({ ts, className }: { ts: number; className?: string }): React.J
       <span
         data-testid="msg-time"
         className={cn(
-          'shrink-0 cursor-default text-[11px] whitespace-nowrap text-faint tabular-nums transition-colors select-none group-hover/msg:text-subtle',
+          'meta-reveal shrink-0 cursor-default text-[12px] whitespace-nowrap text-subtle tabular-nums select-none',
           className
         )}
       >
@@ -469,12 +463,7 @@ function MsgTime({ ts, className }: { ts: number; className?: string }): React.J
 /** Pílula do dia entre mensagens ("Hoje" / "Ontem" / "qui., 15 de out."). */
 function DayPill({ label, className }: { label: string; className?: string }): React.JSX.Element {
   return (
-    <span
-      className={cn(
-        'rounded-full border border-border bg-elevated/90 px-2.5 py-0.5 text-[11px] font-medium text-muted shadow-[0_1px_2px_rgb(0_0_0/0.25)]',
-        className
-      )}
-    >
+    <span className={cn('rounded-full px-2.5 py-0.5 text-[13px] text-subtle', className)}>
       {label}
     </span>
   )
@@ -486,7 +475,7 @@ function DaySeparator({ ts, now }: { ts: number; now: number }): React.JSX.Eleme
       data-day-sep={ts}
       data-day-label={dayLabel(ts, now)}
       data-testid="day-separator"
-      className="pointer-events-none flex justify-center py-3 select-none"
+      className="pointer-events-none flex h-6 items-center justify-center mt-2 mb-4 select-none"
     >
       <DayPill label={dayLabel(ts, now)} />
     </div>
@@ -522,19 +511,9 @@ function ActionBtn({
   danger?: boolean
 }): React.JSX.Element {
   return (
-    <Tip label={label}>
-      <button
-        type="button"
-        onClick={onClick}
-        aria-label={label}
-        className={cn(
-          'rounded-md p-1 text-subtle transition-colors hover:bg-hover',
-          danger ? 'hover:text-danger' : 'hover:text-fg'
-        )}
-      >
-        {children}
-      </button>
-    </Tip>
+    <IconButton size="xs" label={label} onClick={onClick} tone={danger ? 'danger' : 'default'}>
+      {children}
+    </IconButton>
   )
 }
 
@@ -564,7 +543,7 @@ function MessageActions({
       onMouseLeave={() => setConfirm(false)}
     >
       <MessageInfo msg={msg} />
-      {text && <CopyButton text={text} label="" className="px-1" />}
+      {text && <CopyButton text={text} label="" className="w-6 justify-center" />}
       {canEdit && (
         <ActionBtn label="Editar" onClick={onEdit}>
           <Pencil className="size-3.5" />
@@ -572,13 +551,11 @@ function MessageActions({
       )}
       {canEdit &&
         (confirm ? (
-          <button
-            type="button"
-            onClick={() => void run(() => api.messages.delete(msg.id), 'Erro ao apagar mensagem')}
-            className="rounded-md bg-danger/10 px-1.5 py-0.5 text-[11px] text-danger hover:bg-danger/20"
-          >
-            Apagar?
-          </button>
+          <ConfirmDelete
+            question="Apagar mensagem?"
+            onCancel={() => setConfirm(false)}
+            onConfirm={() => void run(() => api.messages.delete(msg.id), 'Erro ao apagar mensagem')}
+          />
         ) : (
           <ActionBtn label="Apagar mensagem" onClick={() => setConfirm(true)} danger>
             <Trash2 className="size-3.5" />
@@ -641,7 +618,7 @@ function InlineEditor({
         className="field leading-relaxed"
       />
       <div className="mt-2 flex items-center justify-end gap-2">
-        <span data-testid="editor-note" className="mr-auto text-[11px] text-subtle">
+        <span data-testid="editor-note" className="mr-auto text-[12px] text-subtle">
           {branch
             ? 'Envia como nova versão — a atual continua salva (‹ › para alternar)'
             : 'Edita o histórico salvo — não reenvia nada.'}
@@ -661,7 +638,7 @@ function InlineEditor({
         </Tip>
       </div>
       {hints && hints.length > 0 && (
-        <div data-testid="editor-hints" className="mt-1.5 space-y-0.5 text-[11px] text-faint">
+        <div data-testid="editor-hints" className="mt-1.5 space-y-0.5 text-[12px] text-faint">
           {hints.map((h, i) => (
             <p key={i}>{h}</p>
           ))}
@@ -696,7 +673,7 @@ function UserMessage({
   const openFile = storedOpenFile(msg.meta)
   return (
     <div
-      className={cn('group/msg flex flex-col items-end gap-1 py-2', enter)}
+      className={cn('group/msg flex flex-col items-end gap-1 py-1.5', enter)}
       onContextMenu={(e) =>
         // botão direito: as mesmas ações da barra do hover (SPEC → "Menu de contexto")
         !editing &&
@@ -726,7 +703,7 @@ function UserMessage({
       ) : (
         <>
           {(kind === 'queued' || kind === 'forced') && (
-            <span className="flex items-center gap-1 text-[10.5px] text-subtle">
+            <span className="flex items-center gap-1 text-[12px] text-subtle">
               {kind === 'forced' ? <Zap className="size-3 text-warning" /> : null}
               {kind === 'forced' ? 'enviada agora (interrompeu o agente)' : 'da fila'}
             </span>
@@ -739,7 +716,7 @@ function UserMessage({
             <div
               data-voice={msg.meta.voice?.source}
               className={cn(
-                'max-w-[85%] rounded-2xl rounded-br-md border border-border bg-elevated px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-fg shadow-[0_1px_0_rgb(255_255_255/0.03)_inset]',
+                'user-bubble whitespace-pre-wrap',
                 // fala da chamada (transcrição): itálico; ditado é texto revisado — normal
                 msg.meta.voice?.source === 'call' && 'italic'
               )}
@@ -801,14 +778,13 @@ function SyntheticMessage({
       ? m.content
       : null
   const row = (
-    <div className="group/msg flex items-center gap-2 py-1.5 pl-1 text-[12px] text-subtle">
-      <span className="h-px w-4 bg-border-strong" />
+    <div className="group/msg flex min-h-7 items-center gap-2 py-1 pl-1 text-[13px] text-subtle">
       <span className="shrink-0">
         {isToolResult ? 'Resultado de tool (texto)' : 'Mensagem do app'} ·{' '}
         <span className="font-mono">{m.role}</span>
       </span>
       <MessageInfo msg={msg} />
-      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-faint">{text}</span>
+      <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-faint">{text}</span>
       {canEdit && (
         <span className="opacity-0 transition-opacity group-hover/msg:opacity-100">
           <ActionBtn
@@ -844,22 +820,18 @@ function ErrorRow({
   action?: ReactNode
 }): React.JSX.Element {
   return (
-    <div className="my-2 flex animate-slide-up items-start gap-2.5 rounded-xl border border-danger/25 bg-danger/[0.06] px-3.5 py-2.5 text-[12.5px] text-danger">
-      <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+    <div className="alert alert-danger my-2 animate-slide-up">
+      <CircleAlert />
       <div className="min-w-0 flex-1">
-        <div className="font-mono text-[11.5px] leading-relaxed break-words whitespace-pre-wrap">
+        <div className="font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap text-danger">
           {text}
         </div>
         {action && <div className="mt-2">{action}</div>}
       </div>
       {onDismiss && (
-        <button
-          type="button"
-          onClick={onDismiss}
-          className="rounded p-0.5 text-danger/70 hover:text-danger"
-        >
-          <X className="size-3.5" />
-        </button>
+        <IconButton size="xs" label="Dispensar" onClick={onDismiss} className="-my-1 -mr-2">
+          <X />
+        </IconButton>
       )}
     </div>
   )
@@ -949,36 +921,25 @@ function CompactionCard({
   const u = meta.compactUsage
   const cost = formatCost(u?.cost)
   return (
-    <div
-      data-testid="compaction-card"
-      className={cn(
-        'group/msg my-3 overflow-hidden rounded-xl border border-accent/25 bg-accent-soft/25',
-        enter
-      )}
-    >
-      <div className="flex items-center gap-2 px-3.5 pt-2.5 pb-1.5">
-        <Layers className="size-3.5 shrink-0 text-accent-strong" />
-        <span className="text-[12.5px] font-medium text-fg/90">Resumo da conversa</span>
-        {stale ? (
-          <span className="text-[11px] text-subtle">· substituído por um resumo mais recente</span>
-        ) : (
-          <span className="text-[11px] text-subtle">· início do histórico enviado</span>
-        )}
+    <div data-testid="compaction-card" className={cn('group/msg chat-step my-3', enter)}>
+      <div className="step-head hover:bg-transparent">
+        <Layers className="step-icon" />
+        <span className="step-name">Resumo da conversa</span>
+        <span className="min-w-0 truncate text-subtle">
+          · {stale ? 'substituído por um resumo mais recente' : 'início do histórico enviado'}
+        </span>
         <CompactionMessageInfo msg={msg} side="left" />
-        <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100">
-          <CopyButton text={summary} label="" className="px-1" />
+        <div className="ml-auto flex items-center gap-0.5 opacity-0 transition-opacity group-hover/msg:opacity-100 focus-within:opacity-100 has-[[data-confirm]]:opacity-100">
+          <CopyButton text={summary} label="" className="w-6 justify-center" />
           {canEdit &&
             (confirm ? (
-              <button
-                type="button"
-                onClick={() =>
+              <ConfirmDelete
+                question="Apagar o resumo? (volta a enviar tudo)"
+                onCancel={() => setConfirm(false)}
+                onConfirm={() =>
                   void run(() => api.messages.delete(msg.id), 'Erro ao apagar o resumo')
                 }
-                onMouseLeave={() => setConfirm(false)}
-                className="rounded-md bg-danger/10 px-1.5 py-0.5 text-[11px] text-danger hover:bg-danger/20"
-              >
-                Apagar? (volta a enviar tudo)
-              </button>
+              />
             ) : (
               <ActionBtn
                 label="Apagar resumo (desfaz a compactação)"
@@ -990,51 +951,50 @@ function CompactionCard({
             ))}
         </div>
       </div>
-      <div className={cn('relative px-3.5 text-[13px]', !open && 'max-h-[132px] overflow-hidden')}>
-        <Markdown text={summary} />
-        {!open && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-t from-[#16131f] to-transparent" />
-        )}
-      </div>
-      <div className="flex items-center gap-2 px-3.5 pt-1 pb-2.5 text-[11px] text-subtle">
-        <button
-          type="button"
-          onClick={() => setOpen((o) => !o)}
-          className="shrink-0 rounded-md px-1 py-0.5 whitespace-nowrap text-accent-strong hover:bg-accent-soft"
+      <div className="step-body">
+        <div
+          className={cn(
+            'text-fg',
+            !open &&
+              'max-h-[132px] overflow-hidden [mask-image:linear-gradient(to_bottom,black_55%,transparent)]'
+          )}
         >
-          {open ? 'Recolher' : 'Ver resumo completo'}
-        </button>
-        <span className="ml-auto flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap tabular-nums text-faint">
-          {meta.usageBefore != null && (
-            <>
+          <Markdown text={summary} />
+        </div>
+        <div className="flex min-w-0 items-center gap-2 text-[12px] text-faint">
+          <Button size="sm" variant="ghost" className="-ml-2.5" onClick={() => setOpen((o) => !o)}>
+            {open ? 'Recolher' : 'Ver resumo completo'}
+          </Button>
+          <span className="meta-reveal ml-auto flex min-w-0 items-center gap-1.5 overflow-hidden whitespace-nowrap text-subtle tabular-nums">
+            {meta.usageBefore != null && (
               <Tip label="Contexto antes → estimativa logo depois (system + resumo)">
                 <span>
                   {formatTokens(meta.usageBefore)} → ~{formatTokens(meta.contextEstimate)} tokens
                 </span>
               </Tip>
-            </>
-          )}
-          {meta.model && (
-            <>
-              <span>·</span>
-              <span className="truncate">{meta.model}</span>
-            </>
-          )}
-          {cost && (
-            <>
-              <span>·</span>
-              <span>{cost}</span>
-            </>
-          )}
-          {formatDuration(meta.durationMs) && (
-            <>
-              <span>·</span>
-              <span>{formatDuration(meta.durationMs)}</span>
-            </>
-          )}
-          <span>·</span>
-          <MsgTime ts={msg.createdAt} className="text-faint" />
-        </span>
+            )}
+            {meta.model && (
+              <>
+                <span>·</span>
+                <span className="truncate">{meta.model}</span>
+              </>
+            )}
+            {cost && (
+              <>
+                <span>·</span>
+                <span>{cost}</span>
+              </>
+            )}
+            {formatDuration(meta.durationMs) && (
+              <>
+                <span>·</span>
+                <span>{formatDuration(meta.durationMs)}</span>
+              </>
+            )}
+            <span>·</span>
+            <MsgTime ts={msg.createdAt} />
+          </span>
+        </div>
       </div>
     </div>
   )
@@ -1044,26 +1004,23 @@ function CompactionCard({
 function LiveCompaction({ state }: { state: CompactionState }): React.JSX.Element {
   if (state.state === 'scheduled') {
     return (
-      <div className="my-2 flex items-center gap-2 py-1 pl-1 text-[12px] text-subtle">
-        <Clock className="size-3.5 text-accent-strong" />
+      <div className="chat-marker">
+        <Clock className="size-3.5 shrink-0" />
         Compactação agendada para o próximo passo do agente.
       </div>
     )
   }
   return (
-    <div
-      data-testid="compaction-live"
-      className="my-3 overflow-hidden rounded-xl border border-accent/25 bg-accent-soft/20"
-    >
-      <div className="flex items-center gap-2 px-3.5 pt-2.5 pb-1.5 text-[12.5px]">
-        <Spinner className="size-3.5 text-accent-strong" />
-        <span className="font-medium text-fg/90">Compactando conversa…</span>
-        <span className="text-[11px] text-subtle">
+    <div data-testid="compaction-live" className="chat-step my-3">
+      <div className="step-head hover:bg-transparent">
+        <Spinner className="step-icon" />
+        <span className="step-name">Compactando conversa…</span>
+        <span className="step-sum">
           o modelo está resumindo o histórico (esta request não entra no histórico)
         </span>
       </div>
       {state.text && (
-        <div className="max-h-72 overflow-y-auto px-3.5 pb-3 text-[13px]">
+        <div className="step-body max-h-72 overflow-y-auto text-fg">
           <Markdown text={state.text} streaming />
         </div>
       )}
@@ -1076,7 +1033,7 @@ function LiveCompaction({ state }: { state: CompactionState }): React.JSX.Elemen
 /** Rótulo acima de uma bolha de usuário que não foi digitada aqui (ou "Você" num subagente). */
 function OriginLabel({ children }: { children: ReactNode }): React.JSX.Element {
   return (
-    <span className="flex items-center gap-1 text-[10.5px] font-medium text-accent-strong/90">
+    <span className="flex items-center gap-1 text-[12px] font-medium text-accent-strong">
       {children}
     </span>
   )
@@ -1104,7 +1061,7 @@ function InterChatMessage({
   return (
     <div
       data-testid="inter-chat-message"
-      className={cn('group/msg flex flex-col items-end gap-1 py-2', enter)}
+      className={cn('group/msg flex flex-col items-end gap-1 py-1.5', enter)}
       onContextMenu={(e) =>
         !editing &&
         contributeCtx(e, {
@@ -1131,7 +1088,7 @@ function InterChatMessage({
               <button
                 type="button"
                 onClick={() => void openChat(source.id)}
-                className="underline decoration-accent-strong/40 underline-offset-2 hover:decoration-accent-strong"
+                className="underline-offset-2 hover:underline"
               >
                 {title}
               </button>
@@ -1144,9 +1101,7 @@ function InterChatMessage({
               </span>
             ) : null}
           </OriginLabel>
-          <div className="max-w-[85%] rounded-2xl rounded-br-md border border-accent-strong/30 bg-accent-soft/40 px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-fg">
-            {body}
-          </div>
+          <div className="origin-bubble whitespace-pre-wrap">{body}</div>
           <BubbleFooter msg={msg} branch={branch}>
             <MessageActions
               msg={msg}
@@ -1199,7 +1154,7 @@ function SubsessionUserMessage({
             ? 'sibling-message'
             : 'user-in-sub'
       }
-      className={cn('group/msg flex flex-col items-end gap-1 py-2', enter)}
+      className={cn('group/msg flex flex-col items-end gap-1 py-1.5', enter)}
       onContextMenu={(e) => contributeCtx(e, { copy: { copyMessage: text } })}
     >
       <OriginLabel>
@@ -1223,12 +1178,7 @@ function SubsessionUserMessage({
       )}
       {(body || !hasAttachments) && (
         <div
-          className={cn(
-            'max-w-[85%] rounded-2xl rounded-br-md border px-4 py-2.5 text-[14px] leading-relaxed whitespace-pre-wrap text-fg',
-            from === 'you'
-              ? 'border-border bg-elevated'
-              : 'border-accent-strong/30 bg-accent-soft/40'
-          )}
+          className={cn('whitespace-pre-wrap', from === 'you' ? 'user-bubble' : 'origin-bubble')}
         >
           {body}
         </div>
@@ -1264,36 +1214,20 @@ function CallbackCard({
   const body = nl === -1 ? '' : text.slice(nl + 1)
   const failed = / (falhou|foi cancelado|não concluiu)$/.test(header)
   return (
-    <div
-      data-testid="subagent-callback"
-      className="group/msg my-2 overflow-hidden rounded-xl border border-border bg-surface/70"
-    >
+    <div data-testid="subagent-callback" className="group/msg chat-step my-2">
       <div
         role="button"
         tabIndex={0}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => e.key === 'Enter' && setOpen((o) => !o)}
-        className="flex h-9 items-center gap-2.5 px-3 hover:bg-white/[0.015]"
+        className="step-head"
       >
-        <ChevronRight
-          className={cn(
-            'size-3.5 shrink-0 text-faint transition-transform duration-150',
-            open && 'rotate-90'
-          )}
-        />
-        <Bot className={cn('size-3.5 shrink-0', failed ? 'text-danger' : 'text-accent-strong')} />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg/90">{header}</span>
+        <ChevronRight className="step-chevron" data-open={open} />
+        <Bot className={cn('step-icon', failed && 'text-danger')} />
+        <span className="min-w-0 flex-1 truncate text-fg">{header}</span>
         <span onClick={(e) => e.stopPropagation()} className="flex items-center gap-1">
           <MessageInfo msg={msg} side="left" />
-          {sub && (
-            <button
-              type="button"
-              onClick={() => void openChat(chatId, sub.id)}
-              className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-accent-strong hover:bg-accent-soft"
-            >
-              <ArrowUpRight className="size-3" /> Abrir subsessão
-            </button>
-          )}
+          {sub && <OpenSubButton onClick={() => void openChat(chatId, sub.id)} />}
           {canEdit && (
             <ActionBtn
               label="Apagar mensagem"
@@ -1307,12 +1241,12 @@ function CallbackCard({
         </span>
       </div>
       {!open && body && (
-        <p className="line-clamp-2 border-t border-border/70 px-3.5 py-2 text-[12.5px] leading-relaxed text-muted">
-          {body}
-        </p>
+        <div className="step-body">
+          <p className="line-clamp-2 text-[13px] leading-relaxed text-muted">{body}</p>
+        </div>
       )}
       {open && body && (
-        <div className="max-h-96 overflow-y-auto border-t border-border/70 px-3.5 py-2.5 text-[13px]">
+        <div className="step-body max-h-96 overflow-y-auto text-fg">
           <Markdown text={body} />
         </div>
       )}
@@ -1335,31 +1269,24 @@ function ScheduleCard({
   const sm = msg.meta.schedule
   const text = msg.message.role === 'user' ? messageText(msg.message.content) : ''
   if (sm?.event === 'canceled') {
+    // cancelamento: marcador de sistema centralizado (sem moldura de aviso)
     return (
-      <div
-        data-testid="schedule-notice"
-        className="group/msg my-2 flex items-start gap-2.5 rounded-xl border border-warning/20 bg-warning/[0.04] px-3 py-2"
-      >
-        <AlarmClockOff className="mt-0.5 size-3.5 shrink-0 text-warning" />
-        <div className="min-w-0 flex-1 text-[12.5px] leading-relaxed text-fg/85">
+      <div data-testid="schedule-notice" className="group/msg chat-marker flex-col gap-0.5">
+        <span className="flex flex-wrap items-center justify-center gap-x-1.5">
+          <AlarmClockOff className="size-3.5 shrink-0" />
           <span>
             {sm.items.length === 1 ? 'Agendamento cancelado' : 'Agendamentos cancelados'} —{' '}
             {END_REASON_TEXT[sm.reason].replace(/^cancelado: /, '')}
           </span>
-          <div className="mt-1 flex flex-wrap gap-1">
-            {sm.items.map((i) => (
-              <span
-                key={i.id}
-                className="max-w-full truncate rounded-md border border-border bg-bg/50 px-1.5 py-0.5 text-[11px] text-muted"
-              >
-                <span className="font-mono text-faint">{i.id}</span> {i.title}
-              </span>
-            ))}
-          </div>
-        </div>
-        <span className="flex items-center gap-1">
           <MessageInfo msg={msg} side="left" />
-          <MsgTime ts={msg.createdAt} className="ml-1" />
+          <MsgTime ts={msg.createdAt} />
+        </span>
+        <span className="flex flex-wrap justify-center gap-x-3 text-[12px] text-faint">
+          {sm.items.map((i) => (
+            <span key={i.id} className="max-w-full truncate">
+              <span className="font-mono">{i.id}</span> {i.title}
+            </span>
+          ))}
         </span>
       </div>
     )
@@ -1372,43 +1299,31 @@ function ScheduleCard({
       ? `execução ${sm.run}${sm.times ? ` de ${sm.times}` : ''}${sm.nextAt ? '' : ' (última)'}`
       : ''
   return (
-    <div
-      data-testid="schedule-fire"
-      className="group/msg my-2 overflow-hidden rounded-xl border border-accent/25 bg-accent-soft/20"
-    >
+    <div data-testid="schedule-fire" className="group/msg chat-step my-2">
       <div
         role="button"
         tabIndex={0}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => e.key === 'Enter' && setOpen((o) => !o)}
-        className="flex h-9 items-center gap-2.5 px-3 hover:bg-white/[0.015]"
+        className="step-head"
       >
-        <ChevronRight
-          className={cn(
-            'size-3.5 shrink-0 text-faint transition-transform duration-150',
-            open && 'rotate-90'
-          )}
-        />
-        <AlarmClock
-          className={cn('size-3.5 shrink-0', failed ? 'text-danger' : 'text-accent-strong')}
-        />
-        <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg/90">
-          <span className="text-subtle">Agendamento</span> {sm?.event === 'fire' ? sm.title : ''}
-          {run && <span className="text-faint"> · {run}</span>}
+        <ChevronRight className="step-chevron" data-open={open} />
+        <AlarmClock className={cn('step-icon', failed && 'text-danger')} />
+        <span className="min-w-0 flex-1 truncate text-fg">
+          <span className="font-medium">Agendamento</span> {sm?.event === 'fire' ? sm.title : ''}
+          {run && <span className="text-subtle"> · {run}</span>}
           {sm?.event === 'fire' && sm.lateMs ? (
-            <span className="text-warning/90"> · atrasado {fmtDuration(sm.lateMs)}</span>
+            <span className="text-warning"> · atrasado {fmtDuration(sm.lateMs)}</span>
           ) : null}
           {sm?.event === 'fire' && sm.replaced ? (
-            <span className="text-faint">
+            <span className="text-subtle">
               {' '}
               · substitui {sm.replaced} não entregue{sm.replaced > 1 ? 's' : ''}
             </span>
           ) : null}
         </span>
         <span onClick={(e) => e.stopPropagation()} className="flex items-center gap-1">
-          <span className="font-mono text-[11px] text-faint">
-            {sm?.event === 'fire' ? sm.id : ''}
-          </span>
+          <span className="step-meta font-mono">{sm?.event === 'fire' ? sm.id : ''}</span>
           <MessageInfo msg={msg} side="left" />
           {canEdit && (
             <ActionBtn
@@ -1422,30 +1337,29 @@ function ScheduleCard({
           <MsgTime ts={msg.createdAt} className="ml-1" />
         </span>
       </div>
-      {sm?.event === 'fire' && sm.message && (
-        <p className="border-t border-accent/15 px-3.5 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-fg/90">
-          {sm.message}
-        </p>
-      )}
-      {tool && (
-        <div className="border-t border-accent/15 px-3.5 py-2">
-          <p className="flex items-center gap-1.5 font-mono text-[11px] text-muted">
-            <Wrench className="size-3 shrink-0 text-faint" />
-            <span className="min-w-0 truncate">{scheduleToolSummary(tool, 90)}</span>
-            <span className={cn('shrink-0', failed ? 'text-danger/90' : 'text-success/90')}>
-              · {tool.status === 'ok' ? 'ok' : tool.status === 'denied' ? 'bloqueada' : 'erro'}
-            </span>
-          </p>
-          {output !== null && (
-            <pre
-              data-testid="schedule-output"
-              className={cn(
-                'mt-1.5 overflow-auto rounded-lg bg-bg/70 px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/85',
-                open ? 'max-h-96' : 'max-h-[4.5rem]'
+      {((sm?.event === 'fire' && sm.message) || tool) && (
+        <div className="step-body">
+          {sm?.event === 'fire' && sm.message && (
+            <p className="text-[13px] leading-relaxed whitespace-pre-wrap text-fg">{sm.message}</p>
+          )}
+          {tool && (
+            <div className="min-w-0">
+              <p className="flex min-h-6 items-center gap-1.5 font-mono text-[12px] text-muted">
+                <Wrench className="size-3 shrink-0 text-faint" />
+                <span className="min-w-0 truncate">{scheduleToolSummary(tool, 90)}</span>
+                <span className={cn('shrink-0', failed ? 'text-danger' : 'text-success')}>
+                  · {tool.status === 'ok' ? 'ok' : tool.status === 'denied' ? 'bloqueada' : 'erro'}
+                </span>
+              </p>
+              {output !== null && (
+                <pre
+                  data-testid="schedule-output"
+                  className={cn('step-block mt-1', open ? 'max-h-96' : 'max-h-[4.5rem]')}
+                >
+                  {output.trim() || '(sem saída)'}
+                </pre>
               )}
-            >
-              {output.trim() || '(sem saída)'}
-            </pre>
+            </div>
           )}
         </div>
       )}
@@ -1491,7 +1405,7 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
   const canRegen = canEdit && ctx.depth === 0 && ctx.regenTargets.has(msg.id)
   return (
     <div
-      className={cn('group/msg py-2', enter)}
+      className={cn('group/msg py-1.5', enter)}
       onContextMenu={(e) =>
         !editing &&
         contributeCtx(e, {
@@ -1527,24 +1441,26 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
         (msg.meta.voice?.source === 'call' ? (
           // resposta falada na chamada: itálico (o texto é o que foi dito); enquanto é falada, o que
           // ainda não tocou fica esmaecido (leitura ao vivo)
-          <div data-voice="call" className="italic">
+          <div data-voice="call" className="assistant-bubble italic">
             <VoiceMarkdown text={content} />
           </div>
         ) : (
-          <Markdown text={content} />
+          <div className="assistant-bubble">
+            <Markdown text={content} />
+          </div>
         ))
       )}
       {msg.meta.voice?.unheard ? (
         // barge-in no meio: o resto que você não ouviu fica legível, esmaecido, depois do marcador
-        <div data-testid="voice-unheard" className="mt-1 italic">
-          <span className="mr-1.5 inline-flex items-center gap-1 rounded-md bg-white/[0.04] px-1.5 py-0.5 align-middle text-[11px] not-italic text-subtle">
-            <X className="size-3" /> interrompido
-          </span>
+        <div data-testid="voice-unheard" className="assistant-bubble mt-1 italic">
+          <Chip icon={<X className="size-3" />} className="mr-1.5 align-middle not-italic">
+            interrompido
+          </Chip>
           <Markdown text={msg.meta.voice.unheard} voice={VOICE_UNHEARD} />
         </div>
       ) : (
         msg.meta.interrupted && (
-          <div className="mt-1.5 inline-flex items-center gap-1 rounded-md bg-white/[0.04] px-1.5 py-0.5 text-[11px] text-subtle">
+          <div className="mt-1.5 flex items-center gap-1 pl-1 text-[12px] text-subtle">
             <X className="size-3" /> Interrompida pelo usuário
           </div>
         )
@@ -1620,13 +1536,15 @@ function OrphanTool({ msg, canEdit }: { msg: StoredMessage; canEdit: boolean }):
       className="group/msg py-1.5"
       onContextMenu={(e) => contributeCtx(e, { copy: { copyMessage: text } })}
     >
-      <div className="rounded-xl border border-border bg-surface/70 px-3.5 py-2.5">
-        <div className="mb-1 flex items-center gap-1.5 text-[11px] text-subtle">
-          Resultado de tool <MessageInfo msg={msg} />
+      <div className="chat-step">
+        <div className="step-head hover:bg-transparent">
+          <Wrench className="step-icon" />
+          <span className="step-name">Resultado de tool</span>
+          <MessageInfo msg={msg} />
         </div>
-        <pre className="max-h-60 overflow-auto font-mono text-[11.5px] whitespace-pre-wrap text-fg/80">
-          {text}
-        </pre>
+        <div className="step-body">
+          <pre className="step-block">{text}</pre>
+        </div>
       </div>
       <div className="mt-1 flex min-h-6 items-center">
         <MessageActions msg={msg} canEdit={canEdit} onEdit={() => {}} />
@@ -1649,7 +1567,7 @@ const DraftView = memo(function DraftView({
   const thinking = !!draft.reasoning || draft.reasoningStartedAt != null
   const live = !draft.content && !draft.toolCalls.length && draft.reasoningEndedAt == null
   return (
-    <div className="py-2" data-draft>
+    <div className="py-1.5" data-draft>
       {thinking && (
         <Reasoning
           text={draft.reasoning}
@@ -1661,11 +1579,13 @@ const DraftView = memo(function DraftView({
       {(draft.content || (!draft.toolCalls.length && !(thinking && live))) &&
         (inCall ? (
           // resposta da chamada ainda chegando: itálico + leitura ao vivo
-          <div data-voice="call" className="italic">
+          <div data-voice="call" className="assistant-bubble italic">
             <VoiceMarkdown text={draft.content} />
           </div>
         ) : (
-          <Markdown text={draft.content} streaming={!draft.toolCalls.length} />
+          <div className="assistant-bubble">
+            <Markdown text={draft.content} streaming={!draft.toolCalls.length} />
+          </div>
         ))}
       {draft.toolCalls.map((tc, i) =>
         tc.name === 'end_call' ? (
@@ -1942,7 +1862,7 @@ export function MessageList({
       const n = subagentsBelow(tree, parentOf(m.id), busyCalls)
       if (n > 0)
         out.push(
-          <span className="text-warning/90">
+          <span className="text-warning">
             {n} subagente{n > 1 ? 's' : ''} desta versão {n > 1 ? 'serão parados' : 'será parado'}.
           </span>
         )
@@ -2543,7 +2463,7 @@ export function MessageList({
         onScroll={onScroll}
         data-chat-scroller
         data-testid="chat-scroller"
-        className="@container absolute inset-0 scroll-pt-6 scroll-pb-[calc(var(--chat-bottom-inset,0px)+16px)] overflow-y-auto [scrollbar-gutter:stable]"
+        className="@container scroll-fade-top absolute inset-0 scroll-pt-6 scroll-pb-[calc(var(--chat-bottom-inset,0px)+16px)] overflow-y-auto [scrollbar-gutter:stable]"
       >
         {/* o fim fica acima do composer flutuante (--chat-bottom-inset = altura da pilha de baixo);
             coluna estreita (chat no mínimo): margem menor, como o composer */}
@@ -2555,7 +2475,7 @@ export function MessageList({
           {view.start > 0 && (
             <div
               data-testid="older-messages"
-              className="py-2 text-center text-[11.5px] text-faint select-none"
+              className="py-2 text-center text-[12px] text-faint select-none"
             >
               {view.start} {view.start === 1 ? 'mensagem anterior' : 'mensagens anteriores'} ↑
             </div>
@@ -2569,31 +2489,23 @@ export function MessageList({
             </div>
           )}
           {showDivider && (
-            <div data-testid="compaction-divider" className="my-4 flex items-center gap-3">
-              <span className="h-px flex-1 bg-gradient-to-r from-transparent to-border-strong" />
-              <span className="flex items-center gap-1.5 text-[11.5px] text-subtle">
-                <Layers className="size-3.5 text-accent-strong/80" />
-                <span className="font-medium text-muted">Conversa compactada</span>
-                <span className="text-faint">·</span>
-                {oldCount} {oldCount === 1 ? 'mensagem resumida' : 'mensagens resumidas'}
-                <span className="text-faint">·</span>
-                não são mais enviadas à API
-                <button
-                  type="button"
-                  onClick={() => setShowOld((v) => !v)}
-                  className="ml-1 rounded-md px-1.5 py-0.5 text-accent-strong hover:bg-accent-soft"
-                >
-                  {showOld ? 'Ocultar' : 'Mostrar'}
-                </button>
-              </span>
-              <span className="h-px flex-1 bg-gradient-to-l from-transparent to-border-strong" />
+            <div data-testid="compaction-divider" className="chat-marker flex-wrap">
+              <Layers className="size-3.5 shrink-0" />
+              <span className="font-medium text-muted">Conversa compactada</span>
+              <span className="text-faint">·</span>
+              {oldCount} {oldCount === 1 ? 'mensagem resumida' : 'mensagens resumidas'}
+              <span className="text-faint">·</span>
+              não são mais enviadas à API
+              <Button size="sm" variant="ghost" onClick={() => setShowOld((v) => !v)}>
+                {showOld ? 'Ocultar' : 'Mostrar'}
+              </Button>
             </div>
           )}
           {winActive.map((m) => renderItem(m, false))}
           {!view.attached && (
             <div
               data-testid="newer-messages"
-              className="py-2 text-center text-[11.5px] text-faint select-none"
+              className="py-2 text-center text-[12px] text-faint select-none"
             >
               {rows.length - view.end}{' '}
               {rows.length - view.end === 1 ? 'mensagem mais nova' : 'mensagens mais novas'} ↓
@@ -2636,7 +2548,7 @@ export function MessageList({
         {sticky.label && (
           <DayPill
             label={sticky.label}
-            className="border-border-strong bg-elevated shadow-popover"
+            className="bg-elevated/90 text-muted shadow-popover backdrop-blur-2xl"
           />
         )}
       </div>
@@ -2644,7 +2556,7 @@ export function MessageList({
         <button
           type="button"
           onClick={goToEnd}
-          className="absolute bottom-[calc(var(--chat-bottom-inset,0px)+10px)] left-1/2 z-30 flex size-8 -translate-x-1/2 animate-pop-in items-center justify-center rounded-full border border-border-strong bg-elevated text-muted shadow-popover hover:text-fg"
+          className="absolute bottom-[calc(var(--chat-bottom-inset,0px)+10px)] left-1/2 z-30 flex size-8 -translate-x-1/2 animate-pop-in items-center justify-center rounded-full bg-elevated/90 text-muted shadow-popover backdrop-blur-2xl hover:text-fg"
           aria-label="Ir para o fim"
           data-testid="scroll-to-bottom"
         >

@@ -8,6 +8,7 @@ import type { ProcessLogsResult } from '@shared/ipc'
 import { cn } from '../../lib/format'
 import { api, errorMessage } from '../../lib/api'
 import { selectProcesses, useStore } from '../../store'
+import { Button } from '../ui/controls'
 import { Popover } from '../ui/layers'
 import { Tip } from '../ui/Tooltip'
 import { barAttrs, useBarLevel } from '../../lib/useBarCollapse'
@@ -58,85 +59,87 @@ function ProcessRow({
   }, [open, chatId, p.id, running])
   const text = logs ? logs.lines.map((l) => `${l.n}\t${l.text}`).join('\n') : ''
   return (
-    <div data-testid="process-item" className="border-b border-border/60 px-3 py-2 last:border-b-0">
+    // linha do popover: raio 8, hover bg-hover; separação por espaço (sem divisor por item)
+    <div data-testid="process-item" className="rounded-lg px-2.5 py-2 hover:bg-hover">
       <div className="flex items-center gap-2">
         <span
           className={cn(
             'size-1.5 shrink-0 rounded-full',
-            running
-              ? 'animate-pulse-soft bg-success'
-              : p.exitCode === 0
-                ? 'bg-faint'
-                : 'bg-danger/80'
+            running ? 'animate-pulse-soft bg-success' : p.exitCode === 0 ? 'bg-faint' : 'bg-danger'
           )}
         />
-        <span className="font-mono text-[11px] text-faint">{p.id}</span>
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg/90">
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
           {p.name || p.command.split(/\s+/)[0]}
         </span>
-        <span className="shrink-0 text-[11px] tabular-nums text-subtle">
+        <span className="shrink-0 font-mono text-[12px] text-faint">{p.id}</span>
+        <span className="shrink-0 text-[12px] text-subtle tabular-nums">
           {processState(p, now)}
         </span>
       </div>
       <Tip label={`${p.command}\n(cwd: ${p.cwd})`}>
-        <p className="mt-1 truncate pl-3.5 font-mono text-[11px] text-muted">$ {p.command}</p>
+        <p className="mt-1 truncate pl-3.5 font-mono text-[12px] text-muted">$ {p.command}</p>
       </Tip>
       {p.lastLine && !open && (
-        <p className="mt-0.5 truncate pl-3.5 font-mono text-[10.5px] text-faint">{p.lastLine}</p>
+        <p className="mt-0.5 truncate pl-3.5 font-mono text-[12px] text-faint">{p.lastLine}</p>
       )}
-      <div className="mt-1.5 flex items-center gap-1 pl-2.5">
-        <button
-          type="button"
+      <div className="mt-1 -mb-1 flex items-center gap-1 pl-1">
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={
+            <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+          }
           onClick={() => setOpen((o) => !o)}
-          className="flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted hover:bg-hover hover:text-fg"
         >
-          <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} />
-          <ScrollText className="size-3" />
           Ver logs
-          <span className="text-faint">· {p.lines.toLocaleString('pt-BR')} linhas</span>
-        </button>
+          <span className="font-normal text-faint">· {p.lines.toLocaleString('pt-BR')} linhas</span>
+        </Button>
+        <span className="flex-1" />
         {running ? (
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="ghost"
             disabled={stopping}
+            className="!text-danger"
+            icon={<CircleStop className="size-3.5" />}
             onClick={() => {
               setStopping(true)
               void stopProcess(chatId, p.id).finally(() => setStopping(false))
             }}
-            className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-danger/85 hover:bg-danger/10 hover:text-danger disabled:opacity-50"
           >
-            <CircleStop className="size-3" />
             {stopping ? 'Parando…' : 'Parar'}
-          </button>
+          </Button>
         ) : (
           <Tip label="Tirar da lista (o arquivo de log continua no disco)">
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="ghost"
               data-testid="process-dismiss"
               disabled={stopping}
+              icon={<X className="size-3.5" />}
               onClick={() => {
                 setStopping(true)
                 void stopProcess(chatId, p.id).finally(() => setStopping(false))
               }}
-              className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-muted hover:bg-hover hover:text-fg disabled:opacity-50"
             >
-              <X className="size-3" />
               Remover
-            </button>
+            </Button>
           </Tip>
         )}
       </div>
       {open && (
-        <div className="mt-1.5">
-          <div className="mb-1 flex items-center gap-2 text-[10.5px] text-faint">
+        <div className="mt-2">
+          <div className="mb-1 flex items-center gap-2 text-[12px] text-faint">
+            <ScrollText className="size-3.5 shrink-0" />
             <span className="min-w-0 flex-1 truncate font-mono" title={p.logFile}>
               {p.logFile || 'log só em memória'}
             </span>
             <CopyButton text={text} className="-my-1" />
           </div>
+          {/* bloco dentro do popover: um tom só, sem segunda borda (P1) */}
           <pre
             data-testid="process-logs"
-            className="max-h-64 overflow-auto rounded-lg bg-bg/70 px-2.5 py-2 font-mono text-[10.5px] leading-relaxed whitespace-pre-wrap text-fg/85"
+            className="max-h-64 overflow-auto rounded-lg bg-control px-2.5 py-2 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-fg"
           >
             {err ? (
               <span className="text-danger">{err}</span>
@@ -183,10 +186,10 @@ export function ProcessesBadge({ chatId }: { chatId: string }): React.JSX.Elemen
           aria-expanded={open}
           aria-label={finished ? tip : `${n} processo${s} em segundo plano`}
           className={cn(
-            'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-xs whitespace-nowrap transition-colors',
+            'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap',
             finished
-              ? 'border-border text-muted hover:border-border-strong hover:text-fg'
-              : 'border-success/25 bg-success/[0.06] text-success/90 hover:bg-success/[0.12]'
+              ? 'bg-hover text-muted hover:bg-active hover:text-fg'
+              : 'bg-success/12 text-success hover:bg-success/20'
           )}
         >
           <span className="relative flex">
@@ -214,27 +217,25 @@ export function ProcessesBadge({ chatId }: { chatId: string }): React.JSX.Elemen
         {/* o Popover limita a altura ao espaço até a borda da janela; só a lista rola
             (título e nota fixos) e ela mesma não passa de ~60% da altura da janela */}
         <div data-testid="processes-popover" className="flex min-h-0 flex-1 flex-col py-1">
-          <div className="shrink-0 px-3 pt-1 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-subtle uppercase">
+          <div className="shrink-0 px-3 pt-1 pb-1.5 text-[13px] font-medium text-subtle">
             Processos em segundo plano
             {list.length > 0 && (
-              <span className="ml-1.5 font-normal tracking-normal normal-case text-faint">
-                · {list.length}
-              </span>
+              <span className="ml-1.5 font-normal text-faint">· {list.length}</span>
             )}
           </div>
           <div
             data-testid="processes-list"
-            className="max-h-[60vh] min-h-0 flex-1 overflow-y-auto overscroll-contain border-y border-border/40"
+            className="max-h-[60vh] min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain border-y border-border px-1.5 py-1.5"
           >
             {list.length === 0 ? (
-              <p className="px-3 py-2 text-[12px] text-subtle">Nenhum processo.</p>
+              <p className="px-1.5 py-2 text-[13px] text-subtle">Nenhum processo.</p>
             ) : (
               [...list]
                 .reverse()
                 .map((p) => <ProcessRow key={p.id} chatId={chatId} p={p} now={now} />)
             )}
           </div>
-          <p className="shrink-0 px-3 pt-1.5 text-[11px] leading-snug text-faint">
+          <p className="shrink-0 px-3 pt-2 pb-1 text-[12px] leading-snug text-faint">
             Continuam rodando entre turnos; são encerrados ao fechar o ClearChat ou apagar o chat.
             Os que terminam sozinhos ficam na lista até Remover.
           </p>

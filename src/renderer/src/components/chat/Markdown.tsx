@@ -42,7 +42,7 @@ export function CopyButton({
         })
       }}
       className={cn(
-        'inline-flex items-center gap-1 rounded-md px-1.5 py-1 text-[11px] text-subtle transition-colors hover:bg-hover hover:text-fg',
+        'inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-[12px] text-subtle hover:bg-hover hover:text-fg',
         className
       )}
     >
@@ -59,16 +59,16 @@ function CodeBlock({ children }: { children?: ReactNode }): React.JSX.Element {
   const text = textOf(children).replace(/\n$/, '')
   return (
     <div
-      className="group/code my-3 overflow-hidden rounded-xl border border-border bg-[#0d0d12]"
+      className="group/code code-block"
       onContextMenu={(e) => contributeCtx(e, { copy: { copyCode: text } })}
     >
-      <div className="flex h-8 items-center justify-between border-b border-border/70 bg-white/[0.015] pr-1.5 pl-3">
-        <span className="font-mono text-[11px] text-subtle">{lang ?? 'texto'}</span>
-        <CopyButton text={text} />
+      <div className="code-head flex h-[38px] items-center justify-between pt-1 pr-1.5 pl-3">
+        <span className="rounded-full bg-hover px-2 py-px font-mono text-[11px] leading-[18px] text-muted">
+          {lang ?? 'texto'}
+        </span>
+        <CopyButton text={text} className="h-[26px] px-2 text-[12px]" />
       </div>
-      <pre className="overflow-x-auto px-3.5 py-3 font-mono text-[12.5px] leading-[1.6]">
-        {children}
-      </pre>
+      <pre>{children}</pre>
     </div>
   )
 }
@@ -98,7 +98,7 @@ const remarkPlugins: React.ComponentProps<typeof ReactMarkdown>['remarkPlugins']
 // KaTeX antes do highlight (senão o highlight tentaria colorir `language-math`). Erro de TeX não
 // derruba nada: o rehype-katex cai para throwOnError:false e mostra o TeX cru em vermelho suave.
 const rehypePlugins: React.ComponentProps<typeof ReactMarkdown>['rehypePlugins'] = [
-  [rehypeKatex, { errorColor: '#d98a8a', strict: 'ignore' }],
+  [rehypeKatex, { errorColor: 'var(--color-danger)', strict: 'ignore' }],
   [rehypeHighlight, { detect: false }]
 ]
 

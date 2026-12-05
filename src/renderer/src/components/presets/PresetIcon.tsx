@@ -18,10 +18,11 @@ export function PresetIcon({
     <span
       aria-hidden
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-lg border border-border bg-elevated text-accent-strong',
-        size === 'sm' && 'size-6 text-[13px] [&_svg]:size-3.5',
+        // tile sem borda (DESIGN §5 `.icon-tile`); o ícone na cor do tema identifica a persona
+        'inline-flex shrink-0 items-center justify-center rounded-lg bg-hover text-accent-strong',
+        size === 'sm' && 'size-6 rounded-md text-[13px] [&_svg]:size-3.5',
         size === 'md' && 'size-8 text-[16px] [&_svg]:size-4',
-        size === 'lg' && 'size-10 text-[20px] [&_svg]:size-5',
+        size === 'lg' && 'size-9 rounded-xl text-[18px] [&_svg]:size-[18px]',
         className
       )}
     >
@@ -50,13 +51,11 @@ export function IconPicker({
       aria-pressed={value === id}
       onClick={() => onChange(id)}
       className={cn(
-        'flex size-8 items-center justify-center rounded-lg border transition-colors',
-        value === id
-          ? 'border-accent/60 bg-accent-soft/60'
-          : 'border-transparent hover:border-border hover:bg-hover'
+        'press flex size-8 items-center justify-center rounded-lg',
+        value === id ? 'bg-active ring-1 ring-border-strong ring-inset' : 'hover:bg-hover'
       )}
     >
-      <PresetIcon icon={id} size="sm" className="border-0 bg-transparent" />
+      <PresetIcon icon={id} size="sm" className="bg-transparent" />
     </button>
   )
   return (

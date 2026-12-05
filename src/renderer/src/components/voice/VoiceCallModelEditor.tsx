@@ -11,6 +11,7 @@ import { useStore } from '../../store'
 import { ParamsSection, ReasoningField } from '../panel/editors'
 import { NoInheritProvider } from '../panel/inherit'
 import { ModelPicker } from '../ui/ModelPicker'
+import { Button } from '../ui/controls'
 import { HelpTip } from '../ui/Tooltip'
 
 /** Params sem chaves nulas (o editor do chat desliga um parâmetro gravando null). */
@@ -48,9 +49,9 @@ export function VoiceCallModelEditor({
   }
   const providerName = value ? providers.find((x) => x.id === value.providerId)?.name : null
   return (
-    <div data-testid={`voice-call-model-${scope}`} className="space-y-2">
-      <div className="flex items-center gap-1.5">
-        <span className="text-xs font-medium text-muted">Modelo da chamada</span>
+    <div data-testid={`voice-call-model-${scope}`} className="space-y-3">
+      <div className="-mb-1.5 flex min-h-7 items-center gap-1.5">
+        <span className="text-[13px] leading-[18px] font-medium text-muted">Modelo da chamada</span>
         <HelpTip label="Modelo da chamada">
           <p>
             Opcional: um modelo (e parâmetros) só para os turnos de voz — ex.: um modelo mais
@@ -65,15 +66,17 @@ export function VoiceCallModelEditor({
           </p>
         </HelpTip>
         {value && (
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="ghost"
             data-testid={`voice-call-model-clear-${scope}`}
             onClick={() => onChange(null)}
-            className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] text-subtle transition-colors hover:bg-hover hover:text-fg"
+            className="ml-auto"
             title="Voltar a herdar o modelo"
+            icon={<X className="size-3.5" />}
           >
-            <X className="size-3" /> herdar
-          </button>
+            herdar
+          </Button>
         )}
       </div>
       <ModelPicker
@@ -91,7 +94,7 @@ export function VoiceCallModelEditor({
       {value && cfg && (
         <NoInheritProvider>
           {providerName === undefined && (
-            <p className="text-[11px] text-danger">
+            <p className="text-[12px] text-danger">
               O provedor deste modelo não está mais configurado.
             </p>
           )}

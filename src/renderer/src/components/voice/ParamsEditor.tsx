@@ -141,10 +141,10 @@ export function ParamsEditor({
         aria-expanded={open}
         data-testid={`${testId}-toggle`}
         onClick={() => setOpen(!open)}
-        className="flex items-center gap-1.5 rounded-md text-[11.5px] font-medium text-muted hover:text-fg"
+        className="-ml-2 inline-flex h-7 items-center gap-1.5 rounded-lg px-2 text-[13px] font-medium text-muted hover:bg-hover hover:text-fg"
       >
-        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
-        <SlidersHorizontal className="size-3" />
+        {open ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+        <SlidersHorizontal className="size-3.5" />
         Parâmetros
         {nChanged > 0 && (
           <span className="font-normal text-accent-strong" data-testid={`${testId}-count`}>
@@ -153,26 +153,25 @@ export function ParamsEditor({
         )}
       </button>
       {open && (
-        <div
-          className="mt-2 space-y-2.5 rounded-lg border border-border/70 bg-bg/40 px-3 py-2.5"
-          role="group"
-          aria-label={`Parâmetros de ${ownerLabel}`}
-        >
-          {extra}
+        // um card agrupado, uma linha por parâmetro (título 14, valor/padrão à direita, controle
+        // embaixo); o rodapé (Restaurar) é a última linha do card
+        <div className="group-card mt-2" role="group" aria-label={`Parâmetros de ${ownerLabel}`}>
+          {extra && <div className="settings-row">{extra}</div>}
           {rows.map((r) => (
             <div
               key={r.spec.key}
+              className="settings-row"
               data-testid={`${testId}-row-${r.spec.key}`}
               data-unset={r.unset || undefined}
             >
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
-                <span className="text-[11.5px] font-medium text-muted">{r.spec.label}</span>
+                <span className="text-[14px] leading-5 text-fg">{r.spec.label}</span>
                 <HelpTip label={`${r.spec.label} (${ownerLabel})`}>{r.spec.help}</HelpTip>
                 {(r.spec.kind === 'number' || (r.spec.kind === 'boolean' && r.unset)) && (
                   <span
                     className={cn(
-                      'ml-auto text-[11.5px] tabular-nums',
-                      r.changed ? 'text-accent-strong' : r.unset ? 'text-subtle' : 'text-fg/80'
+                      'ml-auto text-[13px] tabular-nums',
+                      r.changed ? 'text-accent-strong' : r.unset ? 'text-subtle' : 'text-muted'
                     )}
                     data-testid={`${testId}-${r.spec.key}-value`}
                   >
@@ -181,7 +180,7 @@ export function ParamsEditor({
                 )}
                 <span
                   className={cn(
-                    'text-[10.5px] text-faint',
+                    'text-[12px] text-faint',
                     r.spec.kind !== 'number' && !(r.spec.kind === 'boolean' && r.unset) && 'ml-auto'
                   )}
                 >
@@ -216,11 +215,11 @@ export function ParamsEditor({
                   onChange={(e) => set(r.spec.key, Number(e.target.value))}
                   onPointerUp={() => pending.current && commit(pending.current, true)}
                   onKeyUp={() => pending.current && commit(pending.current, true)}
-                  className={cn('mt-1 w-full accent-accent-strong', r.unset && 'opacity-60')}
+                  className="mt-1.5 w-full accent-accent-strong"
                 />
               )}
               {r.spec.kind === 'boolean' && (
-                <div className="mt-1" data-testid={`${testId}-${r.spec.key}`}>
+                <div className="mt-1.5" data-testid={`${testId}-${r.spec.key}`}>
                   <Switch
                     size="sm"
                     checked={r.value === true}
@@ -231,11 +230,11 @@ export function ParamsEditor({
                 </div>
               )}
               {r.spec.kind === 'select' && (
-                <div className="mt-1" data-testid={`${testId}-${r.spec.key}`}>
+                <div className="mt-1.5" data-testid={`${testId}-${r.spec.key}`}>
                   <Select
                     value={String(r.value)}
                     label={`${r.spec.label} (${ownerLabel})`}
-                    className="h-7 w-full max-w-[260px]"
+                    className="h-8 w-full max-w-[260px]"
                     menuMinWidth={300}
                     options={(r.spec.options ?? []).map((o) => ({
                       value: o.value,
@@ -248,7 +247,7 @@ export function ParamsEditor({
                     const n = r.spec.options?.find((o) => o.value === String(r.value))?.note
                     return n && r.changed ? (
                       <p
-                        className="mt-0.5 text-[10.5px] text-subtle"
+                        className="mt-1 text-[12px] text-subtle"
                         data-testid={`${testId}-${r.spec.key}-note`}
                       >
                         {n}
@@ -269,11 +268,12 @@ export function ParamsEditor({
               )}
             </div>
           ))}
-          <div className="flex flex-wrap items-center gap-2 pt-0.5">
+          <div className="settings-row min-h-[44px]! flex-row! flex-wrap items-center gap-2 py-[8px]!">
             <Button
               size="sm"
               variant="ghost"
-              icon={<RotateCcw className="size-3" />}
+              className="-ml-2"
+              icon={<RotateCcw className="size-3.5" />}
               disabled={!changed}
               data-testid={`${testId}-restore`}
               onClick={restore}
@@ -281,7 +281,7 @@ export function ParamsEditor({
               Restaurar padrão
             </Button>
             {(restartRows.length > 0 || note) && (
-              <span className="text-[10.5px] text-subtle">
+              <span className="text-[12px] text-subtle">
                 {restartRows.length ? 'Os marcados aplicam ao reiniciar o servidor. ' : ''}
                 {note}
               </span>
@@ -333,7 +333,7 @@ function TextParam({
           commit()
         }
       }}
-      className="field mt-1 min-h-[52px] resize-y py-1.5 text-[12px] leading-snug"
+      className="field mt-1.5 min-h-[52px] resize-y py-1.5 text-[13px] leading-snug"
     />
   )
 }

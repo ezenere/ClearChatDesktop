@@ -689,7 +689,7 @@ export function TtsSettingsSection({
           sozinhos depois de 30 dias sem uso.
         </HelpTip>
         {clips.busy && (
-          <span className="text-[11.5px] text-subtle tabular-nums" data-testid="tts-clips-progress">
+          <span className="text-[12px] text-subtle tabular-nums" data-testid="tts-clips-progress">
             gerando clipes… {clips.done}/{clips.total || '…'}
           </span>
         )}

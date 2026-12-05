@@ -71,7 +71,8 @@ export function Splitter({
       }}
       className="group/split absolute inset-y-0 -left-1 z-10 flex w-2 cursor-col-resize justify-center outline-none"
     >
-      <span className="h-full w-px bg-transparent transition-colors group-hover/split:bg-accent/50 group-focus-visible/split:bg-accent" />
+      {/* hover instantâneo (DESIGN §2.3); a linha acende sobre o divisor de 1 px do painel */}
+      <span className="h-full w-px bg-transparent group-hover/split:bg-subtle group-active/split:bg-accent group-focus-visible/split:bg-accent" />
     </div>
   )
 }

@@ -71,25 +71,36 @@ export function MemoryChangeChips({
   const openMemory = useStore((s) => s.openMemory)
   if (!changes.length) return null
   return (
-    <div data-testid="memory-changes" className={cn('flex flex-wrap gap-1.5', className)}>
+    <div data-testid="memory-changes" className={cn('flex min-w-0 flex-col', className)}>
       {changes.map((c, i) => {
         const Icon = OP_ICON[c.op]
         const col = cols.find((x) => x.id === c.collectionId)
         const where = col?.name ?? null
+        // linha de passo (OpenBot "Salva  texto…"): ícone · rótulo `subtle` · título `fg`, sem caixa
         const body = (
           <>
-            <Icon className="size-3 shrink-0" />
-            <span className="text-[10.5px] opacity-80">{CHANGE_LABEL[c.op]}</span>
-            <span className="max-w-[220px] truncate">{c.title || c.memoryId}</span>
-            {where && <span className="text-[10.5px] text-faint">· {where}</span>}
+            <Icon
+              className={cn(
+                'size-3.5 shrink-0',
+                c.op === 'create' && 'text-success',
+                c.op === 'update' && 'text-accent-strong',
+                c.op === 'delete' && 'text-subtle'
+              )}
+            />
+            <span className="shrink-0 text-subtle">{CHANGE_LABEL[c.op]}</span>
+            <span
+              className={cn(
+                'min-w-0 truncate',
+                c.op === 'delete' ? 'text-subtle line-through decoration-faint' : 'text-fg'
+              )}
+            >
+              {c.title || c.memoryId}
+            </span>
+            {where && <span className="shrink-0 text-[12px] text-faint">· {where}</span>}
           </>
         )
-        const cls = cn(
-          'inline-flex max-w-full items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11.5px]',
-          c.op === 'create' && 'border-success/25 bg-success/[0.06] text-success/95',
-          c.op === 'update' && 'border-accent/25 bg-accent-soft/40 text-accent-strong',
-          c.op === 'delete' && 'border-border bg-bg/40 text-subtle line-through decoration-faint'
-        )
+        const cls =
+          '-mx-1.5 flex min-h-7 max-w-full min-w-0 items-center gap-2 rounded-md px-1.5 text-left text-[13px]'
         return c.op === 'delete' ? (
           <span key={i} data-op={c.op} className={cls}>
             {body}
@@ -101,7 +112,7 @@ export function MemoryChangeChips({
             data-op={c.op}
             title="Abrir em Configurações → Memórias"
             onClick={() => openMemory({ memoryId: c.memoryId })}
-            className={cn(cls, 'hover:brightness-125')}
+            className={cn(cls, 'hover:bg-hover')}
           >
             {body}
           </button>
@@ -124,7 +135,7 @@ function MemoryLinks({
   const openMemory = useStore((s) => s.openMemory)
   if (!ids.length) return null
   return (
-    <div data-testid="memory-found" className="space-y-0.5">
+    <div data-testid="memory-found" className="flex min-w-0 flex-col">
       {ids.slice(0, 8).map((id) => {
         const m = known.find((x) => x.id === id)
         const col = m ? cols.find((c) => c.id === m.collectionId) : undefined
@@ -134,18 +145,20 @@ function MemoryLinks({
             type="button"
             disabled={!m}
             onClick={() => openMemory({ memoryId: id })}
-            className="flex w-full items-baseline gap-2 rounded-md px-1.5 py-0.5 text-left text-[12px] hover:bg-hover/50 disabled:hover:bg-transparent"
+            className="-mx-1.5 flex min-h-7 w-[calc(100%+12px)] items-center gap-2 rounded-md px-1.5 text-left text-[13px] hover:bg-hover disabled:hover:bg-transparent"
           >
-            <span className={cn('min-w-0 truncate', m ? 'text-fg/90' : 'font-mono text-subtle')}>
+            <span
+              className={cn('min-w-0 shrink-0 truncate', m ? 'text-fg' : 'font-mono text-subtle')}
+            >
               {m ? m.title : id}
             </span>
             {m && (
-              <span className="min-w-0 flex-1 truncate text-[11px] text-subtle">
+              <span className="min-w-0 flex-1 truncate text-[12px] text-subtle">
                 {plainMemoryText(m.summary, known)}
               </span>
             )}
             {m && (
-              <span className="shrink-0 text-[10.5px] text-faint">
+              <span className="shrink-0 text-[12px] text-faint">
                 {MEMORY_CATEGORY_LABELS[m.category]}
                 {col ? ` · ${col.name}` : ''}
               </span>
@@ -153,7 +166,7 @@ function MemoryLinks({
           </button>
         )
       })}
-      {ids.length > 8 && <p className="px-1.5 text-[11px] text-faint">+ {ids.length - 8}</p>}
+      {ids.length > 8 && <p className="text-[12px] text-faint">+ {ids.length - 8}</p>}
     </div>
   )
 }
@@ -185,18 +198,14 @@ function OpsPreview({ args }: { args: Record<string, unknown> | null }): React.J
         <p
           key={i}
           className={cn(
-            'truncate font-mono text-[11.5px]',
-            l.startsWith('+')
-              ? 'text-success/85'
-              : l.startsWith('−')
-                ? 'text-danger/80'
-                : 'text-fg/80'
+            'truncate font-mono text-[12px]',
+            l.startsWith('+') ? 'text-success' : l.startsWith('−') ? 'text-danger' : 'text-muted'
           )}
         >
           {l}
         </p>
       ))}
-      {lines.length > 5 && <p className="text-[11px] text-faint">+ {lines.length - 5}</p>}
+      {lines.length > 5 && <p className="text-[12px] text-faint">+ {lines.length - 5}</p>}
     </div>
   )
 }
@@ -230,14 +239,11 @@ export function MemoryToolBody({
     changes.length > 0 || ids.length > 0 || nothingFound || (ops && !changes.length && !!args)
   if (!content) return null
   return (
-    <div
-      data-testid="memory-tool-body"
-      className="space-y-2 border-t border-border/70 px-3.5 py-2.5"
-    >
+    <div data-testid="memory-tool-body" className="min-w-0 space-y-2">
       {ops && !changes.length && <OpsPreview args={args} />}
       <MemoryChangeChips changes={changes} cols={cols} />
       {lookup && <MemoryLinks ids={ids} known={known ?? []} cols={cols} />}
-      {nothingFound && <p className="text-[11.5px] text-subtle">Nenhuma memória encontrada.</p>}
+      {nothingFound && <p className="text-[12px] text-subtle">Nenhuma memória encontrada.</p>}
     </div>
   )
 }

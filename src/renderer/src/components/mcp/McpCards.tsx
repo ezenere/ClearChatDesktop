@@ -26,22 +26,16 @@ export function McpToolBody({
 }): React.JSX.Element | null {
   if (pending)
     return (
-      <div
-        data-testid="mcp-card-pending"
-        className="flex items-center gap-2 border-t border-border/70 px-3.5 py-2 text-[12px] text-warning/90"
-      >
-        <MessageCircleQuestion className="size-3.5 shrink-0" />O conector pediu dados — o formulário
-        está no lugar do campo de mensagem.
+      <div data-testid="mcp-card-pending" className="step-note text-warning">
+        <MessageCircleQuestion />O conector pediu dados — o formulário está no lugar do campo de
+        mensagem.
       </div>
     )
   if (result?.meta.toolStatus === 'error')
     return (
-      <div
-        data-testid="mcp-card-error"
-        className="flex items-start gap-2 border-t border-danger/20 bg-danger/[0.04] px-3.5 py-2 text-[12px]"
-      >
-        <CircleX className="mt-px size-3.5 shrink-0 text-danger" />
-        <span className="line-clamp-3 min-w-0 flex-1 whitespace-pre-wrap text-fg/85">
+      <div data-testid="mcp-card-error" className="flex min-w-0 items-start gap-2">
+        <CircleX className="mt-2 size-3.5 shrink-0 text-danger" />
+        <span className="step-block line-clamp-3 min-w-0 flex-1 text-fg">
           {resultText.replace(/^Erro:\s*/, '') || 'O servidor devolveu um erro.'}
         </span>
       </div>
@@ -71,12 +65,8 @@ export function McpApprovalPrompt({
   const who = fromSubagent ? 'o subagente' : 'o agente'
   const mode = ref?.server && ref.tool ? mcpApprovalMode(ref.server, ref.tool.name) : null
   return (
-    <div
-      data-testid="approval-card"
-      data-item="mcp"
-      className="border-t border-warning/20 bg-warning/[0.045] px-3.5 py-3"
-    >
-      <div className="flex items-center gap-2 text-[13px] text-fg">
+    <div data-testid="approval-card" data-item="mcp" className="px-2.5 pt-1.5 pb-2.5">
+      <div className="flex min-h-6 items-center gap-2 text-[13px] text-fg">
         <Hand className="size-3.5 shrink-0 text-warning" />
         <span data-testid="mcp-approval-title" className="min-w-0">
           Permitir que {who} use{' '}
@@ -85,7 +75,7 @@ export function McpApprovalPrompt({
           </b>
           ?
         </span>
-        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[11px] text-faint">
+        <span className="ml-auto flex shrink-0 items-center gap-1.5 text-[12px] text-faint">
           <Plug className="size-3" />
           Conector{mode ? ` · ${MCP_MODE_LABEL[mode]}` : ''}
         </span>
@@ -99,16 +89,13 @@ export function McpApprovalPrompt({
             {ref?.tool && <McpHintChips tool={ref.tool} />}
           </div>
           {ref?.tool?.description && (
-            <p className="line-clamp-4 border-l-2 border-border-strong/70 pl-2 text-[12px] leading-snug whitespace-pre-wrap text-muted">
+            <p className="line-clamp-4 border-l border-border pl-3 text-[12px] leading-snug whitespace-pre-wrap text-muted">
               {ref.tool.description}
             </p>
           )}
         </div>
       )}
-      <pre
-        data-testid="mcp-approval-args"
-        className="mt-2 max-h-48 overflow-auto rounded-lg bg-bg/70 px-3 py-2 font-mono text-[11.5px] whitespace-pre-wrap text-fg/85"
-      >
+      <pre data-testid="mcp-approval-args" className="step-block mt-2 max-h-48">
         {pretty(request.args)}
       </pre>
       {request.smartMissing && (
@@ -117,11 +104,11 @@ export function McpApprovalPrompt({
         </div>
       )}
       {request.smartApprove && (
-        <div className="-mx-3.5 mt-2 border-y border-warning/15 bg-bg/30">
-          <SmartApproveLine rec={request.smartApprove} pending />
+        <div className="mt-2">
+          <SmartApproveLine rec={request.smartApprove} pending bare />
         </div>
       )}
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <Button variant="primary" size="sm" onClick={() => void approve(request.id, 'allow')}>
           Permitir
         </Button>

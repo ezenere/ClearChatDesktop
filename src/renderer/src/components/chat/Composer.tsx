@@ -32,7 +32,7 @@ import { fileIcon } from '../viewer/fileIcons'
 import { MentionHighlight, MentionPopup } from './MentionPopup'
 import { ComposerInfo, QueueInfo } from '../apiDocs'
 import { Tip } from '../ui/Tooltip'
-import { AutoTextarea, Spinner } from '../ui/controls'
+import { AutoTextarea, Button, IconButton, Spinner } from '../ui/controls'
 import { ComposerAttachmentChip } from './Attachments'
 import { useAttachmentSupport } from './attachmentSupport'
 import { useHistoryIncompatibility } from '../../lib/chatCompat'
@@ -164,7 +164,7 @@ function ComposerFileChip({
       data-testid="composer-file-chip"
       data-path={shown}
       onClick={(e) => e.stopPropagation()}
-      className="flex h-6 max-w-[240px] min-w-0 shrink items-center gap-1 rounded-md border border-border bg-elevated/60 pr-0.5 pl-1.5 text-[11.5px] text-muted"
+      className="flex h-6 max-w-[240px] min-w-0 shrink items-center gap-1 rounded-full bg-hover pr-0.5 pl-2 text-[12px] text-muted"
     >
       <Tip
         label={
@@ -183,7 +183,7 @@ function ComposerFileChip({
           aria-label={`Arquivo selecionado: ${shown}`}
         >
           <Icon className={cn('size-3 shrink-0', tone)} />
-          {level === 0 && <span className="min-w-0 truncate text-fg/85">{name}</span>}
+          {level === 0 && <span className="min-w-0 truncate text-fg">{name}</span>}
         </span>
       </Tip>
       <Tip label="Não mencionar este arquivo (o painel continua aberto)">
@@ -195,7 +195,7 @@ function ComposerFileChip({
             e.stopPropagation()
             dismiss(chatId)
           }}
-          className="flex size-4.5 shrink-0 items-center justify-center rounded text-subtle transition-colors hover:bg-hover hover:text-fg"
+          className="flex size-4.5 shrink-0 items-center justify-center rounded-full text-subtle hover:bg-active hover:text-fg"
         >
           <X className="size-3" />
         </button>
@@ -249,50 +249,46 @@ function QueueChip({ item }: { item: QueuedMessage }): React.JSX.Element {
   const run = useStore((s) => s.run)
   const origin = queueOrigin(item)
   return (
-    <div className="group relative max-w-[280px] min-w-[140px] animate-pop-in rounded-xl border border-border bg-elevated/90 py-2 pr-12 pl-3 shadow-[0_4px_16px_-8px_rgb(0_0_0/0.6)]">
-      {origin && (
-        <p className="mb-0.5 truncate text-[10.5px] font-medium text-accent-strong/90">
-          {origin.label}
+    <div className="group relative flex min-h-8 items-center gap-2 py-1 pr-1.5 pl-3 hover:bg-hover">
+      <div className="min-w-0 flex-1">
+        {origin && (
+          <p className="truncate text-[12px] font-medium text-accent-strong">{origin.label}</p>
+        )}
+        <p className="line-clamp-2 text-[13px] leading-snug text-fg">
+          {origin ? origin.text : item.text}
         </p>
-      )}
-      <p className="line-clamp-2 text-[12.5px] leading-snug text-fg/85">
-        {origin ? origin.text : item.text}
-      </p>
-      {item.skillParts?.length ? (
-        <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-subtle">
-          <Lightbulb className="size-3 shrink-0" />
-          {item.skillParts
-            .flatMap((p) => (p.type === 'text' && p._skill ? [p._skill.name] : []))
-            .join(', ')}
-        </p>
-      ) : null}
-      {item.attachments?.length ? (
-        <p className="mt-0.5 flex items-center gap-1 truncate text-[11px] text-subtle">
-          <Paperclip className="size-3 shrink-0" />
-          {item.attachments.map((a) => a.name).join(', ')}
-        </p>
-      ) : null}
-      <div className="absolute top-1 right-1 flex items-center">
-        <Tip label="Enviar agora (interrompe o agente)">
-          <button
-            type="button"
-            onClick={() => void run(() => api.agent.forceSend(item.id), 'Falha ao forçar envio')}
-            className="rounded-md p-1 text-warning/80 transition-colors hover:bg-warning/10 hover:text-warning"
-            aria-label="Enviar agora"
-          >
-            <Zap className="size-3.5" fill="currentColor" fillOpacity={0.25} />
-          </button>
-        </Tip>
-        <Tip label="Remover da fila">
-          <button
-            type="button"
-            onClick={() => void run(() => api.agent.removeQueued(item.id), 'Falha ao remover')}
-            className="rounded-md p-1 text-subtle transition-colors hover:bg-hover hover:text-fg"
-            aria-label="Remover da fila"
-          >
-            <X className="size-3.5" />
-          </button>
-        </Tip>
+        {item.skillParts?.length ? (
+          <p className="mt-0.5 flex items-center gap-1 truncate text-[12px] text-subtle">
+            <Lightbulb className="size-3 shrink-0" />
+            {item.skillParts
+              .flatMap((p) => (p.type === 'text' && p._skill ? [p._skill.name] : []))
+              .join(', ')}
+          </p>
+        ) : null}
+        {item.attachments?.length ? (
+          <p className="mt-0.5 flex items-center gap-1 truncate text-[12px] text-subtle">
+            <Paperclip className="size-3 shrink-0" />
+            {item.attachments.map((a) => a.name).join(', ')}
+          </p>
+        ) : null}
+      </div>
+      <div className="flex shrink-0 items-center gap-0.5">
+        <IconButton
+          size="xs"
+          label="Enviar agora (interrompe o agente)"
+          aria-label="Enviar agora"
+          onClick={() => void run(() => api.agent.forceSend(item.id), 'Falha ao forçar envio')}
+          className="text-warning hover:text-warning"
+        >
+          <Zap />
+        </IconButton>
+        <IconButton
+          size="xs"
+          label="Remover da fila"
+          onClick={() => void run(() => api.agent.removeQueued(item.id), 'Falha ao remover')}
+        >
+          <X />
+        </IconButton>
       </div>
     </div>
   )
@@ -696,11 +692,11 @@ export function Composer({
         >
           {chat && <CompactBanner chat={chat} session={session} />}
           {queue.length > 0 && (
-            <div className="mb-2" data-stack-extra>
-              <div className="mb-1.5 flex items-center gap-1.5 pl-1 text-[11px] text-subtle">
+            <div className="stack-card mb-2 animate-pop-in overflow-hidden py-1" data-stack-extra>
+              <div className="flex h-7 items-center gap-1.5 px-3 text-[12px] text-subtle">
                 Na fila · enviadas no próximo passo do agente <QueueInfo />
               </div>
-              <div className="flex flex-wrap gap-2">
+              <div className="flex max-h-[30vh] flex-col overflow-y-auto">
                 {queue.map((q) => (
                   <QueueChip key={q.id} item={q} />
                 ))}
@@ -721,7 +717,7 @@ export function Composer({
               {(question || elicit || retry) && (
                 <div
                   data-testid="voice-call-blocking-card"
-                  className="mb-2 rounded-2xl border border-border bg-surface shadow-[0_8px_30px_-12px_rgb(0_0_0/0.7)]"
+                  className="stack-card mb-2 overflow-hidden"
                 >
                   {question && <QuestionForm key={question.id} request={question} />}
                   {!question && elicit && <McpElicitForm key={elicit.id} request={elicit} />}
@@ -731,528 +727,537 @@ export function Composer({
               <VoiceCallDock />
             </>
           ) : (
-            <div
-              ref={cardRef}
-              data-testid="composer-card"
-              data-voice={voiceActive ? dictation.state : undefined}
-              className={cn(
-                'group relative rounded-2xl border border-border bg-surface shadow-[0_8px_30px_-12px_rgb(0_0_0/0.7)] transition-[border-color,box-shadow] duration-150',
-                'focus-within:border-border-strong focus-within:shadow-[0_8px_30px_-12px_rgb(0_0_0/0.7),0_0_0_3px_rgb(139_92_246/0.08)]'
-              )}
-              onClick={() => (voiceActive ? draftRef.current : ref.current)?.focus()}
-              onKeyDown={(e) => {
-                // Esc com o foco no composer cancela o ditado em andamento (descarta)
-                if (voiceActive && e.key === 'Escape') {
-                  e.preventDefault()
-                  cancelDictation()
-                }
-              }}
-            >
-              {/* leitor de tela: "Ouvindo" / "Transcrição pronta" / "Ditado cancelado" */}
-              <span role="status" aria-live="polite" data-testid="voice-live" className="sr-only">
-                {voiceActive
-                  ? gpuText
-                    ? gpuText
-                    : dictation.state === 'recording'
-                      ? 'Ouvindo'
-                      : dictation.state === 'stopping'
-                        ? 'Finalizando a transcrição'
-                        : ''
-                  : announce}
-              </span>
-              {question && <QuestionForm key={question.id} request={question} />}
-              {!question && elicit && <McpElicitForm key={elicit.id} request={elicit} />}
-              {!question && !elicit && retry && <RetryForm key={retry.id} request={retry} />}
-              {!blocked && (pending.length > 0 || pendingSkills.length > 0) && (
-                <div
-                  className="flex flex-wrap gap-2 px-3 pt-3"
-                  onClick={(e) => e.stopPropagation()}
-                >
-                  {pendingSkills.map((n) => (
-                    <SkillChip
-                      key={`skill:${n}`}
-                      name={n}
-                      onRemove={() =>
-                        setPendingSkills(
-                          session.id,
-                          pendingSkills.filter((x) => x !== n)
-                        )
-                      }
-                    />
-                  ))}
-                  {pending.map((a) => (
-                    <ComposerAttachmentChip
-                      key={a.id}
-                      item={a}
-                      support={a.info ? supportOf(a.info) : undefined}
-                      onRemove={() => removeAttachment(session.id, a.id)}
-                    />
-                  ))}
-                </div>
-              )}
-              {!blocked && warnings.length > 0 && (
-                <div
-                  role="alert"
-                  onClick={(e) => e.stopPropagation()}
-                  className={cn(
-                    'mx-3 mt-2 flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[12px] transition-colors',
-                    confirming
-                      ? 'border-warning/45 bg-warning/[0.1] text-warning'
-                      : 'border-warning/20 bg-warning/[0.05] text-warning/85'
-                  )}
-                >
-                  <TriangleAlert className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1">
-                    {warnings.join(' · ')}.{' '}
-                    <span className="text-subtle">
-                      {confirming
-                        ? 'Confirme para enviar assim mesmo.'
-                        : 'A request pode falhar ou o anexo ser ignorado.'}
-                    </span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => void submit(true)}
-                    disabled={!canSend}
-                    className="shrink-0 rounded-md border border-warning/30 px-2 py-0.5 text-[11.5px] font-medium text-warning transition-colors hover:bg-warning/15 disabled:opacity-50"
-                  >
-                    Enviar mesmo assim
-                  </button>
-                </div>
-              )}
-              {!blocked && dictation.notice && !dictation.error && (
-                <div
-                  role="status"
-                  data-testid="voice-notice"
-                  onClick={(e) => e.stopPropagation()}
-                  className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-warning/25 bg-warning/[0.06] px-2.5 py-1.5 text-[12px] text-warning"
-                >
-                  <Info className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1">{dictation.notice}</span>
-                  <button
-                    type="button"
-                    aria-label="Dispensar aviso de voz"
-                    onClick={dictation.clearNotice}
-                    className="shrink-0 rounded-md p-1 transition-colors hover:bg-warning/15"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              )}
-              {!blocked && dictation.error && (
-                <div
-                  role="alert"
-                  data-testid="voice-error"
-                  onClick={(e) => e.stopPropagation()}
-                  className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/[0.06] px-2.5 py-1.5 text-[12px] text-danger"
-                >
-                  <TriangleAlert className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1">
-                    {dictation.error}
-                    {dictation.partialRecoverable && dictation.partial && (
-                      <span
-                        data-testid="voice-recoverable-partial"
-                        className="mt-0.5 block truncate text-subtle italic"
+            <>
+              {/* avisos acima do campo (pilha do composer — DESIGN §6): alertas sem anel, fora do card */}
+              {!blocked &&
+                (warnings.length > 0 ||
+                  (dictation.notice && !dictation.error) ||
+                  dictation.error ||
+                  voiceNote) && (
+                  <div data-stack-extra className="mb-2 space-y-1.5">
+                    {warnings.length > 0 && (
+                      <div
+                        role="alert"
+                        onClick={(e) => e.stopPropagation()}
+                        className="alert alert-warning items-center py-2 pr-2"
                       >
-                        “{dictation.partial}”
-                      </span>
+                        <TriangleAlert />
+                        <span className="min-w-0 flex-1">
+                          {warnings.join(' · ')}.{' '}
+                          <span className={confirming ? 'text-fg' : 'text-subtle'}>
+                            {confirming
+                              ? 'Confirme para enviar assim mesmo.'
+                              : 'A request pode falhar ou o anexo ser ignorado.'}
+                          </span>
+                        </span>
+                        <Button
+                          size="sm"
+                          variant="warning"
+                          onClick={() => void submit(true)}
+                          disabled={!canSend}
+                        >
+                          Enviar mesmo assim
+                        </Button>
+                      </div>
                     )}
-                  </span>
-                  {dictation.partialRecoverable && (
-                    <button
-                      type="button"
-                      data-testid="voice-insert-partial"
-                      onClick={dictation.insertPartial}
-                      className="shrink-0 rounded-md border border-danger/30 px-2 py-0.5 text-[11.5px] font-medium transition-colors hover:bg-danger/15"
-                    >
-                      Inserir o texto parcial
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    aria-label="Dispensar erro de voz"
-                    onClick={dictation.clearError}
-                    className="shrink-0 rounded-md p-1 transition-colors hover:bg-danger/15"
+                    {dictation.notice && !dictation.error && (
+                      <div
+                        role="status"
+                        data-testid="voice-notice"
+                        onClick={(e) => e.stopPropagation()}
+                        className="alert alert-warning items-center py-2 pr-2"
+                      >
+                        <Info />
+                        <span className="min-w-0 flex-1">{dictation.notice}</span>
+                        <IconButton
+                          size="xs"
+                          label="Dispensar aviso de voz"
+                          onClick={dictation.clearNotice}
+                        >
+                          <X />
+                        </IconButton>
+                      </div>
+                    )}
+                    {dictation.error && (
+                      <div
+                        role="alert"
+                        data-testid="voice-error"
+                        onClick={(e) => e.stopPropagation()}
+                        className="alert alert-danger items-center py-2 pr-2"
+                      >
+                        <TriangleAlert />
+                        <span className="min-w-0 flex-1">
+                          {dictation.error}
+                          {dictation.partialRecoverable && dictation.partial && (
+                            <span
+                              data-testid="voice-recoverable-partial"
+                              className="mt-0.5 block truncate text-subtle italic"
+                            >
+                              “{dictation.partial}”
+                            </span>
+                          )}
+                        </span>
+                        {dictation.partialRecoverable && (
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            data-testid="voice-insert-partial"
+                            onClick={dictation.insertPartial}
+                          >
+                            Inserir o texto parcial
+                          </Button>
+                        )}
+                        <IconButton
+                          size="xs"
+                          label="Dispensar erro de voz"
+                          onClick={dictation.clearError}
+                        >
+                          <X />
+                        </IconButton>
+                      </div>
+                    )}
+                    {voiceNote && (
+                      <div
+                        role="status"
+                        data-testid="voice-send-note"
+                        onClick={(e) => e.stopPropagation()}
+                        className="alert alert-warning items-center py-2 pr-2"
+                      >
+                        <Info />
+                        <span className="min-w-0 flex-1">{voiceNote}</span>
+                        <IconButton
+                          size="xs"
+                          label="Dispensar aviso do ditado"
+                          onClick={() => setVoiceNote(null)}
+                        >
+                          <X />
+                        </IconButton>
+                      </div>
+                    )}
+                  </div>
+                )}
+              <div
+                ref={cardRef}
+                data-testid="composer-card"
+                data-voice={voiceActive ? dictation.state : undefined}
+                className={cn(
+                  'composer-card group relative rounded-card border bg-surface',
+                  // pergunta / formulário do conector / falha de conexão no lugar do campo: card sem
+                  // anel (DESIGN §6 "Pergunta do agente"); campo de texto: borda forte, foco `subtle`
+                  blocked ? 'border-transparent' : 'border-border-strong focus-within:border-subtle'
+                )}
+                onClick={() => (voiceActive ? draftRef.current : ref.current)?.focus()}
+                onKeyDown={(e) => {
+                  // Esc com o foco no composer cancela o ditado em andamento (descarta)
+                  if (voiceActive && e.key === 'Escape') {
+                    e.preventDefault()
+                    cancelDictation()
+                  }
+                }}
+              >
+                {/* leitor de tela: "Ouvindo" / "Transcrição pronta" / "Ditado cancelado" */}
+                <span role="status" aria-live="polite" data-testid="voice-live" className="sr-only">
+                  {voiceActive
+                    ? gpuText
+                      ? gpuText
+                      : dictation.state === 'recording'
+                        ? 'Ouvindo'
+                        : dictation.state === 'stopping'
+                          ? 'Finalizando a transcrição'
+                          : ''
+                    : announce}
+                </span>
+                {question && <QuestionForm key={question.id} request={question} />}
+                {!question && elicit && <McpElicitForm key={elicit.id} request={elicit} />}
+                {!question && !elicit && retry && <RetryForm key={retry.id} request={retry} />}
+                {!blocked && (pending.length > 0 || pendingSkills.length > 0) && (
+                  <div
+                    className="flex flex-wrap gap-2 px-2.5 pt-2.5"
+                    onClick={(e) => e.stopPropagation()}
                   >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              )}
-              {!blocked && voiceNote && (
-                <div
-                  role="status"
-                  data-testid="voice-send-note"
-                  onClick={(e) => e.stopPropagation()}
-                  className="mx-3 mt-2 flex items-center gap-2 rounded-lg border border-warning/25 bg-warning/[0.06] px-2.5 py-1.5 text-[12px] text-warning"
-                >
-                  <Info className="size-3.5 shrink-0" />
-                  <span className="min-w-0 flex-1">{voiceNote}</span>
-                  <button
-                    type="button"
-                    aria-label="Dispensar aviso do ditado"
-                    onClick={() => setVoiceNote(null)}
-                    className="shrink-0 rounded-md p-1 transition-colors hover:bg-warning/15"
-                  >
-                    <X className="size-3.5" />
-                  </button>
-                </div>
-              )}
-              {voiceActive && (
-                // durante o ditado: digitado + ditado (translúcido) no mesmo campo, somente leitura
-                <DictationDraft
-                  ref={draftRef}
-                  text={text}
-                  anchor={draftAnchor}
-                  partial={dictation.partial}
-                  state={dictation.state}
-                  // sem parcial ainda: "Preparando a GPU…" antes do "Ouvindo…"
-                  gpuText={dictation.state === 'stopping' ? null : gpuText}
-                  onKeyDown={(e) => {
-                    // Enter conclui e envia (como o botão de enviar); Shift+Enter não faz nada
-                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
-                      e.preventDefault()
-                      if (canSendVoice) finishAndSend()
-                    }
-                  }}
-                />
-              )}
-              {!blocked && <MentionPopup m={mentions} />}
-              {!blocked && (
-                <div className={cn('relative', voiceActive && 'hidden')}>
-                  <AutoTextarea
-                    ref={ref}
-                    value={text}
-                    minRows={1}
-                    maxRows={14}
-                    placeholder={
-                      busy
-                        ? 'Enviar para a fila…'
-                        : session.depth > 0
-                          ? 'Mensagem ao subagente…'
-                          : 'Mensagem…'
-                    }
-                    onChange={(e) => {
-                      setText(e.target.value)
-                      mentions.track(e.target)
-                    }}
-                    onSelect={(e) => mentions.track(e.currentTarget)}
-                    onBlur={() => mentions.track(null)}
-                    onPaste={(e) => {
-                      const files = [...e.clipboardData.files]
-                      if (!files.length) return
-                      e.preventDefault()
-                      void addFiles(session.id, files.map(pastedName))
-                    }}
+                    {pendingSkills.map((n) => (
+                      <SkillChip
+                        key={`skill:${n}`}
+                        name={n}
+                        onRemove={() =>
+                          setPendingSkills(
+                            session.id,
+                            pendingSkills.filter((x) => x !== n)
+                          )
+                        }
+                      />
+                    ))}
+                    {pending.map((a) => (
+                      <ComposerAttachmentChip
+                        key={a.id}
+                        item={a}
+                        support={a.info ? supportOf(a.info) : undefined}
+                        onRemove={() => removeAttachment(session.id, a.id)}
+                      />
+                    ))}
+                  </div>
+                )}
+                {voiceActive && (
+                  // durante o ditado: digitado + ditado (translúcido) no mesmo campo, somente leitura
+                  <DictationDraft
+                    ref={draftRef}
+                    text={text}
+                    anchor={draftAnchor}
+                    partial={dictation.partial}
+                    state={dictation.state}
+                    // sem parcial ainda: "Preparando a GPU…" antes do "Ouvindo…"
+                    gpuText={dictation.state === 'stopping' ? null : gpuText}
                     onKeyDown={(e) => {
-                      // popup do `@` aberto: ↑/↓, Tab/Enter (aceitar) e Esc são dele
-                      if (mentions.onKeyDown(e)) return
+                      // Enter conclui e envia (como o botão de enviar); Shift+Enter não faz nada
                       if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
                         e.preventDefault()
-                        void submit()
+                        if (canSendVoice) finishAndSend()
                       }
                     }}
-                    // durante o ditado o espelho toma o lugar (o valor fica intocado até o desfecho)
-                    readOnly={voiceActive}
-                    aria-hidden={voiceActive || undefined}
-                    aria-autocomplete="list"
-                    aria-expanded={mentions.open}
-                    className="relative block w-full bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-6 outline-none"
                   />
-                  {/* chips das menções, por cima do texto cru (depois da textarea = pintado acima) */}
-                  {!voiceActive && (
-                    <MentionHighlight
-                      text={text}
-                      textarea={ref}
-                      known={mentions.known}
-                      selection={mentions.selection}
-                      className="px-4 pt-3.5 pb-1 text-[14px] leading-6"
-                    />
-                  )}
-                </div>
-              )}
-              <BarLevelsContext.Provider value={barLevels}>
-                <div
-                  ref={barRef}
-                  data-testid="composer-toolbar"
-                  data-mode={voiceActive ? 'dictation' : 'normal'}
-                  data-bar-clip
-                  className="flex items-center gap-2 overflow-x-clip px-2.5 pb-2.5"
-                >
-                  {voiceActive ? (
-                    // ditado: [ mic | waveform | … | (parar agente) | [ × | ✓ ] | enviar ]
-                    <>
-                      <span
-                        role="img"
-                        data-testid="voice-recording"
-                        data-state={dictation.state}
-                        data-has-text={hasSpoken ? 'true' : 'false'}
-                        aria-label={
-                          gpuText
-                            ? 'Preparando a GPU para o ditado'
-                            : hasSpoken
-                              ? 'Ditando — transcrevendo'
-                              : 'Ditando — ouvindo'
+                )}
+                {!blocked && <MentionPopup m={mentions} />}
+                {!blocked && (
+                  <div className={cn('relative', voiceActive && 'hidden')}>
+                    <AutoTextarea
+                      ref={ref}
+                      value={text}
+                      minRows={1}
+                      maxRows={14}
+                      placeholder={
+                        busy
+                          ? 'Enviar para a fila…'
+                          : session.depth > 0
+                            ? 'Mensagem ao subagente…'
+                            : 'Mensagem…'
+                      }
+                      onChange={(e) => {
+                        setText(e.target.value)
+                        mentions.track(e.target)
+                      }}
+                      onSelect={(e) => mentions.track(e.currentTarget)}
+                      onBlur={() => mentions.track(null)}
+                      onPaste={(e) => {
+                        const files = [...e.clipboardData.files]
+                        if (!files.length) return
+                        e.preventDefault()
+                        void addFiles(session.id, files.map(pastedName))
+                      }}
+                      onKeyDown={(e) => {
+                        // popup do `@` aberto: ↑/↓, Tab/Enter (aceitar) e Esc são dele
+                        if (mentions.onKeyDown(e)) return
+                        if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                          e.preventDefault()
+                          void submit()
                         }
-                        className={cn(
-                          'flex size-7 shrink-0 items-center justify-center',
-                          hasSpoken ? 'text-accent-strong' : 'text-subtle'
-                        )}
-                      >
-                        {gpuText && !hasSpoken ? (
-                          <Spinner className="size-3.5" />
-                        ) : (
-                          <Mic
-                            className={cn(
-                              'size-4',
-                              dictation.state === 'recording' && 'animate-pulse-soft'
-                            )}
-                          />
-                        )}
-                      </span>
-                      <Waveform
-                        level={dictation.level}
-                        recording={dictation.state === 'recording'}
-                        simulate={import.meta.env.VITE_CLEAR_MOCK === '1'}
-                        className="h-5 w-20 min-w-6 shrink"
+                      }}
+                      // durante o ditado o espelho toma o lugar (o valor fica intocado até o desfecho)
+                      readOnly={voiceActive}
+                      aria-hidden={voiceActive || undefined}
+                      aria-autocomplete="list"
+                      aria-expanded={mentions.open}
+                      className="relative block w-full bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-6 outline-none"
+                    />
+                    {/* chips das menções, por cima do texto cru (depois da textarea = pintado acima) */}
+                    {!voiceActive && (
+                      <MentionHighlight
+                        text={text}
+                        textarea={ref}
+                        known={mentions.known}
+                        selection={mentions.selection}
+                        className="px-4 pt-3.5 pb-1 text-[14px] leading-6"
                       />
-                      <div data-bar-spacer className="min-w-0 flex-1" />
-                      <div className="flex shrink-0 items-center gap-1">
-                        {busy && (
-                          <Tip label="Parar o agente">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                void run(() => api.agent.stop(session.id), 'Falha ao parar')
-                              }}
-                              className="mr-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl border border-border-strong bg-elevated text-fg transition-colors hover:bg-hover"
-                              aria-label="Parar o agente"
-                              data-testid="agent-stop-button"
-                            >
-                              <Square className="size-3" fill="currentColor" />
-                            </button>
-                          </Tip>
-                        )}
-                        <div
-                          role="group"
-                          aria-label="Ditado"
-                          data-testid="voice-dictation-actions"
-                          className="flex h-8 shrink-0 items-stretch divide-x divide-border overflow-hidden rounded-xl border border-border bg-elevated/40"
+                    )}
+                  </div>
+                )}
+                <BarLevelsContext.Provider value={barLevels}>
+                  <div
+                    ref={barRef}
+                    data-testid="composer-toolbar"
+                    data-mode={voiceActive ? 'dictation' : 'normal'}
+                    data-bar-clip
+                    className="flex items-center gap-1.5 overflow-x-clip px-2.5 pb-2.5"
+                  >
+                    {voiceActive ? (
+                      // ditado: [ mic | waveform | … | (parar agente) | [ × | ✓ ] | enviar ]
+                      <>
+                        <span
+                          role="img"
+                          data-testid="voice-recording"
+                          data-state={dictation.state}
+                          data-has-text={hasSpoken ? 'true' : 'false'}
+                          aria-label={
+                            gpuText
+                              ? 'Preparando a GPU para o ditado'
+                              : hasSpoken
+                                ? 'Ditando — transcrevendo'
+                                : 'Ditando — ouvindo'
+                          }
+                          className={cn(
+                            'flex size-7 shrink-0 items-center justify-center',
+                            hasSpoken ? 'text-accent-strong' : 'text-subtle'
+                          )}
                         >
-                          <Tip label="Cancelar — descarta o que foi ditado" shortcut="Esc">
-                            <button
-                              type="button"
-                              data-testid="voice-cancel-button"
-                              aria-label="Cancelar ditado"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                cancelDictation()
-                              }}
-                              className="flex w-8 items-center justify-center text-subtle transition-colors hover:bg-hover hover:text-fg focus-visible:bg-hover focus-visible:outline-none"
+                          {gpuText && !hasSpoken ? (
+                            <Spinner className="size-3.5" />
+                          ) : (
+                            <Mic
+                              className={cn(
+                                'size-4',
+                                dictation.state === 'recording' && 'animate-pulse-soft'
+                              )}
+                            />
+                          )}
+                        </span>
+                        <Waveform
+                          level={dictation.level}
+                          recording={dictation.state === 'recording'}
+                          simulate={import.meta.env.VITE_CLEAR_MOCK === '1'}
+                          className="h-5 w-20 min-w-6 shrink"
+                        />
+                        <div data-bar-spacer className="min-w-0 flex-1" />
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {busy && (
+                            <Tip label="Parar o agente">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void run(() => api.agent.stop(session.id), 'Falha ao parar')
+                                }}
+                                className="press flex size-7 shrink-0 items-center justify-center rounded-full bg-action text-on-action action-hover"
+                                aria-label="Parar o agente"
+                                data-testid="agent-stop-button"
+                              >
+                                <Square className="size-3" fill="currentColor" />
+                              </button>
+                            </Tip>
+                          )}
+                          <div
+                            role="group"
+                            aria-label="Ditado"
+                            data-testid="voice-dictation-actions"
+                            className="flex shrink-0 items-center gap-1.5"
+                          >
+                            <Tip label="Cancelar — descarta o que foi ditado" shortcut="Esc">
+                              <button
+                                type="button"
+                                data-testid="voice-cancel-button"
+                                aria-label="Cancelar ditado"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  cancelDictation()
+                                }}
+                                className="press flex size-7 items-center justify-center rounded-full bg-hover text-subtle hover:bg-active hover:text-fg focus-visible:bg-active focus-visible:outline-none"
+                              >
+                                <X className="size-4" />
+                              </button>
+                            </Tip>
+                            <Tip
+                              label={
+                                dictation.state === 'stopping'
+                                  ? 'Finalizando a transcrição…'
+                                  : 'Concluir — o texto ditado entra no campo'
+                              }
                             >
-                              <X className="size-4" />
-                            </button>
-                          </Tip>
+                              <button
+                                type="button"
+                                data-testid="voice-finish-button"
+                                data-state={dictation.state}
+                                aria-label={
+                                  dictation.state === 'stopping'
+                                    ? 'Finalizando a transcrição'
+                                    : 'Concluir transcrição'
+                                }
+                                disabled={dictation.state !== 'recording'}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  finishDictation()
+                                }}
+                                className="press flex size-7 items-center justify-center rounded-full bg-accent-soft text-accent-strong hover:bg-active focus-visible:bg-active focus-visible:outline-none disabled:bg-hover disabled:text-faint"
+                              >
+                                {dictation.state === 'stopping' ? (
+                                  <Spinner className="size-3.5" />
+                                ) : (
+                                  <Check className="size-4" strokeWidth={2.25} />
+                                )}
+                              </button>
+                            </Tip>
+                          </div>
                           <Tip
                             label={
-                              dictation.state === 'stopping'
-                                ? 'Finalizando a transcrição…'
-                                : 'Concluir — o texto ditado entra no campo'
+                              sendWaiting
+                                ? 'Concluindo a transcrição para enviar…'
+                                : busy
+                                  ? 'Concluir a transcrição e adicionar à fila'
+                                  : 'Concluir a transcrição e enviar'
                             }
+                            shortcut="Enter"
                           >
                             <button
                               type="button"
-                              data-testid="voice-finish-button"
-                              data-state={dictation.state}
-                              aria-label={
-                                dictation.state === 'stopping'
-                                  ? 'Finalizando a transcrição'
-                                  : 'Concluir transcrição'
-                              }
-                              disabled={dictation.state !== 'recording'}
+                              data-testid="composer-send"
+                              data-waiting={sendWaiting ? 'true' : undefined}
+                              disabled={!canSendVoice}
                               onClick={(e) => {
                                 e.stopPropagation()
-                                finishDictation()
+                                finishAndSend()
                               }}
-                              className="flex w-8 items-center justify-center text-accent-strong transition-colors hover:bg-accent/15 focus-visible:bg-accent/15 focus-visible:outline-none disabled:text-faint disabled:hover:bg-transparent"
+                              className="press flex size-7 shrink-0 items-center justify-center rounded-full bg-action text-on-action action-hover disabled:bg-hover disabled:text-faint"
+                              aria-label={
+                                busy ? 'Concluir e adicionar à fila' : 'Concluir e enviar'
+                              }
                             >
-                              {dictation.state === 'stopping' ? (
+                              {sendWaiting ? (
                                 <Spinner className="size-3.5" />
                               ) : (
-                                <Check className="size-4" strokeWidth={2.25} />
+                                <ArrowUp className="size-4" strokeWidth={2.25} />
                               )}
                             </button>
                           </Tip>
                         </div>
-                        <Tip
-                          label={
-                            sendWaiting
-                              ? 'Concluindo a transcrição para enviar…'
-                              : busy
-                                ? 'Concluir a transcrição e adicionar à fila'
-                                : 'Concluir a transcrição e enviar'
-                          }
-                          shortcut="Enter"
-                        >
-                          <button
-                            type="button"
-                            data-testid="composer-send"
-                            data-waiting={sendWaiting ? 'true' : undefined}
-                            disabled={!canSendVoice}
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              finishAndSend()
-                            }}
-                            className="ml-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] transition-[background-color,opacity] hover:bg-[#9a70f8] disabled:bg-active disabled:text-faint disabled:shadow-none"
-                            aria-label={busy ? 'Concluir e adicionar à fila' : 'Concluir e enviar'}
-                          >
-                            {sendWaiting ? (
-                              <Spinner className="size-3.5" />
-                            ) : (
-                              <ArrowUp className="size-4" strokeWidth={2.25} />
-                            )}
-                          </button>
-                        </Tip>
-                      </div>
-                    </>
-                  ) : (
-                    // normal: [ clip | skills | host | </> · estado | … | modelo ◯ | gasto ◎ |
-                    //           [ telefone | mic | ˅ ] | (parar) | enviar ]
-                    // (◯ contexto logo depois do modelo; ◎ cota da assinatura depois do gasto)
-                    <>
-                      {!blocked && (
-                        <Tip label={attachTip}>
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation()
-                              void pickFiles(session.id)
-                            }}
-                            className="flex size-7 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-hover hover:text-fg"
-                            aria-label="Anexar arquivos"
-                          >
-                            <Paperclip className="size-4" />
-                          </button>
-                        </Tip>
-                      )}
-                      {!blocked && chat && <SkillPickerButton chat={chat} sessionId={session.id} />}
-                      {chat && <ComposerHost chat={chat} />}
-                      <span className="flex shrink-0 items-center gap-1.5 text-[11px] whitespace-nowrap text-faint">
-                        <ComposerApiInfo running={busy} />
-                        {busy ? (
-                          <ComposerStatus
-                            text={
-                              question || elicit || session.status === 'awaiting_input'
-                                ? 'Aguardando sua resposta'
-                                : retry || session.status === 'awaiting_retry'
-                                  ? 'Aguardando sua decisão (falha de conexão)'
-                                  : session.status === 'awaiting_approval'
-                                    ? 'Aguardando aprovação'
-                                    : session.status === 'waiting'
-                                      ? 'Aguardando subagentes'
-                                      : compaction?.state === 'running'
-                                        ? 'Compactando conversa…'
-                                        : 'Trabalhando…'
-                            }
-                          />
-                        ) : mention ? null : (
-                          <ComposerHint />
-                        )}
-                        {mention && mentionShown && (
-                          <ComposerFileChip
-                            chatId={session.chatId}
-                            name={mention.name}
-                            shown={mentionShown}
-                          />
-                        )}
-                      </span>
-                      <div data-bar-spacer className="min-w-0 flex-1" />
-                      <div className="flex shrink-0 items-center gap-1">
-                        {chat && (
-                          <ModelPill
-                            providerId={sessionProviderId(
-                              chat.config,
-                              session.depth > 0 ? session : null
-                            )}
-                            model={session.depth > 0 ? session.model : chat.config.model}
-                            chat={chat}
-                            sub={session.depth > 0}
-                          />
-                        )}
-                        {chat && <ContextMeter chat={chat} session={session} className="-ml-1" />}
-                        {chat && <SpendButton chat={chat} />}
-                        {chat && (
-                          <QuotaChip
-                            providerId={sessionProviderId(
-                              chat.config,
-                              session.depth > 0 ? session : null
-                            )}
-                          />
-                        )}
+                      </>
+                    ) : (
+                      // normal: [ clip | skills | host | </> · estado | … | modelo ◯ | gasto ◎ |
+                      //           [ telefone | mic | ˅ ] | (parar) | enviar ]
+                      // (◯ contexto logo depois do modelo; ◎ cota da assinatura depois do gasto)
+                      <>
                         {!blocked && (
-                          <span className="ml-1 flex shrink-0 empty:hidden">
-                            <VoiceGroup
-                              dictation={dictation}
-                              session={session}
-                              dictationOff={
-                                callActive
-                                  ? 'Ditado indisponível durante a chamada de voz'
-                                  : dictationUnavailable
-                              }
-                              dictationNote={voiceFallbackNote('stt', voiceRes?.stt)}
-                              voiceState={
-                                voiceRes?.stt
-                                  ? voiceRes.stt.available
-                                    ? voiceRes.stt.fallback
-                                      ? 'fallback'
-                                      : null
-                                    : voiceRes.stt.unconfigured
-                                      ? 'unconfigured'
-                                      : 'unavailable'
-                                  : null
+                          <Tip label={attachTip}>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation()
+                                void pickFiles(session.id)
+                              }}
+                              className="press flex size-7 shrink-0 items-center justify-center rounded-full bg-hover text-subtle hover:bg-active hover:text-fg"
+                              aria-label="Anexar arquivos"
+                            >
+                              <Paperclip className="size-4" />
+                            </button>
+                          </Tip>
+                        )}
+                        {!blocked && chat && (
+                          <SkillPickerButton chat={chat} sessionId={session.id} />
+                        )}
+                        {chat && <ComposerHost chat={chat} />}
+                        <span className="flex shrink-0 items-center gap-1.5 text-[12px] whitespace-nowrap text-faint">
+                          <ComposerApiInfo running={busy} />
+                          {busy ? (
+                            <ComposerStatus
+                              text={
+                                question || elicit || session.status === 'awaiting_input'
+                                  ? 'Aguardando sua resposta'
+                                  : retry || session.status === 'awaiting_retry'
+                                    ? 'Aguardando sua decisão (falha de conexão)'
+                                    : session.status === 'awaiting_approval'
+                                      ? 'Aguardando aprovação'
+                                      : session.status === 'waiting'
+                                        ? 'Aguardando subagentes'
+                                        : compaction?.state === 'running'
+                                          ? 'Compactando conversa…'
+                                          : 'Trabalhando…'
                               }
                             />
-                          </span>
-                        )}
-                        {busy && (
-                          <Tip label="Parar">
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                void run(() => api.agent.stop(session.id), 'Falha ao parar')
-                              }}
-                              className="ml-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl border border-border-strong bg-elevated text-fg transition-colors hover:bg-hover"
-                              aria-label="Parar"
-                              data-testid="agent-stop-button"
-                            >
-                              <Square className="size-3" fill="currentColor" />
-                            </button>
-                          </Tip>
-                        )}
-                        {!blocked && (
-                          <Tip label={busy ? 'Adicionar à fila' : 'Enviar'} shortcut="Enter">
-                            <button
-                              type="button"
-                              data-testid="composer-send"
-                              disabled={!canSend}
-                              onClick={(e) => {
-                                e.stopPropagation()
-                                void submit()
-                              }}
-                              className="ml-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl bg-accent text-white shadow-[inset_0_1px_0_rgb(255_255_255/0.18)] transition-[background-color,opacity] hover:bg-[#9a70f8] disabled:bg-active disabled:text-faint disabled:shadow-none"
-                              aria-label="Enviar"
-                            >
-                              <ArrowUp className="size-4" strokeWidth={2.25} />
-                            </button>
-                          </Tip>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
-              </BarLevelsContext.Provider>
-            </div>
+                          ) : mention ? null : (
+                            <ComposerHint />
+                          )}
+                          {mention && mentionShown && (
+                            <ComposerFileChip
+                              chatId={session.chatId}
+                              name={mention.name}
+                              shown={mentionShown}
+                            />
+                          )}
+                        </span>
+                        <div data-bar-spacer className="min-w-0 flex-1" />
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {chat && (
+                            <ModelPill
+                              providerId={sessionProviderId(
+                                chat.config,
+                                session.depth > 0 ? session : null
+                              )}
+                              model={session.depth > 0 ? session.model : chat.config.model}
+                              chat={chat}
+                              sub={session.depth > 0}
+                            />
+                          )}
+                          {chat && <ContextMeter chat={chat} session={session} className="-ml-1" />}
+                          {chat && <SpendButton chat={chat} />}
+                          {chat && (
+                            <QuotaChip
+                              providerId={sessionProviderId(
+                                chat.config,
+                                session.depth > 0 ? session : null
+                              )}
+                            />
+                          )}
+                          {!blocked && (
+                            <span className="flex shrink-0 empty:hidden">
+                              <VoiceGroup
+                                dictation={dictation}
+                                session={session}
+                                dictationOff={
+                                  callActive
+                                    ? 'Ditado indisponível durante a chamada de voz'
+                                    : dictationUnavailable
+                                }
+                                dictationNote={voiceFallbackNote('stt', voiceRes?.stt)}
+                                voiceState={
+                                  voiceRes?.stt
+                                    ? voiceRes.stt.available
+                                      ? voiceRes.stt.fallback
+                                        ? 'fallback'
+                                        : null
+                                      : voiceRes.stt.unconfigured
+                                        ? 'unconfigured'
+                                        : 'unavailable'
+                                    : null
+                                }
+                              />
+                            </span>
+                          )}
+                          {busy && (
+                            <Tip label="Parar">
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void run(() => api.agent.stop(session.id), 'Falha ao parar')
+                                }}
+                                className="press flex size-7 shrink-0 items-center justify-center rounded-full bg-action text-on-action action-hover"
+                                aria-label="Parar"
+                                data-testid="agent-stop-button"
+                              >
+                                <Square className="size-3" fill="currentColor" />
+                              </button>
+                            </Tip>
+                          )}
+                          {!blocked && (
+                            <Tip label={busy ? 'Adicionar à fila' : 'Enviar'} shortcut="Enter">
+                              <button
+                                type="button"
+                                data-testid="composer-send"
+                                disabled={!canSend}
+                                onClick={(e) => {
+                                  e.stopPropagation()
+                                  void submit()
+                                }}
+                                className="press flex size-7 shrink-0 items-center justify-center rounded-full bg-action text-on-action action-hover disabled:bg-hover disabled:text-faint"
+                                aria-label="Enviar"
+                              >
+                                <ArrowUp className="size-4" strokeWidth={2.25} />
+                              </button>
+                            </Tip>
+                          )}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                </BarLevelsContext.Provider>
+              </div>
+            </>
           )}
         </div>
       </div>

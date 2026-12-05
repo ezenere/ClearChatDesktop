@@ -76,20 +76,21 @@ function useText(resource: ViewerResource): { text: ViewerText | null; error: st
 
 function TruncatedNote({ size, onOpen }: { size: number; onOpen?: () => void }): React.JSX.Element {
   return (
-    <div
-      data-testid="viewer-truncated"
-      className="sticky top-0 z-[1] flex items-center gap-2 border-b border-warning/20 bg-[#1a1610] px-4 py-2 text-[11.5px] text-warning/90"
-    >
-      <CircleAlert className="size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1">
-        Arquivo grande ({formatBytes(size)}): mostrando só os primeiros{' '}
-        {formatBytes(VIEWER_LIMITS.textMaxBytes)}.
-      </span>
-      {onOpen && (
-        <Button size="sm" variant="ghost" onClick={onOpen}>
-          Abrir no app
-        </Button>
-      )}
+    // alerta (DESIGN §5 `.alert`) com margem dentro do corpo, sem faixa nem borda; gruda no topo
+    // com um respiro opaco da folha por trás (o texto rola por baixo)
+    <div data-testid="viewer-truncated" className="sticky top-0 z-[1] bg-bg px-3 pt-3 pb-1">
+      <div className="alert alert-warning items-center py-2 pr-2">
+        <CircleAlert />
+        <span className="min-w-0 flex-1">
+          Arquivo grande ({formatBytes(size)}): mostrando só os primeiros{' '}
+          {formatBytes(VIEWER_LIMITS.textMaxBytes)}.
+        </span>
+        {onOpen && (
+          <Button size="sm" variant="ghost" onClick={onOpen}>
+            Abrir no app
+          </Button>
+        )}
+      </div>
     </div>
   )
 }
@@ -185,7 +186,7 @@ function TextKinds({
         ) : (
           <pre
             data-testid="viewer-text"
-            className="px-4 py-3 font-mono text-[12.5px] leading-[1.6] whitespace-pre-wrap text-fg/85"
+            className="px-4 py-3 font-mono text-[12.5px] leading-[1.6] whitespace-pre-wrap text-fg"
           >
             {text.content}
           </pre>
@@ -233,7 +234,8 @@ function ImageView({
       ref={box}
       data-testid="viewer-image-box"
       className={cn(
-        'h-full w-full overflow-auto bg-[repeating-conic-gradient(#15151b_0_25%,#101015_0_50%)] bg-[length:20px_20px]',
+        // xadrez de transparência: o tom do texto em baixa opacidade sobre a folha (serve aos dois esquemas)
+        'h-full w-full overflow-auto bg-[repeating-conic-gradient(var(--color-hover)_0_25%,transparent_0_50%)] bg-[length:20px_20px]',
         zoom != null && 'cursor-grab touch-none active:cursor-grabbing'
       )}
       onWheel={(e) => {
@@ -309,7 +311,8 @@ function HtmlView({
   scripts: boolean
 }): React.JSX.Element {
   return (
-    <div className="h-full w-full overflow-hidden bg-white">
+    // a página é desenhada como num navegador: tela clara mesmo no tema escuro
+    <div className="h-full w-full overflow-hidden bg-[color:Canvas] [color-scheme:light]">
       <iframe
         key={scripts ? 'js' : 'nojs'}
         data-testid="viewer-html"
@@ -345,7 +348,7 @@ function PdfView({
       data-testid="viewer-pdf"
       title={name}
       src={url + frag}
-      className="h-full w-full border-0 bg-[#525659]"
+      className="h-full w-full border-0 bg-surface"
     />
   )
 }
@@ -359,7 +362,7 @@ function Loading({
   progress?: number
 }): React.JSX.Element {
   return (
-    <div className="flex h-full flex-col items-center justify-center gap-2.5 text-xs text-subtle">
+    <div className="flex h-full flex-col items-center justify-center gap-2.5 text-[13px] text-subtle">
       <div className="flex items-center gap-2">
         <Spinner /> {label}
       </div>
@@ -371,7 +374,7 @@ function Loading({
           aria-valuemax={100}
           aria-valuenow={Math.round(progress * 100)}
           data-testid="viewer-progress"
-          className="h-1 w-48 overflow-hidden rounded-full bg-border/70"
+          className="h-1 w-48 overflow-hidden rounded-full bg-hover"
         >
           <div
             className="h-full rounded-full bg-accent transition-[width] duration-150"
@@ -399,9 +402,11 @@ function Problem({
       data-testid="viewer-problem"
       className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center"
     >
-      <Icon className="size-6 text-subtle" />
-      <div className="text-[13px] font-medium text-fg/90">{title}</div>
-      {text && <div className="max-w-[340px] text-xs break-words text-subtle">{text}</div>}
+      <span className="icon-tile" data-size="lg">
+        <Icon />
+      </span>
+      <div className="mt-1 text-[14px] font-medium text-fg">{title}</div>
+      {text && <div className="max-w-[340px] text-[13px] break-words text-subtle">{text}</div>}
       {children && <div className="mt-2 flex flex-wrap justify-center gap-2">{children}</div>}
     </div>
   )
@@ -436,27 +441,28 @@ function Unsupported({
       data-testid="viewer-unsupported"
       className="flex h-full flex-col items-center justify-center gap-3 px-6 text-center"
     >
-      <span className="flex size-14 items-center justify-center rounded-2xl border border-border bg-elevated">
+      <span className="flex size-14 items-center justify-center rounded-card bg-surface">
         <Icon className={cn('size-7', tone)} />
       </span>
       <div className="max-w-full">
-        <div className="truncate text-[14px] font-medium text-fg/95">{name}</div>
-        <div className="mt-0.5 text-xs text-subtle">
+        <div className="truncate text-[14px] font-medium text-fg">{name}</div>
+        <div className="mt-0.5 text-[12px] text-faint tabular-nums">
           {typeLabel} · {formatBytes(size)}
         </div>
-        <div data-testid="viewer-unsupported-reason" className="mt-2 text-xs text-faint">
+        <div data-testid="viewer-unsupported-reason" className="mt-2 text-[13px] text-subtle">
           {reason}
         </div>
         {note && (
           <div
             data-testid="viewer-exec-note"
-            className="mt-2 flex items-center justify-center gap-1 text-xs text-warning/85"
+            className="mt-2 flex items-center justify-center gap-1.5 text-[13px] text-warning"
           >
             <ShieldAlert className="size-3.5 shrink-0" /> {note}
           </div>
         )}
       </div>
-      <div className="mt-1 flex flex-col gap-2">
+      {/* ações empilhadas na mesma largura (o primário por último) */}
+      <div className="mt-1 flex w-full max-w-[280px] flex-col gap-2 [&>button]:w-full">
         {onFolder && (
           <Button icon={<FolderOpen className="size-3.5" />} onClick={onFolder}>
             Mostrar local do arquivo no explorador
@@ -504,7 +510,7 @@ function VideoView({
   return (
     <div
       data-testid="viewer-video-box"
-      className="flex h-full w-full items-center justify-center bg-black"
+      className="flex h-full w-full items-center justify-center bg-frame"
     >
       <video
         data-testid="viewer-video"
@@ -524,7 +530,7 @@ function CopyPath({ path }: { path: string }): React.JSX.Element {
   return (
     <IconButton
       label={done ? 'Copiado' : 'Copiar caminho'}
-      size="xs"
+      size="sm"
       onClick={() =>
         void navigator.clipboard.writeText(path).then(() => {
           setDone(true)
@@ -693,7 +699,7 @@ export function FileViewerPane({
             result.reason === 'error' && source.id === 'remote' && result.message ? (
               <>
                 {result.message}
-                <span className="mt-1 block font-mono text-[11px] text-faint">{file.path}</span>
+                <span className="mt-1 block font-mono text-[12px] text-faint">{file.path}</span>
               </>
             ) : (
               file.path
@@ -777,7 +783,7 @@ export function FileViewerPane({
         })
       }
       style={{ width: shown }}
-      className="relative flex shrink-0 animate-fade-in flex-col border-l border-border bg-surface"
+      className="panel-in relative flex shrink-0 flex-col border-l border-border"
     >
       <Splitter
         width={shown}
@@ -788,39 +794,41 @@ export function FileViewerPane({
         testId="viewer-splitter"
         onChange={setWidth}
       />
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border/70 pr-1.5 pl-3">
-        <Icon className={cn('size-4 shrink-0', tone)} />
+      <div className="flex h-10 shrink-0 items-center gap-1 pr-2 pl-4">
+        <Icon className={cn('mr-1 size-4 shrink-0', tone)} />
         <Tip label={resource?.info.path ?? file.path} side="bottom">
           <span
             data-testid="viewer-name"
-            className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg/95"
+            className="min-w-0 flex-1 truncate text-[14px] font-medium text-fg"
           >
             {file.name}
           </span>
         </Tip>
         {resource && (
-          <span className="shrink-0 text-[10.5px] text-faint tabular-nums">
+          <span className="shrink-0 text-[12px] text-faint tabular-nums">
             {formatBytes(resource.info.size)}
           </span>
         )}
         <CopyPath path={resource?.info.path ?? file.path} />
-        <IconButton label="Recarregar" size="xs" onClick={() => reloadFile(chat.id)}>
+        <IconButton label="Recarregar" size="sm" onClick={() => reloadFile(chat.id)}>
           <RefreshCw />
         </IconButton>
         <IconButton
           label="Fechar painel de arquivo"
           shortcut="Esc"
-          size="xs"
+          size="sm"
           onClick={() => closeFile(chat.id)}
         >
           <X />
         </IconButton>
       </div>
       {resource && (
-        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border/50 px-2">
+        // barra do painel na escala dos cabeçalhos (40 px, ícones de 28); sem divisor — o painel de
+        // arquivos ao lado também não tem
+        <div className="flex h-10 shrink-0 items-center gap-1 pr-2 pl-3">
           {zoomable && (
             <div role="group" aria-label="Zoom" className="flex items-center gap-0.5">
-              <IconButton label="Diminuir zoom" shortcut="Ctrl −" size="xs" onClick={zoomOut}>
+              <IconButton label="Diminuir zoom" shortcut="Ctrl −" size="sm" onClick={zoomOut}>
                 <ZoomOut />
               </IconButton>
               <Tip label={fitKind ? 'Tamanho real (100%)' : 'Restaurar 100%'}>
@@ -828,18 +836,18 @@ export function FileViewerPane({
                   type="button"
                   data-testid="viewer-zoom"
                   onClick={reset}
-                  className="h-6 min-w-12 rounded-md px-1.5 text-[11px] text-muted tabular-nums hover:bg-hover hover:text-fg"
+                  className="h-7 min-w-12 rounded-lg px-1.5 text-[12px] font-medium text-muted tabular-nums hover:bg-hover hover:text-fg"
                 >
                   {pct}
                 </button>
               </Tip>
-              <IconButton label="Aumentar zoom" shortcut="Ctrl +" size="xs" onClick={zoomIn}>
+              <IconButton label="Aumentar zoom" shortcut="Ctrl +" size="sm" onClick={zoomIn}>
                 <ZoomIn />
               </IconButton>
               {fitKind && (
                 <IconButton
                   label="Ajustar ao painel"
-                  size="xs"
+                  size="sm"
                   active={zoom == null}
                   onClick={() => setZoom(null)}
                 >
@@ -849,7 +857,7 @@ export function FileViewerPane({
             </div>
           )}
           {kind === 'html' && source.id === 'local' && (
-            <label className="ml-1 flex items-center gap-1.5 text-[11px] text-subtle">
+            <label className="ml-2 flex items-center gap-2 text-[13px] text-muted">
               <Switch
                 size="sm"
                 checked={scripts}
@@ -863,29 +871,29 @@ export function FileViewerPane({
           {acts.note && kind !== 'binary' && (
             <span
               data-testid="viewer-exec-note"
-              className="mr-1 truncate text-[11px] text-warning/85"
+              className="mr-1 truncate text-[12px] text-warning"
               title={acts.note}
             >
               {acts.note}
             </span>
           )}
           {runFile && (
-            <IconButton label="Executar…" size="xs" onClick={runFile}>
+            <IconButton label="Executar…" size="sm" onClick={runFile}>
               <Play />
             </IconButton>
           )}
           {openExternal && (
-            <IconButton label="Abrir no app" size="xs" onClick={openExternal}>
+            <IconButton label="Abrir no app" size="sm" onClick={openExternal}>
               <ExternalLink />
             </IconButton>
           )}
           {showInFolder && (
-            <IconButton label="Mostrar na pasta" size="xs" onClick={showInFolder}>
+            <IconButton label="Mostrar na pasta" size="sm" onClick={showInFolder}>
               <FolderOpen />
             </IconButton>
           )}
           {saveAs && (
-            <IconButton label="Salvar como…" size="xs" onClick={saveAs}>
+            <IconButton label="Salvar como…" size="sm" onClick={saveAs}>
               <Download />
             </IconButton>
           )}

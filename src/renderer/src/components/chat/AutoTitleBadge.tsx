@@ -31,7 +31,7 @@ export function AutoTitleBadge({ rec }: { rec?: AutoTitleRecord }): React.JSX.El
     >
       <span
         data-testid="auto-title-usage"
-        className="shrink-0 cursor-default text-[11px] whitespace-nowrap text-faint tabular-nums transition-colors select-none group-hover/msg:text-subtle"
+        className="shrink-0 cursor-default text-[12px] whitespace-nowrap text-faint tabular-nums select-none group-hover/msg:text-subtle"
       >
         título {cost ?? (u ? `${formatTokens(u.completionTokens)} out` : 'gerado')}
       </span>

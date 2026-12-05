@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import type { PresetConfig } from '@shared/presets'
 import type { Preset } from '@shared/types'
-import { cn, compactPath } from '../../lib/format'
+import { compactPath } from '../../lib/format'
 import { useStore } from '../../store'
 import { ToggleRow } from '../panel/fields'
 import { Button, Label } from '../ui/controls'
@@ -124,7 +124,7 @@ function SaveForm({
       }}
     >
       {base && (
-        <div className="flex rounded-lg border border-border bg-bg/60 p-0.5" role="radiogroup">
+        <div className="seg seg-stretch" role="radiogroup">
           {(
             [
               ['new', 'Nova persona'],
@@ -137,12 +137,9 @@ function SaveForm({
               role="radio"
               aria-checked={mode === m}
               onClick={() => switchMode(m)}
-              className={cn(
-                'min-w-0 flex-1 truncate rounded-md px-2 py-1.5 text-[12.5px] transition-colors',
-                mode === m ? 'bg-active text-fg shadow-sm' : 'text-subtle hover:text-fg'
-              )}
+              className="seg-item"
             >
-              {label}
+              <span className="truncate">{label}</span>
             </button>
           ))}
         </div>
@@ -156,7 +153,7 @@ function SaveForm({
             aria-label="Escolher ícone"
             aria-expanded={iconsOpen}
             onClick={() => setIconsOpen((o) => !o)}
-            className="rounded-lg transition-opacity hover:opacity-80"
+            className="press rounded-xl outline-none hover:bg-hover focus-visible:ring-[1.5px] focus-visible:ring-subtle"
           >
             <PresetIcon icon={fields.icon} size="lg" />
           </button>
@@ -165,7 +162,7 @@ function SaveForm({
           <Label>Nome</Label>
           <input
             autoFocus
-            className="field h-10"
+            className="field h-9"
             aria-label="Nome da persona"
             placeholder="Ex.: Revisor de código"
             value={fields.name}
@@ -174,7 +171,7 @@ function SaveForm({
         </div>
       </div>
       {iconsOpen && (
-        <div className="animate-fade-in rounded-xl border border-border bg-bg/40 p-2.5">
+        <div className="card animate-fade-in p-2.5">
           <IconPicker value={fields.icon} onChange={(icon) => setFields((f) => ({ ...f, icon }))} />
         </div>
       )}

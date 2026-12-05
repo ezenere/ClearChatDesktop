@@ -41,9 +41,9 @@ export function CollectionIcon({
     <span
       aria-hidden
       className={cn(
-        'inline-flex shrink-0 items-center justify-center rounded-lg border border-border bg-elevated text-muted',
-        size === 'xs' && 'size-5 [&_svg]:size-3',
-        size === 'sm' && 'size-6 [&_svg]:size-3.5',
+        'inline-flex shrink-0 items-center justify-center rounded-lg bg-hover text-subtle',
+        size === 'xs' && 'size-5 rounded-md [&_svg]:size-3',
+        size === 'sm' && 'size-6 rounded-md [&_svg]:size-3.5',
         size === 'md' && 'size-8 [&_svg]:size-4',
         className
       )}

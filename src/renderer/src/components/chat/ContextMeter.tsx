@@ -4,7 +4,7 @@ import type { Chat, Session } from '@shared/types'
 import { cn, formatTokens } from '../../lib/format'
 import { useContextInfo } from '../../lib/useContextInfo'
 import { isBusy, useStore } from '../../store'
-import { Button } from '../ui/controls'
+import { Button, IconButton } from '../ui/controls'
 import { Ring } from '../ui/ProgressRing'
 import { Tip } from '../ui/Tooltip'
 
@@ -36,7 +36,7 @@ export function ContextMeter({
   if (!usage) return null
   const u = usage.usage
   const tip = (
-    <div className="max-w-[300px] space-y-1 py-0.5 text-[11.5px] leading-relaxed">
+    <div className="max-w-[300px] space-y-1 py-0.5 text-[12px] leading-relaxed">
       <div className="font-medium text-fg">
         Contexto {usage.estimated ? '(estimativa pós-compactação)' : 'em uso'}
         {window ? ` · ${Math.round((pct ?? 0) * 100)}% da janela` : ''}
@@ -46,7 +46,7 @@ export function ContextMeter({
         {u ? ` = ${fmtInt(u.promptTokens)} entrada + ${fmtInt(u.completionTokens)} resposta` : ''}
       </div>
       {u?.cachedTokens ? (
-        <div className="text-success/80">{fmtInt(u.cachedTokens)} lidos do cache</div>
+        <div className="text-muted">{fmtInt(u.cachedTokens)} lidos do cache</div>
       ) : null}
       <div className="text-muted">
         {window
@@ -85,7 +85,7 @@ export function ContextMeter({
           focusConfig(window ? 'contexto' : 'contexto-janela')
         }}
         className={cn(
-          'no-drag flex h-7 shrink-0 items-center justify-center rounded-lg px-1 transition-colors hover:bg-hover',
+          'no-drag flex size-7 shrink-0 items-center justify-center rounded-full hover:bg-hover',
           levelClass(pct, threshold),
           className
         )}
@@ -116,10 +116,10 @@ export function CompactBanner({
     <div
       data-testid="compact-banner"
       data-stack-extra
-      className="mb-2 flex animate-slide-up items-center gap-2.5 rounded-xl border border-warning/25 bg-warning/[0.06] py-1.5 pr-1.5 pl-3 text-[12.5px]"
+      className="stack-card stack-card-warning mb-2 flex min-h-10 animate-slide-up items-center gap-2.5 py-1 pr-1.5 pl-3 text-[13px]"
     >
       <Gauge className="size-3.5 shrink-0 text-warning" />
-      <span className="min-w-0 flex-1 truncate text-fg/90">
+      <span className="min-w-0 flex-1 truncate text-fg">
         Contexto em {Math.round(pct * 100)}%
         <span className="text-subtle">
           {' '}
@@ -137,14 +137,9 @@ export function CompactBanner({
       >
         Compactar conversa
       </Button>
-      <button
-        type="button"
-        aria-label="Dispensar"
-        onClick={() => setDismissed(usage?.used ?? null)}
-        className="rounded-md p-1 text-subtle hover:bg-hover hover:text-fg"
-      >
-        <X className="size-3.5" />
-      </button>
+      <IconButton size="sm" label="Dispensar" onClick={() => setDismissed(usage?.used ?? null)}>
+        <X />
+      </IconButton>
     </div>
   )
 }

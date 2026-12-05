@@ -1,13 +1,14 @@
 // Páginas aninhadas (2026-12-04): Configurações, configurações do chat e editor de persona. Cada
 // página mostra o principal e leva ao específico por linhas "Título · resumo ›"; o cabeçalho mostra o
-// caminho ("Aprovações › Listas › Comandos", cada ancestral clicável) e "← Pai" para voltar — o
-// desenho que já existia em Áudio › Modelos locais. O formato (ids/títulos/busca) vem de
+// caminho ("Aprovações › Listas › Comandos", cada ancestral clicável) com o "←" (voltar ao pai) na
+// mesma linha, à esquerda — um cabeçalho só por página (DESIGN.md §7). O formato (ids/títulos/busca) vem de
 // lib/pageTree.ts; o conteúdo vem de quem monta a árvore (`buildPages`).
 import { ArrowLeft, ChevronRight } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { cn } from '../../lib/format'
 import { pathKey } from '../../lib/pageTree'
 import { InheritMark } from '../panel/inherit'
+import { IconButton } from './controls'
 import { HelpTip } from './Tooltip'
 import {
   PageCtx,
@@ -25,7 +26,7 @@ export interface PageCrumb {
 }
 
 /**
- * Página do caminho com cabeçalho (caminho + (?) + extras) e "← Pai". Mudar de página rola o
+ * Página do caminho com cabeçalho ("←" + caminho + (?) + extras). Mudar de página rola o
  * contêiner `[data-page-scroll]` de volta ao topo.
  */
 export function PageHost({
@@ -78,20 +79,29 @@ export function PageHost({
           data-page={key || undefined}
           className="flex min-h-full flex-col"
         >
-          <div className="mb-4">
-            <div className="flex min-h-[22px] items-center gap-2">
+          <div className="mb-5">
+            <div className="page-head flex min-h-7 items-center gap-2">
+              {parent && (
+                <IconButton
+                  size="sm"
+                  label={`Voltar para ${parent.title}`}
+                  data-testid="page-back"
+                  onClick={parent.onClick}
+                  className="-ml-1.5"
+                >
+                  <ArrowLeft />
+                </IconButton>
+              )}
               <h3
                 id={titleId}
                 data-testid="page-title"
-                className="flex min-w-0 items-center gap-1.5 text-[15px] font-semibold tracking-tight"
+                className="flex min-w-0 items-center gap-1.5 text-[20px] leading-7 font-semibold tracking-[-0.2px]"
               >
                 {crumbs.map((c, i) => {
                   const last = i === crumbs.length - 1
                   return (
                     <span key={i} className="flex min-w-0 items-center gap-1.5">
-                      {i > 0 && (
-                        <ChevronRight aria-hidden className="size-3.5 shrink-0 text-faint" />
-                      )}
+                      {i > 0 && <ChevronRight aria-hidden className="size-4 shrink-0 text-faint" />}
                       {last ? (
                         <span
                           aria-current="page"
@@ -105,7 +115,7 @@ export function PageHost({
                           data-testid="page-crumb"
                           onClick={c.onClick}
                           className={cn(
-                            'max-w-[220px] truncate rounded transition-colors outline-none hover:text-fg focus-visible:ring-2 focus-visible:ring-accent/40',
+                            'max-w-[280px] truncate rounded-md hover:text-fg',
                             i === 0 ? 'text-fg' : 'text-muted'
                           )}
                         >
@@ -130,19 +140,8 @@ export function PageHost({
                 <div className="flex min-w-0 flex-1 items-center gap-2">{node.aside}</div>
               )}
             </div>
-            {parent && (
-              <button
-                type="button"
-                data-testid="page-back"
-                onClick={parent.onClick}
-                aria-label={`Voltar para ${parent.title}`}
-                className="mt-2 inline-flex items-center gap-1.5 text-xs text-subtle hover:text-fg"
-              >
-                <ArrowLeft className="size-3.5" /> {parent.title}
-              </button>
-            )}
           </div>
-          <div className="space-y-5">
+          <div className="space-y-6">
             {node.links === 'start' && links}
             {node.render?.()}
             {(node.links ?? 'end') === 'end' && links}
@@ -177,13 +176,15 @@ export function PageLinks({
     else blocks.push({ group: c.group, items: [c] })
   }
   return (
-    <div className={cn('space-y-4', className)} data-testid="page-links">
+    <div className={cn('space-y-6', className)} data-testid="page-links">
       {blocks.map((b, i) => (
         <div key={i}>
           {b.group && (
-            <div className="mb-1.5 px-0.5 text-[11.5px] font-medium text-subtle">{b.group}</div>
+            <h4 className="mb-2 px-0.5 text-[15px] leading-[22px] font-semibold text-fg">
+              {b.group}
+            </h4>
           )}
-          <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-elevated/40">
+          <div className="group-card">
             {b.items.map((c) => (
               <PageLinkRow key={c.id} node={c} onOpen={() => open(c.id)} />
             ))}
@@ -206,10 +207,10 @@ export function PageLinkRow({
   const sum =
     typeof node.summary === 'string' ? { text: node.summary, changed: false } : node.summary
   return (
-    <div className="group relative flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover">
+    <div className="settings-row group flex-row! items-center gap-3 hover:bg-hover">
       {Icon && (
-        <span className="flex size-7 shrink-0 items-center justify-center rounded-lg border border-border bg-bg/60">
-          <Icon className="size-3.5 text-muted group-hover:text-fg" />
+        <span className="icon-tile">
+          <Icon className="stroke-[1.75] group-hover:text-fg" />
         </span>
       )}
       <button
@@ -217,11 +218,11 @@ export function PageLinkRow({
         data-testid={`page-link-${node.id}`}
         data-page-link={node.id}
         onClick={onOpen}
-        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-accent/40 focus-visible:after:ring-inset"
+        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset"
       >
-        <span className="block truncate text-[13px] text-fg">{node.title}</span>
+        <span className="block truncate text-[14px] leading-5 text-fg">{node.title}</span>
         {node.description && (
-          <span className="mt-0.5 block text-[11.5px] leading-snug text-subtle">
+          <span className="mt-0.5 block text-[13px] leading-[18px] text-subtle">
             {node.description}
           </span>
         )}
@@ -237,19 +238,19 @@ export function PageLinkRow({
           data-changed={sum.changed || undefined}
           title={sum.text}
           className={cn(
-            'max-w-[45%] shrink-0 truncate text-[11.5px]',
-            sum.changed ? 'text-accent-strong/90' : 'text-faint'
+            'max-w-[45%] shrink-0 truncate text-[12.5px]',
+            sum.changed ? 'text-accent-strong' : 'text-faint'
           )}
         >
           {sum.text}
         </span>
       )}
-      <ChevronRight aria-hidden className="size-4 shrink-0 text-faint group-hover:text-muted" />
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-faint" />
     </div>
   )
 }
 
-/** Seção de uma página: `h3` 13px + (?) + extras, separada da anterior por uma borda. */
+/** Seção de uma página: `h3` 15px/600 + (?) + extras, separada da anterior por 24px. */
 export function PageSection({
   title,
   help,
@@ -267,18 +268,15 @@ export function PageSection({
   /** Ícones depois do (?) — ex.: `ApiInfo`. */
   info?: ReactNode
   testId?: string
-  /** Primeira seção (sem a borda de cima). */
+  /** Primeira seção (sem o respiro de cima). */
   first?: boolean
   children: ReactNode
   className?: string
 }): React.JSX.Element {
   return (
-    <section
-      data-testid={testId}
-      className={cn('space-y-3', !first && 'settings-section settings-divided', className)}
-    >
+    <section data-testid={testId} className={cn('space-y-3', !first && 'page-section', className)}>
       <div className="flex items-center gap-1.5">
-        <h3 className="text-[13px] font-medium text-fg">{title}</h3>
+        <h3 className="text-[15px] leading-[22px] font-semibold text-fg">{title}</h3>
         {help && <HelpTip label={typeof title === 'string' ? title : undefined}>{help}</HelpTip>}
         {info}
         {aside && <div className="ml-auto flex items-center gap-2">{aside}</div>}

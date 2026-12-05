@@ -3,7 +3,7 @@
 // herdada, qual seria o valor herdado e como "voltar a herdar". Fora do painel de um chat que herda
 // (editor de personas, chat sem persona, chat antigo ainda não migrado) não há contexto e nada
 // aparece.
-import { RotateCcw } from 'lucide-react'
+import { Link2, RotateCcw } from 'lucide-react'
 import { useCallback, useMemo, type ReactNode } from 'react'
 import { mcpLabel } from '@shared/mcp'
 import {
@@ -17,6 +17,7 @@ import type { Chat } from '@shared/types'
 import { cn } from '../../lib/format'
 import { inheritEnvFrom, unitLabel, unitValueText } from '../../lib/inherit'
 import { useStore } from '../../store'
+import { Chip } from '../ui/Chip'
 import { HelpTip, Tip } from '../ui/Tooltip'
 import { InheritContext as Ctx, useInherit, type InheritCtx } from './inheritContext'
 
@@ -64,23 +65,21 @@ export function ChatInheritProvider({
 export function InheritBanner({ className }: { className?: string }): React.JSX.Element | null {
   const value = useInherit()
   if (!value) return null
+  // alerta na coluna do conteúdo (DESIGN §5 `.alert`): nada de faixa colorida de ponta a ponta
   return (
     <div
       data-testid="inherit-banner"
-      className={cn(
-        'flex items-center gap-1.5 bg-accent-soft/20 px-5 py-1.5 text-[11.5px] leading-snug text-subtle',
-        className
-      )}
+      className={cn('alert alert-accent items-center py-2.5 text-muted', className)}
     >
+      <Link2 aria-hidden />
       <span className="min-w-0 flex-1">
-        Campos sem marca seguem <span className="text-fg/85">“{value.personaName}”</span> ao vivo
+        Campos sem marca seguem <span className="text-fg">“{value.personaName}”</span> ao vivo
       </span>
       <HelpTip label="Herança da persona">
         Os campos que você mudou neste chat ficam marcados com{' '}
-        <span className="inline-flex -translate-y-px items-center gap-0.5 rounded border border-accent/25 bg-accent-soft/60 px-1 text-[10px] text-accent-strong align-middle">
-          <RotateCcw aria-hidden className="size-2" />
+        <Chip tone="accent" icon={<RotateCcw aria-hidden className="size-2.5" />}>
           neste chat
-        </span>{' '}
+        </Chip>{' '}
         — clique na marca para voltar a herdar.
       </HelpTip>
     </div>
@@ -153,7 +152,8 @@ export function InheritMark({
           ctx.revert(own)
         }}
         className={cn(
-          'inline-flex h-[18px] shrink-0 items-center gap-1 rounded-md border border-accent/25 bg-accent-soft/60 px-1.5 text-[10.5px] font-normal tracking-normal text-accent-strong normal-case transition-colors hover:border-accent/50 hover:bg-accent-soft',
+          // a mesma pílula do `Chip` (tom accent), clicável: hover = um degrau a mais de fundo
+          'inline-flex h-[18px] shrink-0 items-center gap-1 rounded-full bg-accent-soft px-1.5 text-[10.5px] font-medium tracking-normal text-accent-strong normal-case hover:shadow-[inset_0_0_0_100px_var(--color-hover)]',
           className
         )}
       >

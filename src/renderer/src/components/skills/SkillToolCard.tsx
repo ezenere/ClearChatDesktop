@@ -25,9 +25,7 @@ export function SkillToolBody({
   const openSkills = useStore((s) => s.openSkills)
   if (!result || result.meta.toolStatus === 'error' || result.meta.toolStatus === 'denied') {
     return result && result.meta.toolStatus === 'error' ? (
-      <p className="border-t border-border/70 px-3.5 py-2 text-[12px] text-danger/85">
-        {resultText.split('\n')[0].slice(0, 300)}
-      </p>
+      <p className="text-[13px] text-danger">{resultText.split('\n')[0].slice(0, 300)}</p>
     ) : null
   }
   const link = (skill: string, label = skill): React.JSX.Element => (
@@ -36,7 +34,7 @@ export function SkillToolBody({
       type="button"
       onClick={() => openSkills(skill)}
       title="Ver em Configurações → Skills"
-      className="inline-flex items-center gap-0.5 rounded-md border border-border bg-bg/50 px-1.5 py-0.5 font-mono text-[11px] text-muted hover:border-accent/40 hover:text-fg"
+      className="-mx-1.5 inline-flex h-6 items-center gap-1 rounded-md px-1.5 text-[13px] text-fg hover:bg-hover"
     >
       {label}
       <ArrowUpRight className="size-3 text-faint" />
@@ -46,13 +44,13 @@ export function SkillToolBody({
     const names = listedSkillNames(resultText)
     const head = resultText.split('\n')[0]
     return (
-      <div data-testid="skill-tool-body" className="border-t border-border/70 px-3.5 py-2">
-        <p className="mb-1.5 text-[11.5px] text-subtle">{head.replace(/^\[|\]$/g, '')}</p>
+      <div data-testid="skill-tool-body" className="min-w-0">
+        <p className="mb-1 text-[12px] text-subtle">{head.replace(/^\[|\]$/g, '')}</p>
         {names.length > 0 && (
-          <div className="flex flex-wrap gap-1.5">
+          <div className="flex flex-wrap items-center gap-x-4">
             {names.slice(0, 16).map((n) => link(n))}
             {names.length > 16 && (
-              <span className="text-[11px] text-faint">+{names.length - 16}</span>
+              <span className="text-[12px] text-faint">+{names.length - 16}</span>
             )}
           </div>
         )}
@@ -66,11 +64,11 @@ export function SkillToolBody({
     return (
       <div
         data-testid="skill-tool-body"
-        className="flex items-center gap-2 border-t border-border/70 px-3.5 py-2 text-[12px] text-muted"
+        className="flex min-w-0 items-center gap-3 text-[13px] text-muted"
       >
         <span className="min-w-0 flex-1 truncate">
           SKILL.md carregado{files ? ` · ${files} arquivo${files === '1' ? '' : 's'}` : ''}
-          {dir && <span className="font-mono text-[11px] text-faint"> · {dir}</span>}
+          {dir && <span className="font-mono text-[12px] text-faint"> · {dir}</span>}
         </span>
         {skill && link(skill)}
       </div>
@@ -84,10 +82,10 @@ export function SkillToolBody({
     return (
       <div
         data-testid="skill-tool-body"
-        className="flex items-center gap-2 border-t border-border/70 px-3.5 py-2 text-[12px] text-muted"
+        className="flex min-w-0 items-center gap-3 text-[13px] text-muted"
       >
         <span className="min-w-0 flex-1 truncate">
-          <span className="font-mono text-[11.5px]">
+          <span className="font-mono text-[12px]">
             {typeof args?.path === 'string' ? args.path : ''}
           </span>
           {lines && (

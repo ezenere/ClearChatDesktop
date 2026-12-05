@@ -41,9 +41,9 @@ export function KindIcon({
 
 const KIND_TINT: Record<AttachmentKind, string> = {
   image: 'text-accent-strong bg-accent-soft',
-  pdf: 'text-danger/90 bg-danger/10',
-  audio: 'text-success/90 bg-success/10',
-  text: 'text-muted bg-white/[0.05]'
+  pdf: 'text-danger bg-danger/15',
+  audio: 'text-success bg-success/12',
+  text: 'text-muted bg-hover'
 }
 
 /** Escala máxima do lightbox (a mínima é a imagem inteira na tela). */
@@ -118,7 +118,7 @@ export function Lightbox({
       role="dialog"
       aria-label={name}
       data-testid="lightbox"
-      className="no-drag fixed inset-0 z-[60] flex animate-fade-in items-center justify-center overflow-hidden bg-black/80 px-8 pt-8 pb-12 backdrop-blur-sm"
+      className="no-drag fixed inset-0 z-[60] flex animate-fade-in items-center justify-center overflow-hidden bg-overlay px-8 pt-8 pb-12 backdrop-blur-[4px]"
       onMouseDown={onClose}
     >
       <div className="animate-pop-in">
@@ -130,7 +130,7 @@ export function Lightbox({
           data-testid="lightbox-image"
           data-scale={view.s}
           className={cn(
-            'max-h-[86vh] max-w-full touch-none rounded-xl border border-white/10 object-contain shadow-modal select-none',
+            'max-h-[86vh] max-w-full touch-none rounded-xl object-contain shadow-modal select-none',
             zoomed ? 'cursor-grab active:cursor-grabbing' : 'cursor-zoom-in'
           )}
           style={{
@@ -160,7 +160,7 @@ export function Lightbox({
         />
       </div>
       {/* no rodapé: a imagem ampliada não cobre o nome */}
-      <span className="absolute bottom-3 left-1/2 z-10 max-w-[80vw] -translate-x-1/2 truncate rounded-md bg-black/55 px-2 py-0.5 text-xs text-muted">
+      <span className="absolute bottom-3 left-1/2 z-10 max-w-[80vw] -translate-x-1/2 truncate rounded-full bg-elevated/90 px-3 py-1 text-[12px] text-muted shadow-popover backdrop-blur-2xl">
         {name}
         {zoomed && (
           <span data-testid="lightbox-zoom" className="tabular-nums">
@@ -192,15 +192,14 @@ export function ComposerAttachmentChip({
     <div
       data-attachment-chip={item.name}
       className={cn(
-        'group/chip relative flex h-12 max-w-[240px] min-w-0 animate-pop-in items-center gap-2.5 rounded-xl border bg-elevated/80 py-1.5 pr-8 pl-1.5',
-        warn ? 'border-warning/35' : 'border-border'
+        'group/chip relative flex h-[52px] max-w-[240px] min-w-0 animate-pop-in items-center gap-2.5 rounded-xl bg-hover py-2 pr-8 pl-2'
       )}
     >
       {info?.kind === 'image' ? (
         <button
           type="button"
           onClick={() => setZoom(true)}
-          className="size-9 shrink-0 overflow-hidden rounded-lg border border-white/5 bg-bg"
+          className="size-9 shrink-0 overflow-hidden rounded-lg bg-control"
           aria-label={`Ver ${item.name}`}
         >
           <img
@@ -214,17 +213,17 @@ export function ComposerAttachmentChip({
         <span
           className={cn(
             'flex size-9 shrink-0 items-center justify-center rounded-lg',
-            info ? KIND_TINT[info.kind] : 'bg-white/[0.04] text-subtle'
+            info ? KIND_TINT[info.kind] : 'bg-hover text-subtle'
           )}
         >
           {info ? <KindIcon kind={info.kind} /> : <Spinner />}
         </span>
       )}
       <div className="min-w-0 leading-tight">
-        <div className="truncate text-[12.5px] text-fg/90" title={item.name}>
+        <div className="truncate text-[13px] font-medium text-fg" title={item.name}>
           {item.name}
         </div>
-        <div className="flex items-center gap-1 text-[11px] text-subtle">
+        <div className="flex items-center gap-1 text-[12px] text-subtle">
           {warn && <TriangleAlert className="size-3 text-warning" />}
           {info ? (
             <>
@@ -243,7 +242,7 @@ export function ComposerAttachmentChip({
           type="button"
           onClick={onRemove}
           aria-label={`Remover ${item.name}`}
-          className="absolute top-1 right-1 rounded-md p-1 text-subtle opacity-70 transition-[opacity,color,background-color] group-hover/chip:opacity-100 hover:bg-hover hover:text-fg"
+          className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full text-faint group-hover/chip:text-subtle hover:bg-active hover:text-fg"
         >
           <X className="size-3.5" />
         </button>
@@ -263,7 +262,7 @@ function ImageThumb({ meta }: { meta: AttachmentMeta }): React.JSX.Element {
   return (
     <div className="group/att relative">
       {broken ? (
-        <div className="flex h-24 w-36 flex-col items-center justify-center gap-1 rounded-xl border border-danger/25 bg-danger/[0.05] px-2 text-center text-[11px] text-danger/90">
+        <div className="flex h-24 w-36 flex-col items-center justify-center gap-1 rounded-xl bg-danger/12 px-2 text-center text-[12px] text-danger">
           <TriangleAlert className="size-4" />
           arquivo ausente
           <span className="w-full truncate text-subtle">{meta.name}</span>
@@ -273,7 +272,7 @@ function ImageThumb({ meta }: { meta: AttachmentMeta }): React.JSX.Element {
           type="button"
           onClick={() => setZoom(true)}
           aria-label={`Ampliar ${meta.name}`}
-          className="block overflow-hidden rounded-xl border border-border bg-bg shadow-[0_4px_16px_-8px_rgb(0_0_0/0.6)] transition-[border-color,transform] hover:border-border-strong"
+          className="block overflow-hidden rounded-xl bg-surface"
         >
           <img
             src={attachmentUrl(meta.file)}
@@ -284,12 +283,12 @@ function ImageThumb({ meta }: { meta: AttachmentMeta }): React.JSX.Element {
           />
         </button>
       )}
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 rounded-b-xl bg-gradient-to-t from-black/75 to-transparent px-2 pt-5 pb-1 text-[10.5px] text-white/85 opacity-0 transition-opacity group-hover/att:opacity-100">
+      <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-center gap-1 rounded-b-xl bg-elevated/90 px-2 py-1 text-[12px] text-fg opacity-0 backdrop-blur-2xl transition-opacity group-hover/att:opacity-100">
         <span className="min-w-0 flex-1 truncate">
           {meta.name} · {formatSize(meta.size)}
         </span>
         <span className="pointer-events-auto">
-          <AttachmentApiInfo meta={meta} className="text-white/70" />
+          <AttachmentApiInfo meta={meta} className="text-muted" />
         </span>
       </div>
       {zoom && (
@@ -304,20 +303,20 @@ function FileChip({ meta, text }: { meta: AttachmentMeta; text?: string }): Reac
   const body = text != null ? textFileBody(text) : null
   return (
     <div className={cn('min-w-0', open && 'w-full')}>
-      <div className="flex h-11 max-w-[280px] items-center gap-2.5 rounded-xl border border-border bg-elevated/70 py-1.5 pr-2 pl-1.5">
+      <div className="flex h-[52px] max-w-[280px] items-center gap-2.5 rounded-xl bg-surface py-2 pr-2 pl-2">
         <span
           className={cn(
-            'flex size-8 shrink-0 items-center justify-center rounded-lg',
+            'flex size-9 shrink-0 items-center justify-center rounded-lg',
             KIND_TINT[meta.kind]
           )}
         >
           <KindIcon kind={meta.kind} />
         </span>
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate text-[12.5px] text-fg/90" title={meta.name}>
+          <div className="truncate text-[13px] font-medium text-fg" title={meta.name}>
             {meta.name}
           </div>
-          <div className="text-[11px] text-subtle">
+          <div className="text-[12px] text-subtle">
             {KIND_LABEL[meta.kind]} · {formatSize(meta.size)}
             {meta.truncated ? ' · cortado' : ''}
           </div>
@@ -329,7 +328,7 @@ function FileChip({ meta, text }: { meta: AttachmentMeta; text?: string }): Reac
               type="button"
               onClick={() => setOpen(!open)}
               aria-label={open ? 'Recolher' : 'Ver conteúdo'}
-              className="rounded-md p-1 text-subtle hover:bg-hover hover:text-fg"
+              className="flex size-6 shrink-0 items-center justify-center rounded-md text-subtle hover:bg-hover hover:text-fg"
             >
               <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
             </button>
@@ -337,7 +336,7 @@ function FileChip({ meta, text }: { meta: AttachmentMeta; text?: string }): Reac
         )}
       </div>
       {open && body != null && (
-        <pre className="mt-1.5 max-h-72 animate-fade-in overflow-auto rounded-xl border border-border bg-bg/70 p-3 text-left font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-fg/85">
+        <pre className="mt-1.5 max-h-72 animate-fade-in overflow-auto rounded-lg bg-surface px-3 py-2 text-left font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-muted">
           {body}
         </pre>
       )}
@@ -409,15 +408,15 @@ export function SkillPartCard({
       data-skill={meta.name}
       className={cn('min-w-0', open && 'w-full')}
     >
-      <div className="flex h-11 max-w-[320px] items-center gap-2.5 rounded-xl border border-accent/25 bg-accent-soft/30 py-1.5 pr-2 pl-1.5">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-accent/15 text-accent-strong">
+      <div className="flex h-[52px] max-w-[320px] items-center gap-2.5 rounded-xl bg-surface py-2 pr-2 pl-2">
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-strong">
           <Lightbulb className="size-4" strokeWidth={1.75} />
         </span>
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="truncate text-[12.5px] text-fg/90">
+          <div className="truncate text-[13px] text-fg">
             Skill carregada: <span className="font-mono">{meta.name}</span>
           </div>
-          <div className="truncate text-[11px] text-subtle" title={meta.path}>
+          <div className="truncate text-[12px] text-subtle" title={meta.path}>
             SKILL.md · {body.length.toLocaleString('pt-BR')} caracteres
             {meta.truncated ? ' · cortado' : ''}
           </div>
@@ -428,7 +427,7 @@ export function SkillPartCard({
             type="button"
             onClick={() => openSkills(meta.name)}
             aria-label="Ver em Configurações → Skills"
-            className="rounded-md p-1 text-subtle hover:bg-hover hover:text-fg"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-subtle hover:bg-hover hover:text-fg"
           >
             <ArrowUpRight className="size-3.5" />
           </button>
@@ -438,14 +437,14 @@ export function SkillPartCard({
             type="button"
             onClick={() => setOpen(!open)}
             aria-label={open ? 'Recolher' : 'Ver conteúdo enviado'}
-            className="rounded-md p-1 text-subtle hover:bg-hover hover:text-fg"
+            className="flex size-6 shrink-0 items-center justify-center rounded-md text-subtle hover:bg-hover hover:text-fg"
           >
             <ChevronDown className={cn('size-3.5 transition-transform', open && 'rotate-180')} />
           </button>
         </Tip>
       </div>
       {open && (
-        <pre className="mt-1.5 max-h-72 animate-fade-in overflow-auto rounded-xl border border-border bg-bg/70 p-3 text-left font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-fg/85">
+        <pre className="mt-1.5 max-h-72 animate-fade-in overflow-auto rounded-lg bg-surface px-3 py-2 text-left font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-muted">
           {body}
         </pre>
       )}

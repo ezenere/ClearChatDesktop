@@ -93,7 +93,7 @@ export function LiveIndicator({
                 {title}
               </span>
             </div>
-            <p className="mt-0.5 text-[11.5px] leading-relaxed text-subtle">{text}</p>
+            <p className="mt-0.5 text-[12px] leading-relaxed text-subtle">{text}</p>
           </div>
           {action && <div className="flex flex-wrap gap-1.5">{action}</div>}
         </div>
@@ -123,7 +123,7 @@ export function LiveChatsSection(): React.JSX.Element | null {
     <div data-testid="live-section">
       {groups.map((g) => (
         <div key={g.name} className="mb-1">
-          <div className="flex items-center gap-1.5 px-2.5 pt-2 pb-1 text-[11px] font-medium tracking-wide text-subtle">
+          <div className="flex h-8 items-center gap-1.5 px-2.5 text-[13px] text-subtle">
             <Radio className="size-3 text-faint" />
             <span className="truncate">Ao vivo em {g.name}</span>
           </div>
@@ -140,8 +140,8 @@ export function LiveChatsSection(): React.JSX.Element | null {
                 onClick={() => void openLiveChat(c.chatId)}
                 onKeyDown={(e) => e.key === 'Enter' && void openLiveChat(c.chatId)}
                 className={cn(
-                  'group flex h-8 items-center gap-2 rounded-lg px-2.5 text-[13px] transition-colors',
-                  active ? 'bg-active text-fg' : 'text-fg/75 hover:bg-hover hover:text-fg'
+                  'group flex h-9 items-center gap-2 rounded-lg px-2.5 text-[14px] text-fg',
+                  active ? 'bg-surface' : 'hover:bg-hover'
                 )}
               >
                 <span className="min-w-0 flex-1 truncate">{c.title || 'Novo chat'}</span>
@@ -162,7 +162,7 @@ export function LiveChatsSection(): React.JSX.Element | null {
                     />
                   </Tip>
                 ) : (
-                  <span className="shrink-0 text-[11px] text-faint tabular-nums">
+                  <span className="shrink-0 text-[12px] text-faint tabular-nums">
                     {relativeTime(c.updatedAt)}
                   </span>
                 )}

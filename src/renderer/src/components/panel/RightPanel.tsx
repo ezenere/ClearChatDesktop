@@ -34,8 +34,9 @@ export function RightPanel({
       data-testid="right-panel"
       style={{ width }}
       className={cn(
-        'flex max-w-[85%] shrink-0 animate-fade-in flex-col border-l border-border bg-surface',
-        overlay ? 'absolute inset-y-0 right-0 z-30 shadow-popover' : 'relative'
+        'panel-in flex max-w-[85%] shrink-0 flex-col border-l border-border',
+        // coluna: sem fundo (a folha aparece); gaveta: opaca e com os cantos da folha
+        overlay ? 'absolute inset-y-0 right-0 z-30 rounded-r-card bg-bg shadow-popover' : 'relative'
       )}
     >
       <Splitter
@@ -47,12 +48,12 @@ export function RightPanel({
         testId="panel-splitter"
         onChange={setPanelWidth}
       />
-      <div className="flex h-11 shrink-0 items-center gap-1.5 border-b border-border/70 pr-2.5 pl-3.5">
+      <div className="flex h-10 shrink-0 items-center gap-1 pr-2 pl-4">
         <h2
           data-testid="panel-title"
-          className="flex min-w-0 flex-1 items-center gap-2 text-[12.5px] font-medium text-fg/90"
+          className="flex min-w-0 flex-1 items-center gap-2 text-[14px] font-medium text-fg"
         >
-          <FolderTree aria-hidden className="size-3.5 shrink-0 text-muted" />
+          <FolderTree aria-hidden className="size-4 shrink-0 text-subtle" />
           Arquivos
         </h2>
         <IconButton

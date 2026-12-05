@@ -37,7 +37,7 @@ import { ApiInfo, C, HelpTip, Tip } from '../ui/Tooltip'
 import { PlaceholderList } from '../ui/PlaceholderList'
 import { smartAdvancedSummary, smartApproveSummary } from '../../lib/configSummary'
 import type { CfgProps } from './editors'
-import { CollapsibleSection, NumberInput, RestoreButton, ToggleRow } from './fields'
+import { CollapsibleSection, NumberInput, OptionRow, RestoreButton, ToggleRow } from './fields'
 import { SmartContextSection } from './SmartContextFields'
 import { SideThinkingField } from './SideThinkingField'
 import { PromptCacheToggle } from './PromptCacheToggle'
@@ -121,7 +121,7 @@ function SmartRequestInfo({
         Headers: os do provedor do juiz + a assinatura do app deste chat.
       </p>
       {notes.length > 0 && (
-        <ul data-testid="smart-request-notes" className="list-disc space-y-0.5 pl-4 text-[11px]">
+        <ul data-testid="smart-request-notes" className="list-disc space-y-0.5 pl-4 text-[12px]">
           {notes.map((n) => (
             <li key={n}>{n}</li>
           ))}
@@ -279,12 +279,9 @@ export function SmartApproveSection({
           {/* sem modelo e com itens em Smart: aviso curto (a ação é o seletor acima); com modelo, o
           que o juiz decide vira chip; sem itens, a dica fica no placeholder do seletor */}
           {!hasModel && smartItems.length > 0 ? (
-            <div
-              data-testid="smart-approve-hint"
-              className="flex items-start gap-1.5 text-[11.5px] leading-snug text-warning/90"
-            >
-              <AlertTriangle className="mt-px size-3.5 shrink-0" />
-              <span data-testid="smart-items">
+            <div data-testid="smart-approve-hint" className="alert alert-warning">
+              <AlertTriangle aria-hidden />
+              <span data-testid="smart-items" className="min-w-0 flex-1">
                 {`Escolha um modelo: sem ele, ${joinItems(smartItems)} ${smartItems.length > 1 ? 'pedem' : 'pede'} sua confirmação.`}
               </span>
             </div>
@@ -314,19 +311,18 @@ export function SmartApproveSection({
             testId="smart-thinking"
           />
 
-          <div data-testid="smart-cache" className={cn(!hasModel && 'opacity-60')}>
-            <PromptCacheToggle
-              providerId={sa.providerId}
-              model={sa.model}
-              checked={sa.cache !== false}
-              onChange={(on) => set({ cache: on ? undefined : false })}
-              what="judge"
-            />
-          </div>
+          <PromptCacheToggle
+            testId="smart-cache"
+            providerId={sa.providerId}
+            model={sa.model}
+            checked={sa.cache !== false}
+            onChange={(on) => set({ cache: on ? undefined : false })}
+            what="judge"
+          />
         </>
       )}
 
-      <div className={cn('space-y-3 transition-opacity', !hasModel && 'opacity-60')}>
+      <div className="space-y-3">
         {show('environment') && (
           <CollapsibleSection
             id="smart-environment"
@@ -375,15 +371,21 @@ export function SmartApproveSection({
                     checked={sa.judgeWhitelisted}
                     onChange={(judgeWhitelisted) => set({ judgeWhitelisted })}
                   />
-                  <div>
-                    <div className="mb-1 text-[11px] text-subtle">
-                      Rótulos (1ª linha da resposta)
-                    </div>
-                    <div className="grid grid-cols-3 gap-1.5">
+                  <OptionRow
+                    label="Rótulos (1ª linha da resposta)"
+                    status={
+                      labelError && (
+                        <span data-testid="smart-label-error" className="text-danger">
+                          {labelError} (não salvo)
+                        </span>
+                      )
+                    }
+                  >
+                    <div className="mt-2 grid grid-cols-3 gap-2">
                       {LABEL_FIELDS.map(({ key, caption }) => (
                         <label key={key} className="min-w-0">
                           <span
-                            className="mb-0.5 block text-[10.5px] text-faint"
+                            className="mb-1 block text-[12px] text-subtle"
                             title={LABEL_TITLE[key]}
                           >
                             {caption}
@@ -405,79 +407,75 @@ export function SmartApproveSection({
                                 })
                             }}
                             className={cn(
-                              'field h-7 w-full px-2 py-0 font-mono text-[11.5px]',
-                              labelError && !labels[key].trim() && 'border-danger/60'
+                              'field h-8 w-full px-2.5 py-0 font-mono text-[12.5px]',
+                              labelError && !labels[key].trim() && 'border-danger!'
                             )}
                           />
                         </label>
                       ))}
                     </div>
-                    {labelError && (
-                      <p
-                        data-testid="smart-label-error"
-                        className="mt-1 text-[11px] text-danger/90"
-                      >
-                        {labelError} (não salvo)
-                      </p>
-                    )}
-                  </div>
+                  </OptionRow>
 
-                  <div className="flex items-center gap-2.5">
-                    <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">
-                      Mensagens recentes no contexto
-                    </span>
-                    <NumberInput
-                      value={sa.contextMessages}
-                      disabled={false}
-                      step={1}
-                      min={0}
-                      max={SMART_APPROVE_DEFAULTS.maxContextMessages}
-                      int
-                      label="Mensagens recentes no contexto do juiz"
-                      onCommit={(v) =>
-                        v >= 0 &&
-                        v <= SMART_APPROVE_DEFAULTS.maxContextMessages &&
-                        set({ contextMessages: v })
-                      }
-                    />
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">Tempo máximo</span>
-                    <NumberInput
-                      value={sa.timeoutS}
-                      disabled={false}
-                      step={5}
-                      min={SMART_APPROVE_DEFAULTS.minTimeoutS}
-                      max={SMART_APPROVE_DEFAULTS.maxTimeoutS}
-                      int
-                      label="Tempo máximo do juiz (segundos)"
-                      onCommit={(v) =>
-                        v >= SMART_APPROVE_DEFAULTS.minTimeoutS &&
-                        v <= SMART_APPROVE_DEFAULTS.maxTimeoutS &&
-                        set({ timeoutS: v })
-                      }
-                    />
-                    <span className="text-[12px] text-subtle">s</span>
-                  </div>
-                  <div className="flex items-center gap-2.5">
-                    <span className="min-w-0 flex-1 text-[12.5px] text-fg/90">
-                      Máx. de tokens da resposta
-                    </span>
-                    <NumberInput
-                      value={sa.maxTokens ?? undefined}
-                      disabled={false}
-                      step={50}
-                      min={SMART_APPROVE_DEFAULTS.minMaxTokens}
-                      int
-                      label="Máximo de tokens do juiz"
-                      // vazio = herda o global (Configurações → Aprovações; padrão 300)
-                      placeholder={`★ ${effectiveJudgeMaxTokens(null, smartDefaults)}`}
-                      onCommit={(v) =>
-                        v >= SMART_APPROVE_DEFAULTS.minMaxTokens && set({ maxTokens: v })
-                      }
-                      onClear={() => set({ maxTokens: null })}
-                    />
-                  </div>
+                  <OptionRow
+                    label="Mensagens recentes no contexto"
+                    control={
+                      <NumberInput
+                        value={sa.contextMessages}
+                        disabled={false}
+                        step={1}
+                        min={0}
+                        max={SMART_APPROVE_DEFAULTS.maxContextMessages}
+                        int
+                        label="Mensagens recentes no contexto do juiz"
+                        onCommit={(v) =>
+                          v >= 0 &&
+                          v <= SMART_APPROVE_DEFAULTS.maxContextMessages &&
+                          set({ contextMessages: v })
+                        }
+                      />
+                    }
+                  />
+                  <OptionRow
+                    label="Tempo máximo"
+                    control={
+                      <>
+                        <NumberInput
+                          value={sa.timeoutS}
+                          disabled={false}
+                          step={5}
+                          min={SMART_APPROVE_DEFAULTS.minTimeoutS}
+                          max={SMART_APPROVE_DEFAULTS.maxTimeoutS}
+                          int
+                          label="Tempo máximo do juiz (segundos)"
+                          onCommit={(v) =>
+                            v >= SMART_APPROVE_DEFAULTS.minTimeoutS &&
+                            v <= SMART_APPROVE_DEFAULTS.maxTimeoutS &&
+                            set({ timeoutS: v })
+                          }
+                        />
+                        <span className="w-3 text-[13px] text-subtle">s</span>
+                      </>
+                    }
+                  />
+                  <OptionRow
+                    label="Máx. de tokens da resposta"
+                    control={
+                      <NumberInput
+                        value={sa.maxTokens ?? undefined}
+                        disabled={false}
+                        step={50}
+                        min={SMART_APPROVE_DEFAULTS.minMaxTokens}
+                        int
+                        label="Máximo de tokens do juiz"
+                        // vazio = herda o global (Configurações → Aprovações; padrão 300)
+                        placeholder={`★ ${effectiveJudgeMaxTokens(null, smartDefaults)}`}
+                        onCommit={(v) =>
+                          v >= SMART_APPROVE_DEFAULTS.minMaxTokens && set({ maxTokens: v })
+                        }
+                        onClear={() => set({ maxTokens: null })}
+                      />
+                    }
+                  />
                 </>
               )}
               {part !== 'advanced' && (
@@ -496,9 +494,9 @@ export function SmartApproveSection({
                     ) : null
                   }
                 >
-                  <div className="animate-fade-in space-y-2">
+                  <div className="animate-fade-in space-y-3">
                     <div>
-                      <div className="mb-0.5 text-[10.5px] text-faint">
+                      <div className="mb-1.5 text-[13px] leading-[18px] font-medium text-muted">
                         System (<C>{'role: "system"'}</C>)
                       </div>
                       <AutoTextarea
@@ -507,11 +505,11 @@ export function SmartApproveSection({
                         onChange={(e) => set({ prompt: e.target.value })}
                         minRows={5}
                         maxRows={16}
-                        className="field font-mono text-[11px] leading-relaxed"
+                        className="field font-mono text-[12.5px] leading-relaxed"
                       />
                     </div>
                     <div>
-                      <div className="mb-0.5 text-[10.5px] text-faint">
+                      <div className="mb-1.5 text-[13px] leading-[18px] font-medium text-muted">
                         Template da mensagem (<C>{'role: "user"'}</C>)
                       </div>
                       <AutoTextarea
@@ -520,7 +518,7 @@ export function SmartApproveSection({
                         onChange={(e) => set({ template: e.target.value })}
                         minRows={5}
                         maxRows={16}
-                        className="field font-mono text-[11px] leading-relaxed"
+                        className="field font-mono text-[12.5px] leading-relaxed"
                       />
                     </div>
                     <PlaceholderList
@@ -552,7 +550,7 @@ export function SmartApproveSection({
                 onChange={(e) => setTestArgs(e.target.value)}
                 minRows={2}
                 maxRows={8}
-                className={cn('field font-mono text-[11px]', argsError && 'border-danger/60')}
+                className={cn('field font-mono text-[12.5px]', argsError && 'border-danger!')}
               />
               <div className="flex items-center gap-2">
                 <Button
@@ -566,7 +564,7 @@ export function SmartApproveSection({
                   Testar
                 </Button>
                 {argsError ? (
-                  <span className="text-[11px] text-danger/90">JSON inválido</span>
+                  <span className="text-[12px] text-danger">JSON inválido</span>
                 ) : (
                   <HelpTip label="Testar">
                     Manda a chamada de exemplo ao juiz com o contexto de exemplo “As dependências do
@@ -574,12 +572,10 @@ export function SmartApproveSection({
                   </HelpTip>
                 )}
               </div>
-              {testError && <p className="text-[11.5px] text-danger/90">{testError}</p>}
+              {testError && <p className="text-[13px] text-danger">{testError}</p>}
+              {/* resultado: só a linha do juiz num card de um tom (sem moldura em volta da tinta) */}
               {testResult && (
-                <div
-                  data-testid="smart-test-result"
-                  className="overflow-hidden rounded-lg border border-border"
-                >
+                <div data-testid="smart-test-result" className="card overflow-hidden">
                   <SmartApproveLine rec={testResult} pending />
                 </div>
               )}

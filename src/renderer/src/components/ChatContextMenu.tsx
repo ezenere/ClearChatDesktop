@@ -1,6 +1,7 @@
 // Menu de um chat da lista à esquerda (clique direito, ou Shift+F10/tecla Menu com o item focado):
 // Propriedades (as configurações do chat — components/config/ChatConfigModal), Renomear e Apagar
-// (com confirmação no próprio menu).
+// (com confirmação no próprio menu). A lixeira da linha abre este menu já na confirmação
+// (`confirmDelete`): apagar um chat tem uma forma só.
 import { Pencil, Settings2, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import type { Chat } from '@shared/types'
@@ -13,33 +14,46 @@ export function ChatContextMenu({
   anchor,
   open,
   onClose,
-  onRename
+  onRename,
+  confirmDelete = false
 }: {
   chat: Chat
   anchor: RefObject<HTMLElement | null>
   open: boolean
   onClose: () => void
   onRename: () => void
+  /** Abre direto em "Apagar este chat?" (lixeira da linha). */
+  confirmDelete?: boolean
 }): React.JSX.Element {
   return (
     <Popover open={open} onClose={onClose} anchor={anchor} width={210}>
-      {open && <Menu chat={chat} onClose={onClose} onRename={onRename} />}
+      {open && (
+        <Menu
+          key={confirmDelete ? 'delete' : 'menu'}
+          chat={chat}
+          initialConfirm={confirmDelete}
+          onClose={onClose}
+          onRename={onRename}
+        />
+      )}
     </Popover>
   )
 }
 
 function Menu({
   chat,
+  initialConfirm,
   onClose,
   onRename
 }: {
   chat: Chat
+  initialConfirm: boolean
   onClose: () => void
   onRename: () => void
 }): React.JSX.Element {
   const openChatConfig = useStore((s) => s.openChatConfig)
   const deleteChat = useStore((s) => s.deleteChat)
-  const [confirm, setConfirm] = useState(false)
+  const [confirm, setConfirm] = useState(initialConfirm)
   const ref = useRef<HTMLDivElement>(null)
   // foco no primeiro item ao abrir (e ao trocar para a confirmação)
   useEffect(() => {
@@ -68,11 +82,11 @@ function Menu({
       aria-label={`Chat “${chat.title || 'Novo chat'}”`}
       data-testid="chat-menu"
       onKeyDown={onKeyDown}
-      className="p-1"
+      className="p-1.5"
     >
       {confirm ? (
         <>
-          <p className="px-2.5 pt-1.5 pb-1 text-[11.5px] text-subtle">Apagar este chat?</p>
+          <p className="px-2.5 pt-1.5 pb-1.5 text-[13px] text-muted">Apagar este chat?</p>
           <Item
             label="Apagar"
             danger
@@ -83,7 +97,7 @@ function Menu({
               void deleteChat(chat.id)
             }}
           />
-          <Item label="Cancelar" onClick={() => setConfirm(false)} />
+          <Item label="Cancelar" onClick={() => (initialConfirm ? onClose() : setConfirm(false))} />
         </>
       ) : (
         <>
@@ -138,13 +152,13 @@ function Item({
       data-testid={testId}
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:shrink-0',
+        'flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] focus-visible:outline-none [&_svg]:size-4 [&_svg]:shrink-0 [&_svg]:stroke-[1.75]',
         danger
-          ? 'text-danger hover:bg-danger/12 focus-visible:bg-danger/12'
-          : 'text-fg/85 hover:bg-hover focus-visible:bg-hover'
+          ? 'text-danger hover:bg-danger/15 focus-visible:bg-danger/15'
+          : 'text-fg hover:bg-hover focus-visible:bg-hover'
       )}
     >
-      {icon ?? <span className="size-3.5" />}
+      {icon ?? <span className="size-4" />}
       {label}
     </button>
   )

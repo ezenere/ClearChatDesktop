@@ -209,7 +209,9 @@ app.on('window-all-closed', () => app.quit())
         'voice-mic-button',
         'voice-mic-menu-button'
       ])
-      assert.equal(order.groupBorder, '1px')
+      // design system (DESIGN.md §6, 2026-12-05): os botões de voz são pílulas soltas, sem a moldura
+      // do antigo controle segmentado
+      assert.equal(order.groupBorder, '0px')
       assert.equal(order.menuLabel, 'Microfone (ditado e chamada)')
       await page
         .getByTestId('composer-column')
@@ -289,11 +291,24 @@ app.on('window-all-closed', () => app.quit())
           // escondida pelo invólucro (com o destaque das menções), não por display na própria
           visible: ta.checkVisibility(),
           mic: icon.dataset.hasText,
-          micColor: getComputedStyle(icon).color
+          micColor: getComputedStyle(icon).color,
+          // a cor do token no tema atual (o destaque muda com Configurações → Aparência)
+          accentStrong: (() => {
+            const probe = document.createElement('span')
+            probe.style.color = 'var(--color-accent-strong)'
+            document.body.appendChild(probe)
+            const c = getComputedStyle(probe).color
+            probe.remove()
+            return c
+          })()
         }
       })
       assert.equal(live.mic, 'true')
-      assert.equal(live.micColor, 'rgb(167, 139, 250)', 'mic roxo (accent-strong) com texto')
+      assert.equal(
+        live.micColor,
+        live.accentStrong,
+        'mic na cor do destaque (accent-strong) com texto'
+      )
       assert.notEqual(live.spoken, live.typed, 'ditado com a mesma cor do digitado')
       assert.equal(live.italic, 'normal')
       // a textarea (escondida) continua com SÓ o texto do usuário

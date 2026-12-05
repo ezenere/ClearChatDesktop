@@ -117,7 +117,8 @@ const api: FullClearApi = {
     runBytes: (chatId, name, bytes) => invoke(IPC.viewer.runBytes, chatId, name, bytes)
   },
   app: {
-    capabilities: () => invoke(IPC.app.capabilities)
+    capabilities: () => invoke(IPC.app.capabilities),
+    setWindowTheme: (colors) => invoke(IPC.app.setWindowTheme, colors)
   },
   updates: {
     status: () => invoke(IPC.updates.status),

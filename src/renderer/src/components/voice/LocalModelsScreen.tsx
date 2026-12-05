@@ -7,12 +7,13 @@
 // usar fica lá. Aberta pela linha "Modelos locais" da página Áudio, pela busca ("kokoro", "gpu"…) e
 // pelos links "instale em Modelos locais" (`setSettingsOpen(true, 'audio/local')`).
 import { Check, TriangleAlert } from 'lucide-react'
+import type { ReactNode } from 'react'
 import type { VoiceModelInfo, VoiceRuntimeStatus } from '@shared/ipc'
 import type { SttSettings, TtsSettings } from '@shared/voice'
 import type { LocalModelAction } from '../../lib/voice/modelList'
 import { cn } from '../../lib/format'
 import { C } from '../ui/Tooltip'
-import { AudioSection, CARD, SubHeading, WarnNote } from './audioUi'
+import { AudioSection, WarnNote } from './audioUi'
 import { DismissibleError, LocalModelList } from './voiceSettingsParts'
 import { GpuModeSection } from './gpu/GpuModeSection'
 
@@ -65,32 +66,31 @@ export function LocalModelsScreen({
         }
       >
         <RuntimeLine runtime={runtime} />
-        <div className={cn(CARD, 'px-3.5 py-3')} data-testid="local-stt-models">
-          <SubHeading>
+        {/* sem cartão em volta: título do grupo + um card agrupado por motor (um nível só) */}
+        <div className="space-y-2 pt-2" data-testid="local-stt-models">
+          <GroupTitle
+            aside={
+              <span data-testid="local-stt-installed">
+                {sttInstalled
+                  ? `${sttInstalled} instalado${sttInstalled > 1 ? 's' : ''}`
+                  : 'nenhum instalado'}
+              </span>
+            }
+          >
             Transcrição (STT) — whisper.cpp, Vosk, Nemotron
-            <span className="ml-1.5 text-faint" data-testid="local-stt-installed">
-              ·{' '}
-              {sttInstalled
-                ? `${sttInstalled} instalado${sttInstalled > 1 ? 's' : ''}`
-                : 'nenhum instalado'}
-            </span>
-          </SubHeading>
+          </GroupTitle>
           {modelError && (
-            <div className="mt-2">
-              <DismissibleError
-                error={modelError}
-                onDismiss={onDismissModelError}
-                testId="voice-model-error"
-                dismissLabel="Dispensar erro de modelos locais"
-              />
-            </div>
+            <DismissibleError
+              error={modelError}
+              onDismiss={onDismissModelError}
+              testId="voice-model-error"
+              dismissLabel="Dispensar erro de modelos locais"
+            />
           )}
           {runtime && stt.local?.installed && !runtime.sttLocal.available && (
-            <div className="mt-2">
-              <WarnNote testId="stt-runtime-warning">
-                Motor local não está pronto: {runtime.sttLocal.reason ?? 'runtime indisponível'}
-              </WarnNote>
-            </div>
+            <WarnNote testId="stt-runtime-warning">
+              Motor local não está pronto: {runtime.sttLocal.reason ?? 'runtime indisponível'}
+            </WarnNote>
           )}
           <LocalModelList
             kind="stt"
@@ -99,22 +99,23 @@ export function LocalModelsScreen({
             onAction={onModelAction}
           />
         </div>
-        <div className={cn(CARD, 'px-3.5 py-3')} data-testid="local-tts-models">
-          <SubHeading>
+        <div className="space-y-2 pt-2" data-testid="local-tts-models">
+          <GroupTitle
+            aside={
+              <span data-testid="local-tts-installed">
+                {ttsInstalled ? 'instalado' : 'não instalado'}
+              </span>
+            }
+          >
             Fala (TTS) — Kokoro-82M: pesos e vozes
-            <span className="ml-1.5 text-faint" data-testid="local-tts-installed">
-              · {ttsInstalled ? 'instalado' : 'não instalado'}
-            </span>
-          </SubHeading>
+          </GroupTitle>
           {runtime &&
             tts.local?.engine === 'kokoro' &&
             tts.local.installed &&
             !runtime.ttsLocal.available && (
-              <div className="mt-2">
-                <WarnNote testId="tts-runtime-warning">
-                  Motor local não está pronto: {runtime.ttsLocal.reason ?? 'runtime indisponível'}
-                </WarnNote>
-              </div>
+              <WarnNote testId="tts-runtime-warning">
+                Motor local não está pronto: {runtime.ttsLocal.reason ?? 'runtime indisponível'}
+              </WarnNote>
             )}
           <LocalModelList
             kind="tts"
@@ -136,6 +137,22 @@ export function LocalModelsScreen({
   )
 }
 
+/** Título de um grupo de modelos (14 px 500, um degrau abaixo da seção) com o estado à direita (13 px `subtle`). */
+function GroupTitle({
+  children,
+  aside
+}: {
+  children: ReactNode
+  aside?: ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="flex items-baseline gap-3 px-0.5">
+      <h4 className="min-w-0 text-[14px] leading-5 font-medium text-fg">{children}</h4>
+      {aside && <span className="ml-auto shrink-0 text-[13px] text-subtle">{aside}</span>}
+    </div>
+  )
+}
+
 /** Prontidão dos runtimes da CPU (probe do main): whisper.cpp, onnxruntime, espeak-ng. */
 function RuntimeLine({
   runtime
@@ -149,16 +166,20 @@ function RuntimeLine({
     { label: 'espeak-ng', ok: runtime.espeak.available, reason: runtime.espeak.reason }
   ]
   return (
-    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[11.5px]" data-testid="local-runtime">
+    <ul className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]" data-testid="local-runtime">
       {items.map((i) => (
         <li
           key={i.label}
           title={i.ok ? 'carrega neste computador' : (i.reason ?? 'indisponível')}
           className={cn('flex items-center gap-1', i.ok ? 'text-subtle' : 'text-warning')}
         >
-          {i.ok ? <Check className="size-3 text-success" /> : <TriangleAlert className="size-3" />}
+          {i.ok ? (
+            <Check className="size-3.5 text-success" />
+          ) : (
+            <TriangleAlert className="size-3.5" />
+          )}
           {i.label}
-          {!i.ok && <span className="text-[10.5px]">— {i.reason ?? 'indisponível'}</span>}
+          {!i.ok && <span className="text-[12px]">— {i.reason ?? 'indisponível'}</span>}
         </li>
       ))}
     </ul>

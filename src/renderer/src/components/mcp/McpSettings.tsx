@@ -36,6 +36,7 @@ import {
 } from '../../lib/mcp'
 import { settingsTabShape } from '../../lib/settingsNav'
 import { useStore } from '../../store'
+import { OptionRow } from '../panel/fields'
 import { Chip } from '../ui/Chip'
 import { AutoTextarea, Button, Spinner, Switch } from '../ui/controls'
 import { buildPages, usePageNav, type PageNode } from '../ui/pageNodes'
@@ -138,31 +139,34 @@ function McpList(): React.JSX.Element {
   const views = useStore((s) => s.mcp)
   const { open } = usePageNav()
   if (!views) return <Spinner />
+  // uma lista = um card agrupado (uma linha por conector); adicionar/importar = botões no topo
   return (
-    <div data-testid="mcp-settings" className="space-y-2.5">
-      {views.length === 0 && (
-        <p className="rounded-xl border border-dashed border-border px-3 py-3 text-[12.5px] text-subtle">
-          Nenhum conector ainda.
-        </p>
-      )}
-      {views.map((v) => (
-        <McpServerRow key={v.server.id} view={v} onOpen={() => open(v.server.id)} />
-      ))}
-      <div className="flex gap-2">
-        <button
-          type="button"
-          onClick={() => open('new')}
-          className="flex h-11 flex-1 items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
-        >
-          <Plus className="size-4" /> Adicionar conector
-        </button>
-        <button
-          type="button"
+    <div data-testid="mcp-settings" className="space-y-3">
+      <div className="flex justify-end gap-1.5">
+        <Button
+          size="sm"
+          variant="ghost"
+          icon={<FileJson className="size-3.5" />}
           onClick={() => open('import')}
-          className="flex h-11 items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong px-4 text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
         >
-          <FileJson className="size-4" /> Importar…
-        </button>
+          Importar…
+        </Button>
+        <Button
+          size="sm"
+          variant="secondary"
+          icon={<Plus className="size-3.5" />}
+          onClick={() => open('new')}
+        >
+          Adicionar conector
+        </Button>
+      </div>
+      <div className="group-card">
+        {views.length === 0 && (
+          <div className="settings-row text-[13px] text-subtle">Nenhum conector ainda.</div>
+        )}
+        {views.map((v) => (
+          <McpServerRow key={v.server.id} view={v} onOpen={() => open(v.server.id)} />
+        ))}
       </div>
     </div>
   )
@@ -185,11 +189,11 @@ function McpServerRow({
       data-testid="mcp-server"
       data-name={s.name}
       data-state={view.status.unavailable ?? view.status.state}
-      className="overflow-hidden rounded-xl border border-border bg-bg/30"
+      className="settings-row p-0!"
     >
-      <div className="group relative flex items-center gap-3 px-3.5 py-2.5 transition-colors hover:bg-hover">
-        <span className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-elevated">
-          <Plug className="size-3.5 text-muted group-hover:text-fg" />
+      <div className="group relative flex min-h-[56px] items-center gap-3 px-4 py-2.5 hover:bg-hover">
+        <span className="icon-tile group-hover:text-fg">
+          <Plug />
         </span>
         <div className="min-w-0 flex-1">
           <div className="flex min-w-0 items-center gap-2">
@@ -198,15 +202,15 @@ function McpServerRow({
               type="button"
               data-testid="mcp-open"
               onClick={onOpen}
-              className="min-w-0 truncate text-left text-[13px] font-medium text-fg outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-accent/40 focus-visible:after:ring-inset"
+              className="min-w-0 truncate text-left text-[14px] leading-5 text-fg outline-none after:absolute after:inset-0 focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset"
             >
               {mcpLabel(s)}
             </button>
-            {s.title && <span className="shrink-0 font-mono text-[11px] text-faint">{s.name}</span>}
+            {s.title && <span className="shrink-0 text-[12px] text-subtle">{s.name}</span>}
             <Chip testId="mcp-transport">{mcpTransportLabel(s)}</Chip>
             {s.oauth && <Chip>OAuth</Chip>}
           </div>
-          <McpStatusLine view={view} className="mt-0.5" />
+          <McpStatusLine view={view} className="mt-0.5 text-[13px]" />
         </div>
         <div className="relative z-10 flex shrink-0 items-center gap-1">
           {needsActivation && <ActivateButton view={view} onClick={() => setConfirm(true)} />}
@@ -267,7 +271,7 @@ function McpLoginButtons({
       <span className="flex items-center gap-1.5">
         <span
           data-testid="mcp-login-waiting"
-          className="flex items-center gap-1.5 text-[11.5px] text-accent-strong"
+          className="flex items-center gap-1.5 text-[12px] text-accent-strong"
         >
           <Spinner className="size-3 text-accent-strong" /> Aguardando o navegador…
         </span>
@@ -304,12 +308,11 @@ function McpLoginError({ id }: { id: string }): React.JSX.Element | null {
   const { error } = useMcpLogin(id)
   if (!error) return null
   return (
-    <p
-      data-testid="mcp-login-error"
-      className="border-t border-danger/20 bg-danger/[0.04] px-3.5 py-1.5 text-[12px] text-danger"
-    >
-      {error}
-    </p>
+    <div className="px-4 pb-3">
+      <p data-testid="mcp-login-error" className="alert alert-danger text-danger">
+        {error}
+      </p>
+    </div>
   )
 }
 
@@ -329,43 +332,45 @@ function ActivateConfirm({
   const env =
     t.type === 'stdio' ? Object.keys({ ...t.env, ...(view.local.override?.env ?? {}) }) : []
   return (
-    <div
-      data-testid="mcp-activate-confirm"
-      className="animate-fade-in space-y-2 border-t border-warning/25 bg-warning/[0.05] px-3.5 py-3"
-    >
-      <div className="text-[12.5px] text-fg">
-        Ativar <b className="font-medium">{mcpLabel(view.server)}</b> neste computador?
-      </div>
-      <pre
-        data-testid="mcp-activate-command"
-        className="overflow-x-auto rounded-lg border border-border bg-bg/80 px-3 py-2 font-mono text-[12px] whitespace-pre-wrap break-all text-fg/90"
+    <div className="px-4 pb-3">
+      <div
+        data-testid="mcp-activate-confirm"
+        className="alert alert-warning block animate-fade-in space-y-2.5"
       >
-        {view.commandText}
-      </pre>
-      <div className="flex flex-wrap items-center gap-2">
-        <p className="flex items-center gap-1.5 text-[11.5px] text-warning/90">
-          <ShieldAlert className="size-3.5 shrink-0" />
-          Roda como um programa neste computador, com as suas permissões.
-        </p>
-        {env.length > 0 && (
-          <Chip tip={`Variáveis de ambiente (valores não mostrados): ${env.join(', ')}`}>
-            + {env.length} {env.length === 1 ? 'variável' : 'variáveis'}
-          </Chip>
-        )}
-        <span className="ml-auto flex gap-1.5">
-          <Button size="sm" variant="ghost" onClick={onCancel}>
-            Cancelar
-          </Button>
-          <Button
-            size="sm"
-            variant="primary"
-            loading={busy}
-            data-testid="mcp-activate-apply"
-            onClick={onConfirm}
-          >
-            Ativar
-          </Button>
-        </span>
+        <div className="text-[13px] text-fg">
+          Ativar <b className="font-medium">{mcpLabel(view.server)}</b> neste computador?
+        </div>
+        <pre
+          data-testid="mcp-activate-command"
+          className="overflow-x-auto rounded-lg bg-control px-3 py-2 font-mono text-[12.5px] whitespace-pre-wrap break-all text-fg"
+        >
+          {view.commandText}
+        </pre>
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="flex items-center gap-1.5 text-[13px] text-warning">
+            <ShieldAlert className="size-4 shrink-0" />
+            Roda como um programa neste computador, com as suas permissões.
+          </p>
+          {env.length > 0 && (
+            <Chip tip={`Variáveis de ambiente (valores não mostrados): ${env.join(', ')}`}>
+              + {env.length} {env.length === 1 ? 'variável' : 'variáveis'}
+            </Chip>
+          )}
+          <span className="ml-auto flex gap-1.5">
+            <Button size="sm" variant="ghost" onClick={onCancel}>
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              loading={busy}
+              data-testid="mcp-activate-apply"
+              onClick={onConfirm}
+            >
+              Ativar
+            </Button>
+          </span>
+        </div>
       </div>
     </div>
   )
@@ -401,7 +406,7 @@ function connectorPage(v: McpServerView, names: string[], go: (path: string[]) =
       render: () => (
         <pre
           data-testid="mcp-instructions"
-          className="overflow-auto rounded-lg border border-border bg-bg/70 px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-fg/85"
+          className="overflow-auto rounded-lg bg-control px-3 py-2.5 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap text-fg"
         >
           {instructions}
         </pre>
@@ -469,21 +474,26 @@ function McpServerHeadActions({ view }: { view: McpServerView }): React.JSX.Elem
         Editar
       </Button>
       {confirm ? (
-        <Button
-          size="sm"
-          variant="danger"
-          loading={busy === 'delete'}
-          onClick={() =>
-            void act('delete', () => api.mcp.delete(s.id), 'Erro ao apagar').then(() => go([]))
-          }
-        >
-          Apagar conector?
-        </Button>
+        <>
+          <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+            Cancelar
+          </Button>
+          <Button
+            size="sm"
+            variant="danger"
+            loading={busy === 'delete'}
+            onClick={() =>
+              void act('delete', () => api.mcp.delete(s.id), 'Erro ao apagar').then(() => go([]))
+            }
+          >
+            Apagar conector?
+          </Button>
+        </>
       ) : (
         <Button
           size="sm"
           variant="ghost"
-          className="hover:text-danger"
+          className="text-danger hover:text-danger"
           icon={<Trash2 className="size-3.5" />}
           onClick={() => setConfirm(true)}
         >
@@ -528,11 +538,11 @@ function McpServerPage({ view }: { view: McpServerView }): React.JSX.Element {
         data-testid="mcp-server"
         data-name={s.name}
         data-state={view.status.unavailable ?? view.status.state}
-        className="overflow-hidden rounded-xl border border-border bg-bg/30"
+        className="group-card"
       >
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3.5 py-3">
+        <div className="settings-row flex-row! flex-wrap items-center gap-x-3 gap-y-2">
           <div className="min-w-0 flex-1 space-y-1.5">
-            <McpStatusLine view={view} />
+            <McpStatusLine view={view} className="text-[14px]" />
             <div className="flex flex-wrap items-center gap-1.5">
               <Chip testId="mcp-transport">{mcpTransportLabel(s)}</Chip>
               <Chip tip={`O modelo vê as tools deste conector como mcp__${s.name}__…`}>
@@ -577,8 +587,14 @@ function McpServerPage({ view }: { view: McpServerView }): React.JSX.Element {
           </div>
         </div>
         {target && (
-          <div className="border-t border-border/70 px-3.5 py-2">
-            <code title={target} className="block truncate font-mono text-[11.5px] text-subtle">
+          <div className="settings-row flex-row! items-center gap-4">
+            <span className="shrink-0 text-[14px] leading-5 text-fg">
+              {stdio ? 'Comando' : 'URL'}
+            </span>
+            <code
+              title={target}
+              className="ml-auto min-w-0 truncate font-mono text-[12.5px] text-subtle"
+            >
               {target}
             </code>
           </div>
@@ -616,7 +632,7 @@ function McpServerPage({ view }: { view: McpServerView }): React.JSX.Element {
           title={
             <>
               Tools{' '}
-              <span className="ml-0.5 text-[11px] font-normal text-faint tabular-nums">
+              <span className="ml-0.5 text-[13px] font-normal text-faint tabular-nums">
                 {tools.length}
               </span>
             </>
@@ -630,11 +646,11 @@ function McpServerPage({ view }: { view: McpServerView }): React.JSX.Element {
           }
         >
           {tools.length === 0 ? (
-            <p className="text-[12px] text-subtle">
+            <p className="text-[13px] text-subtle">
               Nenhuma tool vista ainda{runsHere ? ' — reconecte para listar.' : '.'}
             </p>
           ) : (
-            <ul data-testid="mcp-tools" className="space-y-1.5">
+            <ul data-testid="mcp-tools" className="group-card">
               {tools.map((t) => {
                 const own = s.approval.tools?.[t.name] ?? null
                 const title = mcpToolTitle(t)
@@ -643,15 +659,15 @@ function McpServerPage({ view }: { view: McpServerView }): React.JSX.Element {
                     key={t.name}
                     data-testid="mcp-tool"
                     data-tool={t.name}
-                    className="rounded-lg border border-border/80 bg-surface/50 px-2.5 py-2"
+                    className="settings-row"
                   >
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="font-mono text-[12px] text-fg/90">{t.name}</span>
+                      <span className="font-mono text-[13px] text-fg">{t.name}</span>
                       {title !== t.name && (
-                        <span className="truncate text-[12px] text-muted">{title}</span>
+                        <span className="truncate text-[13px] text-muted">{title}</span>
                       )}
                       <McpHintChips tool={t} />
-                      <div className="ml-auto w-[230px] max-w-full">
+                      <div className="ml-auto max-w-full">
                         <McpModeSelector
                           size="sm"
                           value={own}
@@ -665,7 +681,7 @@ function McpServerPage({ view }: { view: McpServerView }): React.JSX.Element {
                     {t.description && (
                       <p
                         title={t.description}
-                        className="mt-1 line-clamp-2 border-l-2 border-border-strong/70 pl-2 text-[11.5px] leading-snug text-subtle"
+                        className="mt-1 line-clamp-2 text-[13px] leading-[18px] text-subtle"
                       >
                         {t.description}
                       </p>
@@ -689,7 +705,7 @@ function McpLog({ view }: { view: McpServerView }): React.JSX.Element {
       {error && (
         <p
           data-testid="mcp-log-error"
-          className="rounded-lg border border-danger/25 bg-danger/[0.06] px-3 py-2 text-[12px] whitespace-pre-wrap text-danger"
+          className="alert alert-danger whitespace-pre-wrap text-danger"
         >
           {error}
         </p>
@@ -697,7 +713,7 @@ function McpLog({ view }: { view: McpServerView }): React.JSX.Element {
       {log.length > 0 && (
         <pre
           data-testid="mcp-log"
-          className="overflow-auto rounded-lg border border-border bg-bg/80 px-3 py-2 font-mono text-[11px] leading-snug whitespace-pre-wrap text-muted"
+          className="overflow-auto rounded-lg bg-control px-3 py-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-muted"
         >
           {log.join('\n')}
         </pre>
@@ -736,36 +752,37 @@ function McpOverrideEditor({ view }: { view: McpServerView }): React.JSX.Element
           )
         }
       >
-        <code className="block rounded-lg border border-border bg-bg/70 px-3 py-2 font-mono text-[11.5px] break-all whitespace-pre-wrap text-fg/85">
+        <code className="block rounded-lg bg-control px-3 py-2.5 font-mono text-[12.5px] break-all whitespace-pre-wrap text-fg">
           {view.commandText}
         </code>
       </PageSection>
-      <PageSection
-        title="Argumentos"
-        aside={
-          <Switch
-            size="sm"
-            checked={d.useArgs}
-            label="Outros argumentos neste computador"
-            onChange={(useArgs) => setD({ ...d, useArgs })}
-          />
-        }
-      >
-        {d.useArgs ? (
-          <AutoTextarea
-            value={d.args}
-            aria-label="Argumentos deste computador (um por linha)"
-            placeholder="um por linha"
-            spellCheck={false}
-            minRows={2}
-            maxRows={8}
-            onChange={(e) => setD({ ...d, args: e.target.value })}
-            className="field font-mono text-[12px]"
-          />
-        ) : (
-          <FromRegistry value={t?.args.join(' ') || '(nenhum)'} />
-        )}
-      </PageSection>
+      {/* opção = linha de card agrupado: título + valor herdado como descrição, switch à direita */}
+      <div className="page-section">
+        <OptionRow
+          label="Outros argumentos neste computador"
+          status={!d.useArgs && <FromRegistry value={t?.args.join(' ') || '(nenhum)'} />}
+          control={
+            <Switch
+              checked={d.useArgs}
+              label="Outros argumentos neste computador"
+              onChange={(useArgs) => setD({ ...d, useArgs })}
+            />
+          }
+        >
+          {d.useArgs && (
+            <AutoTextarea
+              value={d.args}
+              aria-label="Argumentos deste computador (um por linha)"
+              placeholder="um por linha"
+              spellCheck={false}
+              minRows={2}
+              maxRows={8}
+              onChange={(e) => setD({ ...d, args: e.target.value })}
+              className="field mt-2 font-mono text-[12.5px]"
+            />
+          )}
+        </OptionRow>
+      </div>
       <PageSection title="Variáveis" help="Somadas às do cadastro (as daqui vencem).">
         <KvRows
           rows={d.env}
@@ -776,31 +793,31 @@ function McpOverrideEditor({ view }: { view: McpServerView }): React.JSX.Element
           onChange={(env) => setD({ ...d, env })}
         />
       </PageSection>
-      <PageSection
-        title="Pasta"
-        aside={
-          <Switch
-            size="sm"
-            checked={d.useCwd}
-            label="Outra pasta neste computador"
-            onChange={(useCwd) => setD({ ...d, useCwd })}
-          />
-        }
-      >
-        {d.useCwd ? (
-          <input
-            value={d.cwd}
-            aria-label="Pasta deste computador"
-            placeholder="pasta pessoal"
-            spellCheck={false}
-            onChange={(e) => setD({ ...d, cwd: e.target.value })}
-            className="field h-8 w-full font-mono text-[12px]"
-          />
-        ) : (
-          <FromRegistry value={t?.cwd || 'pasta pessoal'} />
-        )}
-      </PageSection>
-      <div className="settings-section flex justify-end gap-1.5">
+      <div className="page-section">
+        <OptionRow
+          label="Outra pasta neste computador"
+          status={!d.useCwd && <FromRegistry value={t?.cwd || 'pasta pessoal'} />}
+          control={
+            <Switch
+              checked={d.useCwd}
+              label="Outra pasta neste computador"
+              onChange={(useCwd) => setD({ ...d, useCwd })}
+            />
+          }
+        >
+          {d.useCwd && (
+            <input
+              value={d.cwd}
+              aria-label="Pasta deste computador"
+              placeholder="pasta pessoal"
+              spellCheck={false}
+              onChange={(e) => setD({ ...d, cwd: e.target.value })}
+              className="field mt-2 h-8 w-full py-0 font-mono text-[12.5px]"
+            />
+          )}
+        </OptionRow>
+      </div>
+      <div className="page-section flex justify-end gap-1.5">
         {o && (
           <Button
             size="sm"
@@ -829,11 +846,11 @@ function McpOverrideEditor({ view }: { view: McpServerView }): React.JSX.Element
 /** Valor do cadastro (sincronizado) quando o ajuste daqui está desligado. */
 function FromRegistry({ value }: { value: string }): React.JSX.Element {
   return (
-    <div className="flex min-w-0 items-center gap-2">
+    <span className="flex min-w-0 items-center gap-2">
       <Chip tip="Vem do cadastro do conector (igual em todos os aparelhos).">do cadastro</Chip>
-      <code title={value} className="truncate font-mono text-[11.5px] text-subtle">
+      <code title={value} className="truncate font-mono text-[12.5px] text-subtle">
         {value}
       </code>
-    </div>
+    </span>
   )
 }

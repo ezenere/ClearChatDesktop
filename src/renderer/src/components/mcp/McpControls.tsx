@@ -15,6 +15,7 @@ import {
   type McpTone
 } from '../../lib/mcp'
 import { Chip } from '../ui/Chip'
+import { Button, IconButton } from '../ui/controls'
 import { Tip } from '../ui/Tooltip'
 
 /**
@@ -45,7 +46,9 @@ export function McpModeSelector({
       data-testid={testId}
       data-value={shown}
       data-inherit={defaultMode && value == null ? 'true' : undefined}
-      className="flex rounded-lg border border-border bg-bg/60 p-0.5"
+      // segmentado único do app (DESIGN §5 `.seg`): o padrão divide a largura; o compacto (por tool)
+      // tem a largura do conteúdo
+      className={cn('seg', size !== 'sm' && 'seg-stretch')}
     >
       {MCP_MODES.map((m) => {
         const selected = shown === m
@@ -72,16 +75,20 @@ export function McpModeSelector({
               data-mode={m}
               data-default={star || undefined}
               onClick={() => onChange(m)}
-              className={cn(
-                'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 transition-colors',
-                size === 'sm' ? 'py-0.5 text-[11px]' : 'py-1 text-[11.5px]',
-                selected ? 'bg-active text-fg shadow-sm' : 'text-subtle hover:text-fg'
-              )}
+              className="seg-item gap-1 px-2"
             >
               <span className="truncate">
                 {size === 'sm' ? MCP_MODE_SHORT[m] : MCP_MODE_LABEL[m]}
               </span>
-              {star && <Star aria-hidden className="size-2.5 shrink-0 fill-current opacity-70" />}
+              {star && (
+                <Star
+                  aria-hidden
+                  className={cn(
+                    'size-2.5 shrink-0 fill-current',
+                    selected ? 'text-accent-strong' : 'text-faint'
+                  )}
+                />
+              )}
             </button>
           </Tip>
         )
@@ -104,11 +111,12 @@ const DOT: Record<McpTone, string> = {
   accent: 'bg-accent-strong animate-pulse-soft',
   neutral: 'bg-faint'
 }
+// o estado vai no ponto; o texto fica `subtle` (só aviso/erro mantêm a cor cheia do token)
 const TEXT: Record<McpTone, string> = {
-  success: 'text-success/90',
-  warning: 'text-warning/90',
-  danger: 'text-danger/90',
-  accent: 'text-accent-strong',
+  success: 'text-subtle',
+  warning: 'text-warning',
+  danger: 'text-danger',
+  accent: 'text-subtle',
   neutral: 'text-subtle'
 }
 
@@ -127,7 +135,7 @@ export function McpStatusLine({
       data-state={st.key}
       tabIndex={st.detail ? 0 : undefined}
       className={cn(
-        'inline-flex min-w-0 items-center gap-1.5 text-[11.5px] outline-none',
+        'inline-flex min-w-0 items-center gap-1.5 text-[13px] outline-none',
         TEXT[st.tone],
         className
       )}
@@ -183,13 +191,13 @@ function SecretInput({
         spellCheck={false}
         autoComplete="off"
         onChange={(e) => onChange(e.target.value)}
-        className="field h-8 pr-8 font-mono text-[12px]"
+        className="field h-9 pr-9 font-mono text-[12.5px]"
       />
       <button
         type="button"
         onClick={() => setShow((s) => !s)}
         aria-label={show ? `Ocultar ${label}` : `Mostrar ${label}`}
-        className="absolute top-1/2 right-1.5 flex size-5 -translate-y-1/2 items-center justify-center rounded text-faint hover:text-fg"
+        className="absolute top-1/2 right-1.5 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-faint hover:bg-hover hover:text-fg"
       >
         {show ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
       </button>
@@ -219,7 +227,7 @@ export function KvRows({
   const set = (i: number, r: Partial<McpKv>): void =>
     onChange(rows.map((x, j) => (j === i ? { ...x, ...r } : x)))
   return (
-    <div data-testid={testId} className="space-y-1.5">
+    <div data-testid={testId} className="space-y-2">
       {rows.map((r, i) => (
         <div key={i} className="flex items-center gap-1.5">
           <input
@@ -228,7 +236,7 @@ export function KvRows({
             placeholder={keyPlaceholder}
             spellCheck={false}
             onChange={(e) => set(i, { key: e.target.value })}
-            className="field h-8 w-[38%] shrink-0 font-mono text-[12px]"
+            className="field h-9 w-[38%] shrink-0 font-mono text-[12.5px]"
           />
           <SecretInput
             value={r.value}
@@ -236,23 +244,25 @@ export function KvRows({
             placeholder={valuePlaceholder}
             onChange={(value) => set(i, { value })}
           />
-          <button
-            type="button"
-            aria-label={`Remover ${what} ${r.key || i + 1}`}
+          <IconButton
+            size="sm"
+            label={`Remover ${what} ${r.key || i + 1}`}
             onClick={() => onChange(rows.filter((_, j) => j !== i))}
-            className="flex size-7 shrink-0 items-center justify-center rounded-md text-faint hover:bg-hover hover:text-danger"
+            className="hover:text-danger"
           >
-            <X className="size-3.5" />
-          </button>
+            <X />
+          </IconButton>
         </div>
       ))}
-      <button
-        type="button"
+      <Button
+        size="sm"
+        variant="ghost"
+        className="-ml-2"
+        icon={<Plus className="size-3.5" />}
         onClick={() => onChange([...rows, { key: '', value: '' }])}
-        className="inline-flex items-center gap-1 text-[11.5px] text-accent-strong hover:underline"
       >
-        <Plus className="size-3" /> {addLabel}
-      </button>
+        {addLabel}
+      </Button>
     </div>
   )
 }

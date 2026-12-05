@@ -15,7 +15,14 @@ import type {
 import { cn } from '../../lib/format'
 import { useStore } from '../../store'
 import { Popover } from '../ui/layers'
-import { Button, Kbd } from '../ui/controls'
+import { Button, IconButton } from '../ui/controls'
+
+/** Atalho da opção (1–9): texto 12 px `faint` sem caixa (o rodapé explica "1–N escolhe"). */
+function OptionKey({ n }: { n: number }): React.JSX.Element {
+  return (
+    <span className="mt-0.5 w-3 shrink-0 text-right text-[12px] text-faint tabular-nums">{n}</span>
+  )
+}
 
 const LUCIDE_NAMES = new Set<string>(iconNames)
 
@@ -67,7 +74,7 @@ function HelpContent({ help }: { help: AskUserHelp }): React.JSX.Element {
       <img src={help.url} alt="Ajuda" className="max-h-[60vh] w-full rounded-lg object-contain" />
     )
   return (
-    <pre className="max-h-[60vh] overflow-auto font-mono text-[12px] leading-[1.45] whitespace-pre text-fg/90">
+    <pre className="max-h-[60vh] overflow-auto font-mono text-[12px] leading-[1.45] whitespace-pre text-muted">
       {help.text}
     </pre>
   )
@@ -88,7 +95,7 @@ function HelpButton({ help }: { help: AskUserHelp }): React.JSX.Element {
           e.stopPropagation()
           setOpen((o) => !o)
         }}
-        className="flex size-6 shrink-0 items-center justify-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-fg"
+        className="flex size-6 shrink-0 items-center justify-center rounded-md text-subtle hover:bg-active hover:text-fg"
       >
         <CircleHelp className="size-3.5" />
       </button>
@@ -117,7 +124,7 @@ function HoverImage({ url, anchor }: { url: string; anchor: HTMLElement }): Reac
   return (
     <div
       data-testid="ask-hover-image"
-      className="pointer-events-none fixed z-50 animate-fade-in rounded-xl border border-border-strong bg-elevated p-2 shadow-popover"
+      className="pointer-events-none fixed z-50 animate-pop-in rounded-xl bg-elevated/90 p-1.5 shadow-popover backdrop-blur-2xl"
       style={{ left, bottom: window.innerHeight - r.top + 8, width: w }}
     >
       <img src={url} alt="" className="max-h-[50vh] w-full rounded-lg object-contain" />
@@ -152,35 +159,22 @@ function OptionRow({
       onMouseEnter={(e) => option.image && setHover(e.currentTarget)}
       onMouseLeave={() => setHover(null)}
       className={cn(
-        'group flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2 transition-colors select-none',
-        checked
-          ? 'border-accent/55 bg-accent-soft/50'
-          : 'border-border bg-bg/30 hover:border-border-strong hover:bg-hover/60'
+        'group flex cursor-pointer items-start gap-3 rounded-[10px] px-2.5 py-2 select-none',
+        checked ? 'bg-accent-soft' : 'hover:bg-hover'
       )}
     >
-      <span
-        className={cn(
-          'mt-0.5 flex size-4 shrink-0 items-center justify-center border transition-colors',
-          multiple ? 'rounded-[5px]' : 'rounded-full',
-          checked ? 'border-accent bg-accent text-white' : 'border-border-strong'
-        )}
-      >
-        {checked &&
-          (multiple ? (
-            <Check className="size-3" strokeWidth={3} />
-          ) : (
-            <span className="size-1.5 rounded-full bg-white" />
-          ))}
+      <span className={cn(multiple ? 'check-box' : 'radio-dot', 'mt-0.5')} data-checked={checked}>
+        {multiple && <Check />}
       </span>
       {option.icon && <OptionIcon icon={option.icon} className="text-accent-strong" />}
       <div className="min-w-0 flex-1">
-        <div className="text-[13.5px] leading-5 text-fg">{option.title}</div>
+        <div className="text-[14px] leading-5 text-fg">{option.title}</div>
         {option.description && (
-          <div className="mt-0.5 text-[12px] leading-snug text-subtle">{option.description}</div>
+          <div className="mt-0.5 text-[13px] leading-snug text-subtle">{option.description}</div>
         )}
       </div>
       {option.help && <HelpButton help={option.help} />}
-      <Kbd>{index + 1}</Kbd>
+      <OptionKey n={index + 1} />
       {hover && option.image && <HoverImage url={option.image} anchor={hover} />}
     </div>
   )
@@ -302,40 +296,41 @@ export function QuestionForm({ request }: { request: QuestionRequest }): React.J
       aria-label={`Questionário: pergunta ${step + 1} de ${qs.length}`}
       onKeyDown={onKeyDown}
       onClick={(e) => e.stopPropagation()}
-      className="px-4 pt-3.5 pb-1 outline-none"
+      className="px-4 pt-3 pb-1 outline-none"
     >
-      <div className="mb-2 flex items-center gap-2 text-[11px] text-subtle">
-        <span className="font-medium text-accent-strong">Pergunta do agente</span>
+      <div className="mb-1 flex min-h-6 items-center gap-1.5 text-[12px] text-subtle">
+        <span className="font-medium text-muted">Pergunta do agente</span>
         {qs.length > 1 && (
           <span data-testid="ask-step" className="tabular-nums">
             {step + 1}/{qs.length}
           </span>
         )}
         <span>{q.multiple ? '· marque uma ou mais' : '· escolha uma'}</span>
-        <button
-          type="button"
+        <IconButton
+          size="xs"
+          label="Cancelar questionário"
+          shortcut="Esc"
           onClick={cancel}
-          className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-subtle transition-colors hover:bg-hover hover:text-fg"
-          aria-label="Cancelar questionário"
+          className="-mr-1.5 ml-auto"
         >
-          <X className="size-3" /> Cancelar <Kbd>Esc</Kbd>
-        </button>
+          <X />
+        </IconButton>
       </div>
       <h3
         id={`ask-q-${request.id}-${step}`}
-        className="text-[14.5px] leading-snug font-medium text-fg"
+        className="text-[14px] leading-5 font-semibold text-fg"
       >
         {q.title}
       </h3>
       {q.description && (
-        <p className="mt-1 text-[12.5px] leading-relaxed whitespace-pre-wrap text-muted">
+        <p className="mt-1 text-[13px] leading-relaxed whitespace-pre-wrap text-subtle">
           {q.description}
         </p>
       )}
       <div
         role={q.multiple ? 'group' : 'radiogroup'}
         aria-labelledby={`ask-q-${request.id}-${step}`}
-        className="mt-2.5 flex max-h-[46vh] flex-col gap-1.5 overflow-y-auto pr-0.5"
+        className="-mx-2.5 mt-2 flex max-h-[46vh] flex-col gap-0.5 overflow-y-auto"
       >
         {q.options.map((o, i) => (
           <OptionRow
@@ -356,30 +351,17 @@ export function QuestionForm({ request }: { request: QuestionRequest }): React.J
             if (!d.otherOn || q.multiple) toggleOther()
           }}
           className={cn(
-            'flex cursor-pointer flex-col rounded-xl border px-3 py-2 transition-colors select-none',
-            d.otherOn
-              ? 'border-accent/55 bg-accent-soft/50'
-              : 'border-border bg-bg/30 hover:border-border-strong hover:bg-hover/60'
+            'flex cursor-pointer flex-col rounded-[10px] px-2.5 py-2 select-none',
+            d.otherOn ? 'bg-accent-soft' : 'hover:bg-hover'
           )}
         >
-          <div className="flex items-center gap-2.5">
-            <span
-              className={cn(
-                'flex size-4 shrink-0 items-center justify-center border transition-colors',
-                q.multiple ? 'rounded-[5px]' : 'rounded-full',
-                d.otherOn ? 'border-accent bg-accent text-white' : 'border-border-strong'
-              )}
-            >
-              {d.otherOn &&
-                (q.multiple ? (
-                  <Check className="size-3" strokeWidth={3} />
-                ) : (
-                  <span className="size-1.5 rounded-full bg-white" />
-                ))}
+          <div className="flex items-center gap-3">
+            <span className={q.multiple ? 'check-box' : 'radio-dot'} data-checked={d.otherOn}>
+              {q.multiple && <Check />}
             </span>
-            <PenLine className="size-[18px] shrink-0 text-subtle" strokeWidth={1.75} />
-            <span className="flex-1 text-[13.5px] text-fg">Outro</span>
-            <Kbd>{q.options.length + 1}</Kbd>
+            <PenLine className="size-4 shrink-0 text-subtle" strokeWidth={1.75} />
+            <span className="flex-1 text-[14px] leading-5 text-fg">Outro</span>
+            <OptionKey n={q.options.length + 1} />
           </div>
           {d.otherOn && (
             <textarea
@@ -400,14 +382,14 @@ export function QuestionForm({ request }: { request: QuestionRequest }): React.J
         </div>
       </div>
       {request.notes?.length ? (
-        <p className="mt-1.5 text-[11px] text-faint">
+        <p className="mt-1.5 text-[12px] text-faint">
           {request.notes.length === 1
             ? '1 imagem não pôde ser carregada.'
             : `${request.notes.length} imagens não puderam ser carregadas.`}
         </p>
       ) : null}
       <div className="mt-2.5 flex items-center gap-2">
-        <span className="text-[11px] text-faint">
+        <span className="text-[12px] text-faint">
           <span className="text-subtle">1–{q.options.length + 1}</span> escolhe ·{' '}
           <span className="text-subtle">Enter</span> {last ? 'envia' : 'avança'}
         </span>
@@ -464,7 +446,7 @@ export function AskUserAnswers({
       {questions.map((q, i) => {
         const a = answers[i] ?? { selected: [] }
         return (
-          <li key={i} className="text-[12.5px] leading-relaxed">
+          <li key={i} className="text-[13px] leading-relaxed">
             <div className="text-muted">
               <span className="mr-1 tabular-nums text-faint">{i + 1}.</span>
               {q.title}
@@ -475,7 +457,7 @@ export function AskUserAnswers({
                 return (
                   <span
                     key={n}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-border bg-elevated px-2 py-0.5 text-fg/90"
+                    className="inline-flex items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-0.5 text-accent-strong"
                   >
                     {o?.icon && <OptionIcon icon={o.icon} className="size-4 [&_svg]:size-3.5" />}
                     {o?.title ?? `opção ${n + 1}`}
@@ -483,7 +465,7 @@ export function AskUserAnswers({
                 )
               })}
               {a.other && (
-                <span className="inline-flex items-start gap-1.5 rounded-md border border-border bg-elevated px-2 py-0.5 whitespace-pre-wrap text-fg/90">
+                <span className="inline-flex items-start gap-1.5 rounded-xl bg-hover px-2.5 py-0.5 whitespace-pre-wrap text-fg">
                   <PenLine className="mt-1 size-3 shrink-0 text-subtle" />
                   <span>
                     <span className="text-subtle">Outro: </span>
@@ -506,7 +488,7 @@ export function AskUserQuestionsList({
   questions: { title: string }[]
 }): React.JSX.Element {
   return (
-    <ol className="space-y-0.5 text-[12.5px] leading-relaxed text-muted">
+    <ol className="space-y-0.5 text-[13px] leading-relaxed text-muted">
       {questions.map((q, i) => (
         <li key={i}>
           <span className="mr-1 tabular-nums text-faint">{i + 1}.</span>

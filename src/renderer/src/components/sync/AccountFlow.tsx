@@ -26,11 +26,8 @@ import { SecretInput } from '../ProviderForm'
 function ErrorLine({ text }: { text: string | null }): React.JSX.Element | null {
   if (!text) return null
   return (
-    <p
-      role="alert"
-      className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/[0.07] px-2.5 py-2 text-[12px] text-danger"
-    >
-      <CircleAlert className="mt-px size-3.5 shrink-0" />
+    <p role="alert" className="alert alert-danger">
+      <CircleAlert />
       <span className="min-w-0 flex-1">{text}</span>
     </p>
   )
@@ -80,12 +77,12 @@ export function ServerPicker({
 
   if (locked)
     return (
-      <div className="rounded-xl border border-border bg-bg/30 px-3 py-2.5 text-[12px] text-muted">
+      <div className="card px-4 py-3 text-[13px] text-fg">
         <span className="flex items-center gap-2">
-          <Server className="size-3.5 text-subtle" />
-          <span className="font-mono">{status.server.url}</span>
+          <Server className="size-4 text-subtle" />
+          <span className="font-mono text-[12.5px]">{status.server.url}</span>
         </span>
-        <span className="mt-1 block text-[11px] text-subtle">
+        <span className="mt-1 block text-[12px] text-subtle">
           Definido por <code className="font-mono">CLEARCHAT_SYNC_URL</code>.
         </span>
         <div className="mt-2 empty:hidden">
@@ -96,7 +93,8 @@ export function ServerPicker({
 
   return (
     <div className="space-y-2">
-      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Servidor">
+      {/* escolha única = linhas do card agrupado com rádio (nunca card com borda colorida) */}
+      <div className="group-card" role="radiogroup" aria-label="Servidor">
         {(
           [
             ['official', 'ClearChat', OFFICIAL_SYNC_LABEL, Cloud],
@@ -115,22 +113,17 @@ export function ServerPicker({
               if (k === 'official') void apply('official')
               else onInfo(null)
             }}
-            className={cn(
-              'flex items-start gap-2.5 rounded-xl border px-3 py-2.5 text-left transition-colors',
-              kind === k
-                ? 'border-accent/60 bg-accent-soft/40'
-                : 'border-border bg-bg/30 hover:border-border-strong'
-            )}
+            className="settings-row w-full flex-row! items-center gap-3 text-left outline-none hover:bg-hover focus-visible:bg-hover"
           >
-            <Icon
-              className={cn(
-                'mt-0.5 size-4 shrink-0',
-                kind === k ? 'text-accent-strong' : 'text-subtle'
-              )}
-            />
-            <span className="min-w-0">
-              <span className="block text-[13px] font-medium">{title}</span>
-              <span className="block truncate text-[11.5px] text-subtle">{sub}</span>
+            <span className="radio-dot" data-checked={kind === k || undefined} />
+            <span className="icon-tile">
+              <Icon className={cn(kind === k && 'text-accent-strong')} />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-[14px] leading-5 text-fg">{title}</span>
+              <span className="mt-0.5 block truncate text-[13px] leading-[18px] text-subtle">
+                {sub}
+              </span>
             </span>
           </button>
         ))}
@@ -147,18 +140,18 @@ export function ServerPicker({
             value={url}
             onChange={(e) => setUrl(e.target.value)}
             placeholder="https://sync.exemplo.com ou 192.168.0.10:8080"
-            className="field min-w-0 flex-1 font-mono text-[12.5px]"
+            className="field h-9 min-w-0 flex-1 font-mono text-[12.5px]"
             data-testid="server-url"
             autoFocus
           />
-          <Button type="submit" loading={checking} disabled={!url.trim()}>
+          <Button type="submit" size="lg" loading={checking} disabled={!url.trim()}>
             Verificar
           </Button>
         </form>
       )}
       {info && (
         <p
-          className="flex items-center gap-1.5 text-[11.5px] text-subtle"
+          className="flex items-center gap-1.5 px-0.5 text-[13px] text-subtle"
           data-testid="server-info"
         >
           <span className="size-1.5 rounded-full bg-success" />
@@ -167,10 +160,12 @@ export function ServerPicker({
         </p>
       )}
       {info?.insecure && (
-        <p className="flex items-start gap-2 rounded-lg border border-warning/25 bg-warning/[0.07] px-2.5 py-2 text-[11.5px] text-warning">
-          <TriangleAlert className="mt-px size-3.5 shrink-0" />
-          Sem criptografia de transporte (http://) — use só em rede local. Os dados continuam
-          cifrados ponta a ponta, mas tokens e metadados não.
+        <p className="alert alert-warning">
+          <TriangleAlert />
+          <span>
+            Sem criptografia de transporte (http://) — use só em rede local. Os dados continuam
+            cifrados ponta a ponta, mas tokens e metadados não.
+          </span>
         </p>
       )}
       <ErrorLine text={error} />
@@ -201,7 +196,7 @@ export function AccountFlow({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  if (!status) return <p className="text-xs text-subtle">Carregando…</p>
+  if (!status) return <p className="text-[13px] text-subtle">Carregando…</p>
 
   const act = async (fn: () => Promise<unknown>): Promise<boolean> => {
     setBusy(true)
@@ -219,13 +214,9 @@ export function AccountFlow({
   }
 
   const signOut = (
-    <button
-      type="button"
-      onClick={() => void act(() => api.sync.logout())}
-      className="text-[12px] text-subtle hover:text-fg"
-    >
+    <Button size="sm" variant="ghost" onClick={() => void act(() => api.sync.logout())}>
       Sair desta conta
-    </button>
+    </Button>
   )
 
   // ---- conta sem chaves ----
@@ -233,7 +224,7 @@ export function AccountFlow({
     return (
       <div className="space-y-3">
         <Header icon={KeyRound} title="Defina a senha de criptografia">
-          A conta <b className="font-medium text-fg/90">{status.account?.email}</b> ainda não tem a
+          A conta <b className="font-medium text-fg">{status.account?.email}</b> ainda não tem a
           senha que protege seus dados. Ela é criada no site (junto com a chave de recuperação).
         </Header>
         <ErrorLine text={error} />
@@ -277,7 +268,7 @@ export function AccountFlow({
             value={rk}
             onChange={(e) => setRk(e.target.value)}
             placeholder="XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"
-            className="field font-mono text-[12.5px] tracking-wide uppercase"
+            className="field h-9 font-mono text-[12.5px] uppercase"
             autoFocus
             spellCheck={false}
           />
@@ -322,8 +313,8 @@ export function AccountFlow({
         }}
       >
         <Header icon={LockKeyhole} title="Desbloquear seus dados">
-          Conectado como <b className="font-medium text-fg/90">{status.account?.email}</b>. A senha
-          de criptografia nunca sai deste computador: ela abre a chave que decifra seus dados.
+          Conectado como <b className="font-medium text-fg">{status.account?.email}</b>. A senha de
+          criptografia nunca sai deste computador: ela abre a chave que decifra seus dados.
         </Header>
         <div>
           <Label>Senha de criptografia</Label>
@@ -331,14 +322,10 @@ export function AccountFlow({
         </div>
         <RememberRow remember={remember} setRemember={setRemember} />
         <ErrorLine text={error} />
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setRecovery(true)}
-            className="text-[12px] text-subtle hover:text-fg"
-          >
+        <div className="flex items-center gap-1">
+          <Button size="sm" variant="ghost" className="-ml-2.5" onClick={() => setRecovery(true)}>
             Usei minha chave de recuperação
-          </button>
+          </Button>
           {signOut}
           <Button
             type="submit"
@@ -351,7 +338,7 @@ export function AccountFlow({
           </Button>
         </div>
         {busy && (
-          <p className="text-[11.5px] text-subtle">Derivando a chave e baixando seus dados…</p>
+          <p className="text-[13px] text-subtle">Derivando a chave e baixando seus dados…</p>
         )}
       </form>
     )
@@ -361,14 +348,14 @@ export function AccountFlow({
 
   if (status.phase === 'ready')
     return (
-      <p className="text-[12.5px] text-muted">
+      <p className="text-[13px] text-muted">
         Conectado como <b className="font-medium text-fg">{status.account?.email}</b>.
       </p>
     )
 
   // ---- deslogado: servidor + e-mail + código ----
   return (
-    <div className="space-y-4">
+    <div className="space-y-5">
       {!compact && (
         <Header icon={Cloud} title={info ? `Entrar em ${info.name}` : 'Entrar na sua conta'}>
           Sincronize provedores, chats, personas e memórias entre seus dispositivos — tudo cifrado
@@ -390,18 +377,19 @@ export function AccountFlow({
           <Label>E-mail</Label>
           <div className="flex gap-2">
             <div className="relative min-w-0 flex-1">
-              <Mail className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+              <Mail className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle" />
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
                 placeholder="voce@exemplo.com"
-                className="field pl-8"
+                className="field h-9 pl-9"
                 data-testid="sync-email"
               />
             </div>
             <Button
               type="submit"
+              size="lg"
               variant="primary"
               loading={busy}
               disabled={!email.trim() || !info}
@@ -409,7 +397,7 @@ export function AccountFlow({
               Enviar código
             </Button>
           </div>
-          <p className="text-[11.5px] text-subtle">
+          <p className="text-[13px] text-subtle">
             Você recebe um código de 6 dígitos por e-mail
             {info?.captcha ? ' (depois de uma verificação rápida)' : ''}.
           </p>
@@ -430,32 +418,38 @@ export function AccountFlow({
               inputMode="numeric"
               autoComplete="one-time-code"
               placeholder="000000"
-              className="field w-40 text-center font-mono text-[16px] tracking-[0.4em]"
+              className="field h-9 w-40 text-center font-mono text-[16px]"
               data-testid="sync-code"
               autoFocus
             />
-            <Button type="submit" variant="primary" loading={busy} disabled={code.length !== 6}>
+            <Button
+              type="submit"
+              size="lg"
+              variant="primary"
+              loading={busy}
+              disabled={code.length !== 6}
+            >
               Entrar <ArrowRight className="size-3.5" />
             </Button>
           </div>
-          <div className="flex gap-3 text-[12px] text-subtle">
-            <button type="button" className="hover:text-fg" onClick={() => setStep('email')}>
+          <div className="-ml-2.5 flex gap-1">
+            <Button size="sm" variant="ghost" onClick={() => setStep('email')}>
               Trocar e-mail
-            </button>
-            <button
-              type="button"
-              className="hover:text-fg"
+            </Button>
+            <Button
+              size="sm"
+              variant="ghost"
               onClick={() => void act(() => api.sync.requestCode(email))}
             >
               Reenviar código
-            </button>
+            </Button>
           </div>
         </form>
       )}
       <ErrorLine text={error} />
-      <div className="flex items-center gap-2 border-t border-border pt-3">
+      <div className="flex items-center gap-2">
         {info?.signupOpen ? (
-          <p className="text-[12px] text-subtle">
+          <p className="text-[13px] text-subtle">
             Não tem conta?{' '}
             <button
               type="button"
@@ -463,11 +457,11 @@ export function AccountFlow({
               onClick={() => void api.sync.openSignup()}
               className="inline-flex items-center gap-1 font-medium text-accent-strong hover:underline"
             >
-              Criar conta <ExternalLink className="size-3" />
+              Criar conta <ExternalLink className="size-3.5" />
             </button>
           </p>
         ) : (
-          info && <p className="text-[12px] text-subtle">Cadastro só por convite neste servidor.</p>
+          info && <p className="text-[13px] text-subtle">Cadastro só por convite neste servidor.</p>
         )}
         {onCancel && (
           <Button variant="ghost" className="ml-auto" onClick={onCancel}>
@@ -490,12 +484,12 @@ function Header({
 }): React.JSX.Element {
   return (
     <div className="flex items-start gap-3">
-      <div className="flex size-9 shrink-0 items-center justify-center rounded-xl border border-border bg-elevated">
-        <Icon className="size-4 text-accent-strong" />
-      </div>
+      <span className="icon-tile" data-size="lg">
+        <Icon className="text-accent-strong" />
+      </span>
       <div className="min-w-0">
-        <h3 className="text-[14px] font-semibold tracking-tight">{title}</h3>
-        <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">{children}</p>
+        <h3 className="text-[15px] leading-[22px] font-semibold text-fg">{title}</h3>
+        <p className="mt-0.5 text-[13px] leading-[18px] text-subtle">{children}</p>
       </div>
     </div>
   )
@@ -509,15 +503,17 @@ function RememberRow({
   setRemember: (v: boolean) => void
 }): React.JSX.Element {
   return (
-    <label className="flex items-center gap-2.5 text-[12.5px] text-muted">
-      <Switch checked={remember} onChange={setRemember} size="sm" />
-      <span>
-        Lembrar neste computador
-        <span className="block text-[11px] text-subtle">
-          A chave fica no chaveiro do sistema; desligado, pede a senha a cada abertura.
+    <div className="group-card">
+      <label className="settings-row cursor-pointer flex-row! items-center gap-4">
+        <span className="min-w-0 flex-1 text-[14px] leading-5 text-fg">
+          Lembrar neste computador
+          <span className="mt-0.5 block text-[13px] leading-[18px] text-subtle">
+            A chave fica no chaveiro do sistema; desligado, pede a senha a cada abertura.
+          </span>
         </span>
-      </span>
-    </label>
+        <Switch checked={remember} onChange={setRemember} />
+      </label>
+    </div>
   )
 }
 
@@ -540,10 +536,10 @@ function MergeChoice({ status }: { status: SyncStatus }): React.JSX.Element {
     }
   }
   const row = (label: string, a?: number, b?: number): React.JSX.Element => (
-    <tr className="border-t border-border/70">
-      <td className="py-1.5 text-muted">{label}</td>
-      <td className="py-1.5 text-right font-mono">{a ?? '—'}</td>
-      <td className="py-1.5 text-right font-mono">{b ?? '—'}</td>
+    <tr className="border-t border-border">
+      <td className="px-4 py-2.5 text-fg">{label}</td>
+      <td className="px-4 py-2.5 text-right text-muted tabular-nums">{a ?? '—'}</td>
+      <td className="px-4 py-2.5 text-right text-muted tabular-nums">{b ?? '—'}</td>
     </tr>
   )
   return (
@@ -554,45 +550,44 @@ function MergeChoice({ status }: { status: SyncStatus }): React.JSX.Element {
         descartada.
       </Header>
       {m && (
-        <table className="w-full text-[12px]">
-          <thead>
-            <tr className="text-[11px] text-subtle">
-              <th className="pb-1 text-left font-normal" />
-              <th className="pb-1 text-right font-normal">Neste computador</th>
-              <th className="pb-1 text-right font-normal">Online</th>
-            </tr>
-          </thead>
-          <tbody>
-            {row('Provedores', m.local.providers, m.online.providers)}
-            {row('Chats', m.local.chats, m.online.chats)}
-            {row('Personas', m.local.presets, m.online.presets)}
-            {row('Memórias', m.local.memories, m.online.memories)}
-          </tbody>
-        </table>
+        <div className="group-card">
+          <table className="w-full text-[13px]">
+            <thead>
+              <tr className="text-[12px] text-subtle">
+                <th className="px-4 pt-2.5 pb-2 text-left font-normal" />
+                <th className="px-4 pt-2.5 pb-2 text-right font-normal">Neste computador</th>
+                <th className="px-4 pt-2.5 pb-2 text-right font-normal">Online</th>
+              </tr>
+            </thead>
+            <tbody>
+              {row('Provedores', m.local.providers, m.online.providers)}
+              {row('Chats', m.local.chats, m.online.chats)}
+              {row('Personas', m.local.presets, m.online.presets)}
+              {row('Memórias', m.local.memories, m.online.memories)}
+            </tbody>
+          </table>
+        </div>
       )}
       {!!m?.conflictingChats && (
-        <p className="flex items-start gap-2 rounded-lg border border-warning/25 bg-warning/[0.07] px-2.5 py-2 text-[12px] text-warning">
-          <TriangleAlert className="mt-px size-3.5 shrink-0" />
+        <p className="alert alert-warning">
+          <TriangleAlert />
           {m.conflictingChats === 1
             ? '1 chat existe nos dois lados com histórias diferentes; a versão não priorizada será apagada.'
             : `${m.conflictingChats} chats existem nos dois lados com histórias diferentes; a versão não priorizada será apagada.`}
         </p>
       )}
       {!!m?.liveChats && (
-        <p
-          data-testid="merge-live-chats"
-          className="flex items-start gap-2 rounded-lg border border-border bg-elevated/60 px-2.5 py-2 text-[12px] text-muted"
-        >
-          <Radio className="mt-px size-3.5 shrink-0 text-accent-strong" />
+        <p data-testid="merge-live-chats" className="alert alert-accent">
+          <Radio />
           {m.liveChats === 1
             ? '1 chat só ao vivo continua só neste dispositivo (fica fora do merge). Para enviá-lo, use “Salvar online” no menu do chat.'
             : `${m.liveChats} chats só ao vivo continuam só neste dispositivo (ficam fora do merge). Para enviá-los, use “Salvar online” no menu de cada chat.`}
         </p>
       )}
       <ErrorLine text={error} />
-      <div className="grid grid-cols-2 gap-2">
+      <div className="flex justify-end gap-2">
         <Button
-          size="lg"
+          variant="secondary"
           loading={busy === 'online'}
           disabled={!!busy}
           onClick={() => void choose('online')}
@@ -600,7 +595,6 @@ function MergeChoice({ status }: { status: SyncStatus }): React.JSX.Element {
           Priorizar online
         </Button>
         <Button
-          size="lg"
           variant="primary"
           loading={busy === 'local'}
           disabled={!!busy}

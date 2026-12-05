@@ -13,14 +13,14 @@ import { api, errorMessage } from '../../lib/api'
 import { cn } from '../../lib/format'
 import { emptyMcpDraft, mcpDraftOf, mcpDraftToInput, type McpDraft } from '../../lib/mcp'
 import { useStore } from '../../store'
-import { ToggleRow } from '../panel/fields'
+import { OptionRow, ToggleRow } from '../panel/fields'
 import { AutoTextarea, Button, Label } from '../ui/controls'
 import { KvRows } from './McpControls'
 
 function FieldError({ text }: { text?: string }): React.JSX.Element | null {
   if (!text) return null
   return (
-    <p data-testid="mcp-field-error" className="mt-1 text-[11.5px] text-danger">
+    <p data-testid="mcp-field-error" className="mt-1 text-[12px] text-danger">
       {text}
     </p>
   )
@@ -70,10 +70,7 @@ export function McpServerForm({
 
   const stdio = d.type === 'stdio'
   return (
-    <div
-      data-testid="mcp-form"
-      className="animate-fade-in space-y-3.5 rounded-xl border border-border-strong/70 bg-bg/40 p-4"
-    >
+    <div data-testid="mcp-form" className="animate-fade-in space-y-3.5">
       <div className="grid grid-cols-2 gap-3">
         <div>
           <Label>Título</Label>
@@ -82,7 +79,7 @@ export function McpServerForm({
             aria-label="Título do conector"
             placeholder="Ex.: GitHub da empresa"
             onChange={(e) => patch({ title: e.target.value })}
-            className="field h-8 text-[13px]"
+            className="field h-9 py-0 text-[13px]"
           />
         </div>
         <div>
@@ -95,7 +92,10 @@ export function McpServerForm({
             placeholder="github"
             spellCheck={false}
             onChange={(e) => patch({ name: e.target.value, nameTouched: true })}
-            className={cn('field h-8 font-mono text-[12.5px]', errors.name && 'border-danger/50')}
+            className={cn(
+              'field h-9 py-0 font-mono text-[12.5px]',
+              errors.name && 'border-danger!'
+            )}
           />
           <FieldError text={errors.name} />
         </div>
@@ -103,11 +103,7 @@ export function McpServerForm({
 
       <div>
         <Label>Tipo</Label>
-        <div
-          role="radiogroup"
-          aria-label="Tipo do conector"
-          className="flex rounded-lg border border-border bg-bg/60 p-0.5"
-        >
+        <div role="radiogroup" aria-label="Tipo do conector" className="seg">
           {(
             [
               ['stdio', 'Local (stdio)'],
@@ -120,10 +116,7 @@ export function McpServerForm({
               role="radio"
               aria-checked={d.type === t}
               onClick={() => patch({ type: t })}
-              className={cn(
-                'flex-1 rounded-md px-2 py-1 text-[12px] transition-colors',
-                d.type === t ? 'bg-active text-fg shadow-sm' : 'text-subtle hover:text-fg'
-              )}
+              className="seg-item"
             >
               {label}
             </button>
@@ -144,8 +137,8 @@ export function McpServerForm({
               spellCheck={false}
               onChange={(e) => patch({ command: e.target.value })}
               className={cn(
-                'field h-8 font-mono text-[12.5px]',
-                errors.command && 'border-danger/50'
+                'field h-9 py-0 font-mono text-[12.5px]',
+                errors.command && 'border-danger!'
               )}
             />
             <FieldError text={errors.command} />
@@ -160,7 +153,7 @@ export function McpServerForm({
               minRows={2}
               maxRows={8}
               onChange={(e) => patch({ args: e.target.value })}
-              className="field font-mono text-[12px] leading-relaxed"
+              className="field font-mono text-[12.5px] leading-relaxed"
             />
           </div>
           <div>
@@ -187,12 +180,12 @@ export function McpServerForm({
                 placeholder="pasta pessoal"
                 spellCheck={false}
                 onChange={(e) => patch({ cwd: e.target.value })}
-                className="field h-8 min-w-0 flex-1 font-mono text-[12px]"
+                className="field h-9 min-w-0 flex-1 py-0 font-mono text-[12.5px]"
               />
               <Button
-                size="sm"
-                variant="ghost"
-                icon={<FolderOpen className="size-3.5" />}
+                size="lg"
+                variant="secondary"
+                icon={<FolderOpen className="size-4" />}
                 onClick={() =>
                   void run(async () => {
                     const dir = await api.fs.pickDirectory()
@@ -215,7 +208,10 @@ export function McpServerForm({
               placeholder="https://mcp.exemplo.com/mcp"
               spellCheck={false}
               onChange={(e) => patch({ url: e.target.value })}
-              className={cn('field h-8 font-mono text-[12.5px]', errors.url && 'border-danger/50')}
+              className={cn(
+                'field h-9 py-0 font-mono text-[12.5px]',
+                errors.url && 'border-danger!'
+              )}
             />
             <FieldError text={errors.url} />
           </div>
@@ -243,22 +239,32 @@ export function McpServerForm({
         </>
       )}
 
-      <div className="flex items-center gap-2.5">
-        <div className="min-w-0 flex-1 text-[13px] text-fg/90">Tempo máximo por chamada</div>
-        <input
-          value={d.timeout}
-          aria-label="Tempo máximo por chamada (segundos)"
-          inputMode="numeric"
-          placeholder={String(MCP_DEFAULT_TIMEOUT_MS / 1000)}
-          onChange={(e) => patch({ timeout: e.target.value })}
-          className={cn(
-            'field h-7 w-[72px] px-2 py-0 text-right font-mono text-[12px] tabular-nums',
-            errors.timeout && 'border-danger/50'
-          )}
-        />
-        <span className="text-[12px] text-subtle">s</span>
-      </div>
-      <FieldError text={errors.timeout} />
+      <OptionRow
+        label="Tempo máximo por chamada"
+        status={
+          errors.timeout && (
+            <span data-testid="mcp-field-error" className="text-danger">
+              {errors.timeout}
+            </span>
+          )
+        }
+        control={
+          <>
+            <input
+              value={d.timeout}
+              aria-label="Tempo máximo por chamada (segundos)"
+              inputMode="numeric"
+              placeholder={String(MCP_DEFAULT_TIMEOUT_MS / 1000)}
+              onChange={(e) => patch({ timeout: e.target.value })}
+              className={cn(
+                'field h-8 w-24 px-2.5 py-0 text-right text-[13px] tabular-nums',
+                errors.timeout && 'border-danger!'
+              )}
+            />
+            <span className="w-3 text-[13px] text-subtle">s</span>
+          </>
+        }
+      />
       <FieldError text={errors.form} />
 
       <div className="flex items-center justify-end gap-2">

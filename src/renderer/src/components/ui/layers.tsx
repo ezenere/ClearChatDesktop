@@ -26,6 +26,7 @@ export function Modal({
   height,
   bodyClassName,
   bare,
+  floatingHeader,
   testId
 }: {
   open: boolean
@@ -40,6 +41,12 @@ export function Modal({
   bodyClassName?: string
   /** Corpo sem padding nem rolagem própria (o conteúdo monta o próprio layout — ex.: Configurações). */
   bare?: boolean
+  /**
+   * Sem faixa de título (janela larga): o título fica só para leitores de tela e o × flutua no canto
+   * do conteúdo — o conteúdo mostra o próprio título (ex.: Configurações, título na barra lateral).
+   * Abaixo de 960 px o cabeçalho normal volta. Estilo em styles.css (`[data-modal-header]`).
+   */
+  floatingHeader?: boolean
   testId?: string
 }): React.JSX.Element | null {
   useEscapeLayer(open, onClose)
@@ -56,7 +63,7 @@ export function Modal({
   if (!open) return null
   return createPortal(
     <div
-      className="no-drag fixed inset-0 z-50 flex animate-fade-in items-start justify-center bg-black/55 px-6 pt-[9vh] pb-6 backdrop-blur-[2px]"
+      className="no-drag fixed inset-0 z-50 flex animate-fade-in items-start justify-center bg-overlay px-6 pt-[9vh] pb-6 backdrop-blur-[4px]"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -68,17 +75,26 @@ export function Modal({
         aria-labelledby={titleId}
         tabIndex={-1}
         data-testid={testId}
-        className="flex max-h-[84vh] w-full animate-pop-in flex-col overflow-hidden rounded-2xl border border-border-strong/60 bg-surface shadow-modal outline-none"
+        data-modal-header={floatingHeader ? 'floating' : undefined}
+        className="relative flex max-h-[84vh] w-full animate-modal-in flex-col overflow-hidden rounded-card bg-bg shadow-modal outline-none"
         style={{ maxWidth: width, height }}
       >
-        <div className="flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
-          <div className="min-w-0 flex-1">
-            <h2 id={titleId} className="text-[15px] font-semibold tracking-tight">
+        <div className="modal-head flex shrink-0 items-start gap-3 px-5 pt-4 pb-3">
+          <div className="modal-head-title min-w-0 flex-1">
+            <h2 id={titleId} className="text-[16px] leading-[22px] font-semibold tracking-[-0.1px]">
               {title}
             </h2>
-            {subtitle && <p className="mt-0.5 text-xs text-subtle">{subtitle}</p>}
+            {subtitle && (
+              <p className="mt-0.5 text-[13px] leading-[18px] text-subtle">{subtitle}</p>
+            )}
           </div>
-          <IconButton label="Fechar" shortcut="Esc" size="sm" onClick={onClose} className="-mr-1.5">
+          <IconButton
+            label="Fechar"
+            shortcut="Esc"
+            size="sm"
+            onClick={onClose}
+            className="modal-head-close -mr-1.5"
+          >
             <X />
           </IconButton>
         </div>
@@ -92,7 +108,7 @@ export function Modal({
           {children}
         </div>
         {footer && (
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border bg-bg/30 px-5 py-3">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-border px-5 py-3">
             {footer}
           </div>
         )}
@@ -182,7 +198,7 @@ export function Popover({
       style={style}
       data-popover
       className={cn(
-        'no-drag z-[60] flex animate-pop-in flex-col overflow-hidden rounded-xl border border-border-strong/70 bg-elevated shadow-popover',
+        'no-drag z-[60] flex origin-top animate-pop-in flex-col overflow-hidden rounded-xl bg-elevated/90 shadow-popover backdrop-blur-2xl',
         className
       )}
     >

@@ -180,12 +180,12 @@ export function VoiceCallPanel({ open }: { open: boolean }): React.JSX.Element |
   return (
     <div
       data-testid="voice-call-panel"
-      className="flex w-full flex-col gap-2 rounded-2xl border border-border-strong/70 bg-elevated px-3 py-2.5 shadow-popover"
+      className="stack-card flex w-full animate-pop-in flex-col gap-3 px-4 py-3"
     >
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-        <span className="text-[11.5px] font-medium text-fg/90">Atos de fala curta</span>
-        <div className="flex items-center gap-1.5">
-          <span className="text-[10.5px] text-subtle">Preâmbulos</span>
+        <span className="text-[13px] font-medium text-fg">Atos de fala curta</span>
+        <div className="flex items-center gap-2">
+          <span className="text-[13px] text-subtle">Preâmbulos</span>
           <InheritChoice
             label="Preâmbulos"
             testId="voice-call-toggle-fillers"
@@ -199,11 +199,11 @@ export function VoiceCallPanel({ open }: { open: boolean }): React.JSX.Element |
             onChange={(v) => setFillers(v === null ? 'inherit' : { enabled: v })}
           />
         </div>
-        <span className="ml-auto text-[10.5px] text-subtle">★ = padrão global</span>
+        <span className="ml-auto text-[12px] text-faint">★ = padrão global</span>
       </div>
       <div
         data-testid="voice-call-metrics"
-        className="flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-border/60 pt-1.5 text-[10.5px] text-subtle"
+        className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[12px] text-subtle"
       >
         <span data-testid="voice-call-filler-played">preâmbulos: {metrics.fillerPlayed}</span>
         {metrics.delayPlayed.keepAlive + metrics.delayPlayed.thanks > 0 && (
@@ -224,10 +224,10 @@ export function VoiceCallPanel({ open }: { open: boolean }): React.JSX.Element |
         )}
       </div>
       <SkipReadout skipped={metrics.skipped} />
-      <details data-testid="voice-call-panel-model" className="border-t border-border/60 pt-1.5">
-        <summary className="cursor-pointer text-[11px] text-subtle select-none hover:text-fg">
+      <details data-testid="voice-call-panel-model">
+        <summary className="cursor-pointer text-[13px] text-subtle select-none hover:text-fg">
           Modelo da chamada:{' '}
-          <span className="text-fg/80">
+          <span className="text-fg">
             {resolved.model ? resolved.model.model : `o do chat (${chatModel || '—'})`}
           </span>
         </summary>
@@ -249,7 +249,7 @@ export function VoiceCallPanel({ open }: { open: boolean }): React.JSX.Element |
       </details>
       <ul
         data-testid="voice-call-timeline"
-        className="max-h-[180px] space-y-0.5 overflow-y-auto font-mono text-[10.5px] leading-4 text-subtle"
+        className="max-h-[180px] space-y-0.5 overflow-y-auto rounded-lg bg-control px-3 py-2 font-mono text-[12px] leading-[18px] text-muted"
       >
         {timeline.length === 0 && <li className="text-faint">sem eventos ainda</li>}
         {timeline.map((e, i) => (
@@ -288,7 +288,7 @@ function SkipReadout({
     if (!entries.length) return null
     return (
       <div data-testid={testId} className="flex flex-wrap gap-x-2 gap-y-0.5">
-        <span className="text-fg/80">{label} não tocou:</span>
+        <span className="text-muted">{label} não tocou:</span>
         {entries.map(([reason, n]) => (
           <span key={reason} data-reason={reason} title={reason}>
             {describe(reason)} ×{n}
@@ -306,7 +306,7 @@ function SkipReadout({
   })
   if (!a && !b && !c) return null
   return (
-    <div data-testid="voice-call-skips" className="space-y-0.5 text-[10.5px] text-subtle">
+    <div data-testid="voice-call-skips" className="space-y-0.5 text-[12px] text-subtle">
       {a}
       {b}
       {c}

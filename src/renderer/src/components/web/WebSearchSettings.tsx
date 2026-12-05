@@ -41,7 +41,9 @@ import { cn } from '../../lib/format'
 import { useStore } from '../../store'
 import { Button, IconButton, Label, Switch } from '../ui/controls'
 import { Select } from '../ui/Select'
-import { ApiInfo, C, Tip } from '../ui/Tooltip'
+import { ApiInfo, C, HelpTip, Tip } from '../ui/Tooltip'
+import { Chip } from '../ui/Chip'
+import { SettingsGroup, SettingsRow } from '../ui/settingsRows'
 import { SettingsPages } from '../SettingsPages'
 import { buildPages, usePageNav, type PageSpec } from '../ui/pageNodes'
 import { settingsTabShape } from '../../lib/settingsNav'
@@ -59,7 +61,7 @@ function EnginesHelp(): React.JSX.Element {
   return (
     <>
       Cada pesquisa do <span className="font-mono">web_search</span> usa{' '}
-      <strong className="text-fg/80">um buscador só</strong>: o primeiro habilitado da lista. Se ele
+      <strong className="text-fg">um buscador só</strong>: o primeiro habilitado da lista. Se ele
       falhar (sem chave ou chave inválida, limite de uso/cota, captcha/bloqueio, erro de rede ou
       resposta vazia), a mesma pesquisa passa para o próximo habilitado — os resultados nunca são
       misturados, e a 1ª linha do resultado diz qual buscador respondeu e qual falhou antes. Arraste
@@ -110,17 +112,20 @@ export function WebSearchPages(): React.JSX.Element {
 
   const mainPage = (
     <div className="space-y-6" data-testid="web-search-settings">
-      <section>
-        <div className="mb-3 flex items-baseline gap-2">
-          <span className="text-[13px] font-medium text-fg/90">Buscadores, em ordem de uso</span>
-          <span className="text-[11px] text-subtle">
+      {/* uma lista = um card agrupado com uma linha por buscador (DESIGN §7) */}
+      <section className="space-y-2">
+        <div className="flex items-baseline gap-2 px-0.5">
+          <h3 className="text-[15px] leading-[22px] font-semibold text-fg">
+            Buscadores, em ordem de uso
+          </h3>
+          <span className="text-[13px] text-subtle">
             {engines ? `${enabledCount} habilitado${enabledCount === 1 ? '' : 's'}` : ''}
           </span>
         </div>
         {!engines ? (
-          <div className="h-40 animate-pulse rounded-xl border border-border bg-elevated/30" />
+          <div className="h-40 animate-pulse rounded-card bg-hover" />
         ) : (
-          <ol className="space-y-2" data-testid="web-engines">
+          <ol className="group-card" data-testid="web-engines">
             {engines.map((e, i) => (
               <EngineRow
                 key={e.id}
@@ -152,9 +157,9 @@ export function WebSearchPages(): React.JSX.Element {
           </ol>
         )}
         {engines && enabledCount === 0 && (
-          <p className="mt-2 flex items-center gap-1.5 text-xs text-warning">
-            <CircleAlert className="size-3.5" /> Nenhum buscador habilitado: o web_search vai
-            retornar erro.
+          <p className="alert alert-warning">
+            <CircleAlert />
+            <span>Nenhum buscador habilitado: o web_search vai retornar erro.</span>
           </p>
         )}
       </section>
@@ -177,11 +182,10 @@ export function WebSearchPages(): React.JSX.Element {
       aside: e && (
         <>
           <EngineInfo engine={e} />
-          <span
-            data-testid="engine-status"
-            className={cn('ml-auto text-[11px]', e.enabled ? 'text-success' : 'text-subtle')}
-          >
-            {e.enabled ? `habilitado · ${pos}º na ordem` : 'desligado'}
+          <span data-testid="engine-status" className="ml-auto inline-flex">
+            <Chip tone={e.enabled ? 'success' : 'neutral'}>
+              {e.enabled ? `habilitado · ${pos}º na ordem` : 'desligado'}
+            </Chip>
           </span>
         </>
       ),
@@ -193,7 +197,7 @@ export function WebSearchPages(): React.JSX.Element {
             onState={setEngines}
           />
         ) : (
-          <div className="h-40 animate-pulse rounded-xl border border-border bg-elevated/30" />
+          <div className="h-40 animate-pulse rounded-card bg-hover" />
         )
     }
   }
@@ -277,21 +281,20 @@ function EngineRow({
         onDrop()
       }}
       className={cn(
-        'group relative rounded-xl border bg-elevated/40 transition-[border-color,opacity,box-shadow,background-color] duration-100',
-        e.enabled ? 'border-border' : 'border-border/60',
+        'settings-row group gap-2 pl-2!',
         needsKey && 'hover:bg-hover',
         dragging && 'opacity-40',
-        dropTarget && 'border-accent shadow-[0_0_0_1px_var(--color-accent)]'
+        dropTarget && 'bg-accent-soft'
       )}
     >
-      <div className="flex items-center gap-2 py-2.5 pr-3 pl-1.5">
+      <div className="flex items-center gap-2">
         <span
           aria-hidden
           title="Arraste para reordenar"
           onPointerDown={() => setArmed(true)}
           onPointerUp={() => setArmed(false)}
           className={cn(
-            'flex h-8 w-5 shrink-0 cursor-grab items-center justify-center rounded text-faint hover:text-muted active:cursor-grabbing',
+            'flex h-8 w-5 shrink-0 cursor-grab items-center justify-center rounded-md text-faint hover:text-muted active:cursor-grabbing',
             above
           )}
           data-testid={`engine-handle-${e.id}`}
@@ -300,13 +303,13 @@ function EngineRow({
         </span>
         <span
           className={cn(
-            'flex size-5 shrink-0 items-center justify-center rounded-md font-mono text-[11px] tabular-nums',
-            primary ? 'bg-accent/20 text-accent-strong' : 'bg-white/[0.05] text-subtle'
+            'w-4 shrink-0 text-center text-[13px] tabular-nums',
+            primary ? 'font-medium text-accent-strong' : 'text-faint'
           )}
         >
           {index + 1}
         </span>
-        <div className={cn('min-w-0 flex-1', !e.enabled && 'opacity-70')}>
+        <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
             {needsKey ? (
               <button
@@ -314,34 +317,36 @@ function EngineRow({
                 data-testid={`engine-open-${e.id}`}
                 aria-label={`Configurar ${meta.label}`}
                 onClick={() => open(e.id)}
-                className="text-left text-[13px] font-medium text-fg/90 outline-none after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-2 focus-visible:after:ring-accent/40 focus-visible:after:ring-inset"
+                className={cn(
+                  'text-left text-[14px] leading-5 font-medium outline-none after:absolute after:inset-0 focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset',
+                  e.enabled ? 'text-fg' : 'text-subtle'
+                )}
               >
                 {meta.label}
               </button>
             ) : (
               <>
-                <span className="text-[13px] font-medium text-fg/90">{meta.label}</span>
+                <span
+                  className={cn(
+                    'text-[14px] leading-5 font-medium',
+                    e.enabled ? 'text-fg' : 'text-subtle'
+                  )}
+                >
+                  {meta.label}
+                </span>
                 <EngineInfo engine={e} />
                 <DocsLink id={e.id} />
               </>
             )}
-            <span
-              className={cn(
-                'rounded-full border px-1.5 py-px text-[10px] leading-4',
-                !needsKey
-                  ? 'border-border text-subtle'
-                  : e.hasKey
-                    ? 'border-success/30 text-success'
-                    : 'border-warning/30 text-warning'
-              )}
-            >
+            <Chip tone={!needsKey ? 'neutral' : e.hasKey ? 'success' : 'warning'}>
               {!needsKey ? 'sem chave' : e.hasKey ? 'chave salva' : 'requer chave'}
-            </span>
-            {primary && (
-              <span className="text-[10.5px] font-medium text-accent-strong">principal</span>
-            )}
+            </Chip>
+            {primary && <Chip tone="accent">principal</Chip>}
           </div>
-          <p className="mt-0.5 truncate text-[11.5px] text-subtle" title={meta.description}>
+          <p
+            className="mt-0.5 truncate text-[13px] leading-[18px] text-subtle"
+            title={meta.description}
+          >
             {meta.description}
           </p>
         </div>
@@ -381,21 +386,18 @@ function EngineRow({
             <span
               data-testid="engine-summary"
               className={cn(
-                'max-w-[140px] shrink-0 truncate text-[11.5px]',
-                sum.warn ? 'text-warning/90' : 'text-faint'
+                'max-w-[140px] shrink-0 truncate text-[13px]',
+                sum.warn ? 'text-warning' : 'text-faint'
               )}
             >
               {sum.text}
             </span>
-            <ChevronRight
-              aria-hidden
-              className="-ml-1 size-4 shrink-0 text-faint group-hover:text-muted"
-            />
+            <ChevronRight aria-hidden className="-ml-1 size-4 shrink-0 text-faint" />
           </>
         )}
       </div>
 
-      {!needsKey && test.result && <div className="mx-3 mb-2.5">{test.result}</div>}
+      {!needsKey && test.result && <div className="pb-1 pl-11">{test.result}</div>}
     </li>
   )
 }
@@ -413,52 +415,57 @@ function EnginePage({
   const meta = ENGINE_META[e.id]
   const test = useEngineTest(e.id, e.hasKey)
   return (
-    <div className="space-y-5" data-testid={`engine-page-${e.id}`}>
+    <div className="space-y-6" data-testid={`engine-page-${e.id}`}>
+      {/* a chave (texto longo) fica com o rótulo acima; as opções simples no card agrupado */}
       <section>
         <Label info={<DocsLink id={e.id} />}>Chave de API</Label>
         <KeyField engine={e} onState={onState} />
         {!e.hasKey && (
-          <p className="mt-1.5 flex items-center gap-1 text-[11px] text-warning">
-            <KeyRound className="size-3" /> {NEED_KEY_HINT}.
+          <p className="mt-1.5 flex items-center gap-1.5 text-[13px] text-warning">
+            <KeyRound className="size-3.5" /> {NEED_KEY_HINT}.
           </p>
         )}
       </section>
-      <section className="flex items-start gap-6">
-        <div>
-          <Label>Resultados por pesquisa</Label>
-          <NumberField
-            value={e.options.maxResults ?? 8}
-            min={SEARCH_RESULTS_MIN}
-            max={SEARCH_RESULTS_MAX}
-            label={`Resultados (${meta.label})`}
-            onCommit={(n) => onOptions({ maxResults: n })}
-          />
-        </div>
-        {e.id === 'tavily' && (
-          <div>
-            <Label>Profundidade</Label>
-            <Select<TavilyDepth>
-              value={e.options.depth ?? TAVILY_DEPTH_DEFAULT}
-              label="Profundidade (Tavily)"
-              className="h-8 w-[118px]"
-              menuMinWidth={260}
-              onChange={(depth) => onOptions({ depth })}
-              options={[
-                {
-                  value: 'advanced',
-                  label: 'advanced',
-                  description: 'Trechos mais relevantes (2 créditos)'
-                },
-                { value: 'basic', label: 'basic', description: 'Mais rápido (1 crédito)' }
-              ]}
+      <SettingsGroup>
+        <SettingsRow
+          title="Resultados por pesquisa"
+          control={
+            <NumberField
+              value={e.options.maxResults ?? 8}
+              min={SEARCH_RESULTS_MIN}
+              max={SEARCH_RESULTS_MAX}
+              label={`Resultados (${meta.label})`}
+              onCommit={(n) => onOptions({ maxResults: n })}
             />
-          </div>
+          }
+        />
+        {e.id === 'tavily' && (
+          <SettingsRow
+            title="Profundidade"
+            control={
+              <Select<TavilyDepth>
+                value={e.options.depth ?? TAVILY_DEPTH_DEFAULT}
+                label="Profundidade (Tavily)"
+                className="w-[168px]"
+                menuMinWidth={260}
+                onChange={(depth) => onOptions({ depth })}
+                options={[
+                  {
+                    value: 'advanced',
+                    label: 'advanced',
+                    description: 'Trechos mais relevantes (2 créditos)'
+                  },
+                  { value: 'basic', label: 'basic', description: 'Mais rápido (1 crédito)' }
+                ]}
+              />
+            }
+          />
         )}
-      </section>
-      <section className="settings-divided space-y-2">
+      </SettingsGroup>
+      <section className="space-y-2">
         <div className="flex items-center gap-2">
           {test.button}
-          <span className="text-[11.5px] text-subtle">
+          <span className="text-[13px] text-subtle">
             {e.hasKey
               ? 'Faz uma pesquisa de teste com a chave salva.'
               : 'Salve a chave para testar.'}
@@ -480,9 +487,9 @@ function DocsLink({ id }: { id: SearchEngineId }): React.JSX.Element {
         target="_blank"
         rel="noreferrer"
         aria-label={`Site do ${meta.label}`}
-        className="inline-flex size-4 items-center justify-center rounded text-faint hover:text-accent-strong"
+        className="inline-flex size-5 items-center justify-center rounded-md text-subtle hover:bg-hover hover:text-fg"
       >
-        <ExternalLink className="size-3" />
+        <ExternalLink className="size-3.5" />
       </a>
     </Tip>
   )
@@ -524,21 +531,11 @@ function useEngineTest(
       <div
         data-testid={`engine-test-${id}`}
         className={cn(
-          'flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11.5px]',
-          test.ok
-            ? 'border-success/20 bg-success/[0.06] text-success'
-            : test.throttled
-              ? 'border-border bg-white/[0.03] text-muted'
-              : 'border-danger/25 bg-danger/[0.06] text-danger'
+          'alert animate-slide-up',
+          test.ok ? 'alert-success' : test.throttled ? '' : 'alert-danger'
         )}
       >
-        {test.ok ? (
-          <CircleCheck className="mt-px size-3.5 shrink-0" />
-        ) : test.throttled ? (
-          <Clock className="mt-px size-3.5 shrink-0" />
-        ) : (
-          <CircleAlert className="mt-px size-3.5 shrink-0" />
-        )}
+        {test.ok ? <CircleCheck /> : test.throttled ? <Clock /> : <CircleAlert />}
         <span className="min-w-0 break-words">
           {test.ok
             ? `Funcionou: ${test.message}`
@@ -658,17 +655,17 @@ function KeyField({
               setShow(false)
             }
           }}
-          className="field h-8 py-0 pr-9 font-mono text-[12px] placeholder:font-mono"
+          className="field h-9 py-0 pr-9 font-mono text-[12.5px] placeholder:font-mono"
         />
-        <button
-          type="button"
+        <IconButton
+          size="xs"
+          label={show ? 'Ocultar chave' : 'Mostrar chave'}
           onClick={() => void toggleShow()}
           disabled={!e.hasKey && !value}
-          aria-label={show ? 'Ocultar chave' : 'Mostrar chave'}
-          className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md p-1.5 text-subtle hover:bg-hover hover:text-fg disabled:opacity-40"
+          className="absolute top-1/2 right-1.5 -translate-y-1/2"
         >
-          {show ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-        </button>
+          {show ? <EyeOff /> : <Eye />}
+        </IconButton>
       </div>
       {dirty && (
         <Button size="sm" variant="primary" onClick={() => void saveKey(value)}>
@@ -722,7 +719,7 @@ function NumberField({
       onChange={(ev) => setDraft(ev.target.value)}
       onBlur={commit}
       onKeyDown={(ev) => ev.key === 'Enter' && commit()}
-      className="field h-8 w-[64px] px-2 py-0 text-right font-mono text-[12.5px] tabular-nums"
+      className="field h-8 w-24 px-2.5 py-0 text-right text-[13px] tabular-nums"
     />
   )
 }
@@ -753,41 +750,47 @@ function IntervalField(): React.JSX.Element {
   }
 
   return (
-    <section className="settings-section settings-divided">
-      <Label
-        help={
-          <>
-            Vale para todas as chamadas de <span className="font-mono">web_search</span> de qualquer
-            chat, sessão ou subagente, qualquer que seja o buscador: uma pesquisa que chega antes do
-            intervalo espera o restante, e pesquisas simultâneas saem uma de cada vez. Cada pesquisa
-            conta uma vez só — se o primeiro buscador falhar, o próximo é tentado na hora, sem
-            esperar de novo. O botão Testar não entra no intervalo. Espaçar as buscas evita o
-            bloqueio anti-robô do DuckDuckGo e do Brave (site).
-            <br />0 = desligado · máx. {SEARCH_INTERVAL_MAX_S} s · padrão{' '}
-            {SEARCH_INTERVAL_DEFAULT_S} s.
-          </>
+    <SettingsGroup>
+      <SettingsRow
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            Intervalo mínimo entre pesquisas
+            <HelpTip label="Intervalo mínimo entre pesquisas (s)">
+              Vale para todas as chamadas de <span className="font-mono">web_search</span> de
+              qualquer chat, sessão ou subagente, qualquer que seja o buscador: uma pesquisa que
+              chega antes do intervalo espera o restante, e pesquisas simultâneas saem uma de cada
+              vez. Cada pesquisa conta uma vez só — se o primeiro buscador falhar, o próximo é
+              tentado na hora, sem esperar de novo. O botão Testar não entra no intervalo. Espaçar
+              as buscas evita o bloqueio anti-robô do DuckDuckGo e do Brave (site).
+              <br />0 = desligado · máx. {SEARCH_INTERVAL_MAX_S} s · padrão{' '}
+              {SEARCH_INTERVAL_DEFAULT_S} s.
+            </HelpTip>
+          </span>
         }
-      >
-        Intervalo mínimo entre pesquisas (s)
-      </Label>
-      <input
-        type="number"
-        min={0}
-        max={SEARCH_INTERVAL_MAX_S}
-        step={1}
-        value={text}
-        aria-label="Intervalo mínimo entre pesquisas (s)"
-        onChange={(e) => {
-          setText(e.target.value)
-          save(e.target.value)
-        }}
-        onBlur={() => {
-          const v = text.trim() ? normalizeSearchInterval(text) : SEARCH_INTERVAL_DEFAULT_S
-          setText(String(v))
-          save(String(v), true)
-        }}
-        className="field h-8 w-[110px] px-2 py-0 text-right font-mono text-[12.5px] tabular-nums"
+        control={
+          <span className="flex items-center gap-2">
+            <input
+              type="number"
+              min={0}
+              max={SEARCH_INTERVAL_MAX_S}
+              step={1}
+              value={text}
+              aria-label="Intervalo mínimo entre pesquisas (s)"
+              onChange={(e) => {
+                setText(e.target.value)
+                save(e.target.value)
+              }}
+              onBlur={() => {
+                const v = text.trim() ? normalizeSearchInterval(text) : SEARCH_INTERVAL_DEFAULT_S
+                setText(String(v))
+                save(String(v), true)
+              }}
+              className="field h-8 w-24 px-2.5 py-0 text-right text-[13px] tabular-nums"
+            />
+            <span className="text-[13px] text-subtle">s</span>
+          </span>
+        }
       />
-    </section>
+    </SettingsGroup>
   )
 }

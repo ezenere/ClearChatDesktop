@@ -1,0 +1,78 @@
+/* Estilos da área "shell" do design system (ver DESIGN.md). Só tokens — nunca cor crua. */
+
+/* Moldura + folha (OpenBot): a janela é a moldura (`frame`). A faixa de 40px do topo (logo, cabeçalho
+   do chat, botões nativos) e a barra de chats à esquerda ficam NA MOLDURA (a cor do topo desce pela
+   barra, como o rail do OpenBot); a folha arredondada (raio 14, borda fina) começa à direita da barra
+   e abaixo da faixa — a "curvinha" no canto de cima à esquerda — e fica atrás da conversa e dos
+   painéis. `--sheet-left` = onde a folha começa (App: logo depois da barra; sem barra — onboarding —
+   4px). Os filhos são transparentes. */
+.app-shell {
+  --sheet-left: 4px;
+  position: relative;
+  isolation: isolate;
+  display: flex;
+  height: 100%;
+  padding: 0 4px 4px;
+}
+/* o fundo da folha fica atrás de tudo… */
+.app-shell::before {
+  content: '';
+  position: absolute;
+  z-index: -1;
+  inset: var(--spacing-titlebar) 4px 4px var(--sheet-left);
+  border-radius: var(--radius-card);
+  background: var(--color-bg);
+  pointer-events: none;
+}
+/* …e a borda fica POR CIMA do conteúdo: nada que rola encosta no pixel da borda (o conteúdo passa
+   por baixo dela). Abaixo dos portais (modais, popovers, toasts ficam no <body>). */
+.app-shell::after {
+  content: '';
+  position: absolute;
+  z-index: 40;
+  inset: var(--spacing-titlebar) 4px 4px var(--sheet-left);
+  border-radius: var(--radius-card);
+  box-shadow: inset 0 0 0 1px var(--color-border);
+  pointer-events: none;
+}
+
+/* Esmaecimento de rolagem no topo (scroll-edges do OpenBot): rolou, o conteúdo some em 24 px antes de
+   chegar à borda de cima; no início da lista (nada escondido em cima) não há esmaecimento. Ligado à
+   rolagem (scroll-driven animation), sem JS. Use em áreas que rolam encostadas numa borda. */
+@property --scroll-fade-top {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes scroll-fade-top {
+  from {
+    --scroll-fade-top: 0px;
+  }
+  to {
+    --scroll-fade-top: 24px;
+  }
+}
+.scroll-fade-top {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 var(--scroll-fade-top));
+  animation: scroll-fade-top linear both;
+  /* depois do shorthand (que zeraria a timeline e daria duração 0s = parado no fim) */
+  animation-duration: auto;
+  animation-timeline: scroll(self block);
+  animation-range: 0 24px;
+}
+
+/* Entrada de painel lateral (arquivos, visualizador) — settings-panel-in do OpenBot: 200 ms, desliza
+   12 px da direita com fade. `prefers-reduced-motion` zera pela regra base do styles.css. */
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.panel-in {
+  animation: panel-in 200ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}

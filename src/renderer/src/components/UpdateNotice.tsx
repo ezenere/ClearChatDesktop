@@ -3,7 +3,7 @@
 import { ArrowUpCircle, Download, RefreshCw, X } from 'lucide-react'
 import { isNewer, shouldShowUpdateNotice } from '@shared/updates'
 import { useStore } from '../store'
-import { Button } from './ui/controls'
+import { Button, IconButton } from './ui/controls'
 import { Tip } from './ui/Tooltip'
 
 /** Rodapé da sidebar: "Nova versão X disponível" + Baixar + dispensar (lembrado por versão). */
@@ -13,35 +13,35 @@ export function UpdateNotice(): React.JSX.Element | null {
   const openRelease = useStore((s) => s.openRelease)
   const dismissUpdate = useStore((s) => s.dismissUpdate)
   if (!update?.latest || !shouldShowUpdateNotice(update, dismissed)) return null
+  // alerta compacto (DESIGN §5 `.alert`): raio 12, fundo do tom, sem borda; ação = Button sm ghost
   return (
     <div
       data-testid="update-notice"
-      className="mb-1.5 flex animate-fade-in items-center gap-2 rounded-lg border border-accent/25 bg-accent-soft/50 py-1 pr-1 pl-2.5 text-[12px]"
+      className="alert alert-accent mb-1.5 animate-fade-in items-center gap-2 py-1 pr-1 pl-3"
     >
-      <ArrowUpCircle className="size-3.5 shrink-0 text-accent-strong" />
-      <span className="min-w-0 flex-1 leading-snug text-fg/85">
+      <ArrowUpCircle />
+      <span className="min-w-0 flex-1 py-1.5 leading-snug text-fg">
         Nova versão <span className="font-medium tabular-nums">{update.latest.version}</span>{' '}
         disponível
       </span>
       <Tip label="Abre a página da versão no navegador">
-        <button
-          type="button"
+        <Button
+          size="sm"
+          variant="ghost"
+          className="!text-accent-strong"
           onClick={() => void openRelease()}
-          className="shrink-0 rounded-md px-1.5 py-1 text-[11.5px] font-medium text-accent-strong transition-colors hover:bg-accent/15 hover:text-fg"
         >
           Baixar
-        </button>
+        </Button>
       </Tip>
-      <Tip label="Dispensar (volta numa versão mais nova)">
-        <button
-          type="button"
-          aria-label="Dispensar"
-          onClick={() => void dismissUpdate()}
-          className="shrink-0 rounded-md p-1 text-subtle transition-colors hover:bg-hover hover:text-fg"
-        >
-          <X className="size-3" />
-        </button>
-      </Tip>
+      <IconButton
+        label="Dispensar (volta numa versão mais nova)"
+        size="xs"
+        aria-label="Dispensar"
+        onClick={() => void dismissUpdate()}
+      >
+        <X />
+      </IconButton>
     </div>
   )
 }

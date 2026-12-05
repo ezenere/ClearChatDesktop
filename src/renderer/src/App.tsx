@@ -1,5 +1,5 @@
 import { CircleAlert, CircleCheck, Info, X } from 'lucide-react'
-import { useEffect, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { isChatProvider } from '@shared/providerKinds'
 import { ChatHeader, ChatView } from './components/chat/ChatView'
 import { NewChat } from './components/NewChat'
@@ -15,10 +15,11 @@ import { TopBar } from './components/TopBar'
 import { VoiceCallController } from './components/voice/VoiceCallDock'
 import { SyncPrompts } from './components/sync/ChatHost'
 import { McpElicitDock } from './components/mcp/McpElicitForm'
-import { Spinner } from './components/ui/controls'
+import { IconButton, Spinner } from './components/ui/controls'
 import { TooltipProvider } from './components/ui/Tooltip'
 import { cn } from './lib/format'
-import { clampPanelWidth, panelMaxWidth } from './lib/panelLayout'
+import { applyAppearance } from './lib/theme'
+import { clampPanelWidth, panelMaxWidth, SIDEBAR_WIDTH } from './lib/panelLayout'
 import { currentChat, useStore } from './store'
 
 function Toasts(): React.JSX.Element {
@@ -33,21 +34,27 @@ function Toasts(): React.JSX.Element {
           data-testid="toast"
           data-kind={t.kind}
           className={cn(
-            'pointer-events-auto flex animate-slide-up items-start gap-2.5 rounded-xl border bg-elevated px-3.5 py-2.5 text-[12.5px] shadow-popover',
-            t.kind === 'error' ? 'border-danger/25' : 'border-border-strong/70'
+            'pointer-events-auto flex animate-slide-up items-start gap-2.5 rounded-card bg-elevated py-3 pr-2 pl-4 text-[13px] leading-[18px] shadow-popover',
+            // erro: o anel 1 px vira danger (a sombra da camada continua a do popover)
+            t.kind === 'error' && 'ring-1 ring-danger'
           )}
         >
           {t.kind === 'error' ? (
-            <CircleAlert className="mt-px size-3.5 shrink-0 text-danger" />
+            <CircleAlert className="mt-px size-4 shrink-0 text-danger" />
           ) : t.kind === 'success' ? (
-            <CircleCheck className="mt-px size-3.5 shrink-0 text-success" />
+            <CircleCheck className="mt-px size-4 shrink-0 text-success" />
           ) : (
-            <Info className="mt-px size-3.5 shrink-0 text-accent-strong" />
+            <Info className="mt-px size-4 shrink-0 text-accent-strong" />
           )}
-          <span className="min-w-0 flex-1 break-words text-fg/90">{t.text}</span>
-          <button type="button" onClick={() => dismiss(t.id)} className="text-subtle hover:text-fg">
-            <X className="size-3.5" />
-          </button>
+          <span className="min-w-0 flex-1 break-words text-fg">{t.text}</span>
+          <IconButton
+            label="Fechar notificação"
+            size="xs"
+            onClick={() => dismiss(t.id)}
+            className="-my-[3px]"
+          >
+            <X />
+          </IconButton>
         </div>
       ))}
     </div>
@@ -105,7 +112,7 @@ function Main(): React.JSX.Element {
           {activeFile && <FileViewerPane chat={chat} file={activeFile} maxWidth={viewerMax} />}
           {panelOpen && narrow && (
             <div
-              className="absolute inset-0 z-20 animate-fade-in bg-black/40"
+              className="absolute inset-0 z-20 animate-fade-in rounded-card bg-overlay"
               onClick={() => setPanel(false)}
             />
           )}
@@ -133,6 +140,15 @@ function App(): React.JSX.Element {
   useEffect(() => {
     void boot()
   }, [boot])
+
+  // aparência gravada (Configurações → Aparência): a do boot entra na hora; trocas depois, com o sweep
+  const appearance = useStore((s) => s.settings.appearance)
+  const appearanceBooted = useRef(false)
+  useEffect(() => {
+    if (!booted) return
+    applyAppearance(appearance, { animate: appearanceBooted.current })
+    appearanceBooted.current = true
+  }, [booted, appearance])
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent): void => {
@@ -166,7 +182,12 @@ function App(): React.JSX.Element {
       ) : !hasProviders ? (
         <Onboarding />
       ) : (
-        <div className="flex h-full">
+        <div
+          className="app-shell"
+          data-testid="app-shell"
+          // a folha começa logo depois da barra de chats (que fica na moldura, como o topo)
+          style={{ '--sheet-left': `${SIDEBAR_WIDTH + 4}px` } as React.CSSProperties}
+        >
           <Sidebar />
           <Main />
           <SettingsModal />

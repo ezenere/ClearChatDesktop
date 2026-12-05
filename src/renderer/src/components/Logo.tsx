@@ -2,7 +2,9 @@ import { useId } from 'react'
 import { cn } from '../lib/format'
 
 // Mesma arte do ícone do app (build/icon.svg, gerado por scripts/icons/make-svg.py), sem a margem:
-// squircle (superelipse n=4.6) com o gradiente do acento + balão de chat branco com uma linha.
+// squircle (superelipse n=4.6) com o gradiente do acento + balão de chat com uma linha. Dentro do app
+// acompanha a cor do tema (Configurações → Aparência): gradiente e traço vêm de `--color-accent`, o
+// balão de `--color-on-accent`. O ícone do sistema (build/icon.svg) continua com o roxo da marca.
 
 function squirclePath(n = 4.6, steps = 160): string {
   const pts: string[] = []
@@ -27,7 +29,10 @@ export function Logo({ className }: { className?: string }): React.JSX.Element {
     <svg
       viewBox="0 0 100 100"
       aria-hidden
-      className={cn('shrink-0 drop-shadow-[0_4px_10px_rgb(139_92_246/0.45)]', className)}
+      className={cn(
+        'shrink-0 drop-shadow-[0_4px_10px_color-mix(in_srgb,var(--color-accent)_40%,transparent)]',
+        className
+      )}
     >
       <defs>
         <linearGradient
@@ -38,9 +43,15 @@ export function Logo({ className }: { className?: string }): React.JSX.Element {
           y2="100"
           gradientUnits="userSpaceOnUse"
         >
-          <stop offset="0" stopColor="#b39dfc" />
-          <stop offset="0.45" stopColor="#8b5cf6" />
-          <stop offset="1" stopColor="#4c32c4" />
+          <stop
+            offset="0"
+            style={{ stopColor: 'color-mix(in srgb, var(--color-accent), #fff 30%)' }}
+          />
+          <stop offset="0.45" style={{ stopColor: 'var(--color-accent)' }} />
+          <stop
+            offset="1"
+            style={{ stopColor: 'color-mix(in srgb, var(--color-accent), #000 40%)' }}
+          />
         </linearGradient>
         <radialGradient id={`${id}glow`} cx="32" cy="0" r="75" gradientUnits="userSpaceOnUse">
           <stop offset="0" stopColor="#fff" stopOpacity="0.3" />
@@ -51,8 +62,13 @@ export function Logo({ className }: { className?: string }): React.JSX.Element {
       <path d={SQUIRCLE} fill={`url(#${id}bg)`} />
       <path d={SQUIRCLE} fill={`url(#${id}glow)`} />
       <g transform="translate(-1.43 -0.26) scale(4.2857)">
-        <path d={BUBBLE} fill="#fff" fillOpacity="0.97" />
-        <path d="M9 10.5h6" stroke="#7c5ae6" strokeWidth="1.8" strokeLinecap="round" />
+        <path d={BUBBLE} style={{ fill: 'var(--color-on-accent)' }} fillOpacity="0.97" />
+        <path
+          d="M9 10.5h6"
+          style={{ stroke: 'var(--color-accent)' }}
+          strokeWidth="1.8"
+          strokeLinecap="round"
+        />
       </g>
     </svg>
   )

@@ -13,15 +13,16 @@ import {
 } from '@shared/autoTitle'
 import { DEFAULT_AUTO_TITLE_PROMPT } from '@shared/defaults'
 import { useStore } from '../store'
-import { cn } from '../lib/format'
-import { AutoTextarea, Label } from './ui/controls'
+import { AutoTextarea, IconButton, Switch } from './ui/controls'
 import { ModelPicker } from './ui/ModelPicker'
-import { ApiInfo, C, HelpTip, Tip } from './ui/Tooltip'
+import { ApiInfo, C, HelpTip } from './ui/Tooltip'
+import { PageSection } from './ui/pages'
+import { SettingsGroup, SettingsRow } from './ui/settingsRows'
 import { ModelInfoLine } from './panel/editors'
 import { SideThinkingField } from './panel/SideThinkingField'
 import { useSideRequestPreview } from '../lib/sideReasoning'
 import { SIDE_THINKING } from '@shared/sideReasoning'
-import { NumberInput, RestoreButton, ToggleRow } from './panel/fields'
+import { NumberInput, RestoreButton } from './panel/fields'
 
 const D = AUTO_TITLE_DEFAULTS
 
@@ -88,12 +89,12 @@ function AutoTitleInfo({ cfg }: { cfg: AutoTitleSettings }): React.JSX.Element {
       </p>
       <pre
         data-testid="auto-title-request-params"
-        className="rounded-lg border border-border bg-bg/80 p-2 font-mono text-[11px] whitespace-pre-wrap text-fg/90"
+        className="rounded-lg bg-control p-2.5 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-fg"
       >
         {JSON.stringify(params, null, 2)}
       </pre>
       {preview.notes.length > 0 && (
-        <ul className="list-disc space-y-0.5 pl-4 text-[11px]">
+        <ul className="list-disc space-y-0.5 pl-4 text-[12px]">
           {preview.notes.map((n) => (
             <li key={n}>{n}</li>
           ))}
@@ -154,38 +155,45 @@ export function AutoTitleSettings(): React.JSX.Element {
     timer.current = setTimeout(flushPrompt, 500)
   }
 
+  // opções simples num card agrupado (DESIGN §7); o prompt (texto longo) fica numa seção própria
   return (
-    <section data-testid="auto-title-settings" className="space-y-3">
-      <div>
-        <Label>Modelo para o título</Label>
-        <div data-testid="auto-title-model" className="flex items-center gap-1.5">
-          <ModelPicker
-            className="min-w-0 flex-1"
-            value={hasModel ? { providerId: cfg.providerId!, model: cfg.model! } : null}
-            placeholder="Nenhum — o título é o começo da 1ª mensagem"
-            onChange={(ref) => save({ providerId: ref.providerId, model: ref.model })}
-          />
-          {hasModel && (
-            <Tip label="Remover modelo (sem título automático)">
-              <button
-                type="button"
-                aria-label="Remover modelo do título"
-                onClick={() => save({ providerId: null, model: null })}
-                className="grid size-8 shrink-0 place-items-center rounded-lg text-subtle hover:bg-hover hover:text-fg"
-              >
-                <X className="size-3.5" />
-              </button>
-            </Tip>
-          )}
-        </div>
-        {hasModel && !providerOk ? (
-          <p className="mt-1.5 text-[11.5px] text-warning/90">
-            O provedor deste modelo não existe mais — nenhum título será gerado.
-          </p>
-        ) : (
-          <div className="mt-1.5 space-y-1.5 empty:hidden">
-            {hasModel && <ModelInfoLine providerId={cfg.providerId!} model={cfg.model!} />}
-            {hasModel && (
+    <section data-testid="auto-title-settings" className="space-y-6">
+      <SettingsGroup>
+        <SettingsRow
+          title="Modelo para o título"
+          description={
+            hasModel && !providerOk ? (
+              <span className="text-warning">
+                O provedor deste modelo não existe mais — nenhum título será gerado.
+              </span>
+            ) : hasModel ? (
+              <span className="block pt-0.5 empty:hidden">
+                <ModelInfoLine providerId={cfg.providerId!} model={cfg.model!} />
+              </span>
+            ) : undefined
+          }
+          control={
+            <div data-testid="auto-title-model" className="flex items-center gap-1">
+              <ModelPicker
+                className="w-[340px]"
+                value={hasModel ? { providerId: cfg.providerId!, model: cfg.model! } : null}
+                placeholder="Nenhum — o título é o começo da 1ª mensagem"
+                onChange={(ref) => save({ providerId: ref.providerId, model: ref.model })}
+              />
+              {hasModel && (
+                <IconButton
+                  size="sm"
+                  label="Remover modelo do título"
+                  onClick={() => save({ providerId: null, model: null })}
+                >
+                  <X />
+                </IconButton>
+              )}
+            </div>
+          }
+        >
+          {hasModel && providerOk && (
+            <div className="mt-2 empty:hidden">
               <SideThinkingField
                 providerId={cfg.providerId}
                 model={cfg.model}
@@ -195,30 +203,38 @@ export function AutoTitleSettings(): React.JSX.Element {
                 call="do título"
                 testId="auto-title-thinking"
               />
-            )}
-          </div>
-        )}
-      </div>
-
-      <div className={cn('space-y-3 transition-opacity', !hasModel && 'opacity-60')}>
-        <ToggleRow
-          label="Usar as memórias do usuário"
-          checked={cfg.useMemory}
-          onChange={(v) => save({ useMemory: v })}
-          help={`Inclui um índice compacto (até ${D.memoryChars.toLocaleString('pt-BR')} caracteres) das memórias ativas no chat, para o título combinar com o que você está fazendo. Nada vai se a memória estiver desligada no chat.`}
+            </div>
+          )}
+        </SettingsRow>
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-1.5">
+              Usar as memórias do usuário
+              <HelpTip label="Usar as memórias do usuário">
+                {`Inclui um índice compacto (até ${D.memoryChars.toLocaleString('pt-BR')} caracteres) das memórias ativas no chat, para o título combinar com o que você está fazendo. Nada vai se a memória estiver desligada no chat.`}
+              </HelpTip>
+            </span>
+          }
+          control={
+            <Switch
+              label="Usar as memórias do usuário"
+              checked={cfg.useMemory}
+              onChange={(v) => save({ useMemory: v })}
+            />
+          }
         />
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-[13px] text-fg/90">
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-1.5">
               Limite de tokens de saída
               <HelpTip label="Limite de tokens de saída">
                 <C>max_tokens</C> da chamada — só vai onde o modelo/provedor aceita. Em modelos de
                 raciocínio ele inclui o raciocínio (pedido no mínimo): se o título vier vazio,
                 aumente.
               </HelpTip>
-            </div>
-          </div>
-          <div className="pt-0.5">
+            </span>
+          }
+          control={
             <NumberInput
               value={cfg.maxTokens}
               disabled={false}
@@ -231,29 +247,27 @@ export function AutoTitleSettings(): React.JSX.Element {
                 if (n >= D.minMaxTokens && n <= D.maxMaxTokens) save({ maxTokens: n })
               }}
             />
-          </div>
-        </div>
-        <div>
-          <Label
-            hint={
-              prompt !== DEFAULT_AUTO_TITLE_PROMPT && (
-                <RestoreButton onClick={() => onPrompt(DEFAULT_AUTO_TITLE_PROMPT)} />
-              )
-            }
-          >
-            Prompt de geração
-          </Label>
-          <AutoTextarea
-            value={prompt}
-            aria-label="Prompt de geração"
-            onChange={(e) => onPrompt(e.target.value)}
-            onBlur={flushPrompt}
-            minRows={5}
-            maxRows={14}
-            className="field text-[12.5px] leading-relaxed"
-          />
-        </div>
-      </div>
+          }
+        />
+      </SettingsGroup>
+      <PageSection
+        title="Prompt de geração"
+        aside={
+          prompt !== DEFAULT_AUTO_TITLE_PROMPT && (
+            <RestoreButton onClick={() => onPrompt(DEFAULT_AUTO_TITLE_PROMPT)} />
+          )
+        }
+      >
+        <AutoTextarea
+          value={prompt}
+          aria-label="Prompt de geração"
+          onChange={(e) => onPrompt(e.target.value)}
+          onBlur={flushPrompt}
+          minRows={5}
+          maxRows={14}
+          className="field text-[13px] leading-relaxed"
+        />
+      </PageSection>
     </section>
   )
 }

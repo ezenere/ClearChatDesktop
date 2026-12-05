@@ -7,7 +7,7 @@
 // reativo `useVoiceSettings` — o composer e a chamada acompanham) e falha de gravação vira aviso
 // visível. Os provedores vêm do store (cadastro só em Configurações → Provedores); a chave real nunca
 // sai do main (contrato testado em `e2e/voiceSettings.test.ts`).
-import { TriangleAlert, X } from 'lucide-react'
+import { ChevronRight, TriangleAlert, X } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import type {
   VoiceModelInfo,
@@ -38,12 +38,12 @@ import { loadVoiceSettings, saveVoiceSetting } from '../../lib/voice/voiceSettin
 import { useStore } from '../../store'
 import { useEscapeLayer } from '../ui/escape'
 import type { LocalModelAction } from '../../lib/voice/modelList'
-import { ToggleRow } from '../panel/fields'
-import { Button, Kbd, Label } from '../ui/controls'
+import { OptionRow, ToggleRow } from '../panel/fields'
+import { Button, IconButton, Kbd, Switch } from '../ui/controls'
 import { FillerPoolFields } from './PhrasePoolFields'
 import { Select } from '../ui/Select'
 import { Chip } from '../ui/Chip'
-import { AudioSection, NumberRow, SubHeading, WarnNote } from './audioUi'
+import { AudioSection, DISCLOSURE, NumberRow, SubHeading, WarnNote } from './audioUi'
 import { SttHelp, SttSettingsSection } from './SttSettingsSection'
 import { TtsHelp, TtsSettingsSection } from './TtsSettingsSection'
 import { VoiceCallModelEditor } from './VoiceCallModelEditor'
@@ -337,18 +337,18 @@ export function AudioSettings(): React.JSX.Element | null {
     <div
       role="alert"
       data-testid="voice-settings-error"
-      className="flex items-center gap-2 rounded-lg border border-danger/30 bg-danger/[0.06] px-2.5 py-1.5 text-[12px] text-danger"
+      className="alert alert-danger items-center"
     >
-      <TriangleAlert className="size-3.5 shrink-0" />
-      <span className="min-w-0 flex-1">{saveError}</span>
-      <button
-        type="button"
-        aria-label="Dispensar erro de gravação"
+      <TriangleAlert aria-hidden />
+      <span className="min-w-0 flex-1 text-danger">{saveError}</span>
+      <IconButton
+        size="xs"
+        label="Dispensar erro de gravação"
         onClick={() => setSaveError(null)}
-        className="shrink-0 rounded-md p-1 transition-colors hover:bg-danger/15"
+        className="-my-1 text-danger"
       >
-        <X className="size-3.5" />
-      </button>
+        <X />
+      </IconButton>
     </div>
   )
 
@@ -362,95 +362,96 @@ export function AudioSettings(): React.JSX.Element | null {
   const micPage = (
     <div className="space-y-4" data-testid="audio-settings" data-view="main">
       {saveErrorBox}
+      {/* opções simples = linhas do card agrupado (select à direita) */}
       <div>
-        <Label help="Microfone usado no ditado por voz e na chamada de voz (o menu do botão de microfone do composer mostra a mesma lista). Se o microfone escolhido for desconectado, a gravação usa o padrão do sistema e avisa.">
-          Microfone padrão
-        </Label>
-        <Select
-          value={input.deviceId ?? '__default__'}
+        <OptionRow
           label="Microfone padrão"
-          onChange={(v) => saveInput({ deviceId: v === '__default__' ? null : v })}
-          options={[
-            {
-              value: '__default__',
-              label: systemLabel ? `Padrão do sistema (${systemLabel})` : 'Padrão do sistema'
-            },
-            ...(micMissing && input.deviceId
-              ? [
-                  {
-                    value: input.deviceId,
-                    label: 'Microfone salvo (desconectado)',
-                    description: 'Não encontrado — a gravação usa o padrão do sistema'
-                  }
-                ]
-              : []),
-            ...devices.map((d, i) => ({
-              value: d.deviceId,
-              label: d.label || `Microfone ${i + 1}`
-            }))
-          ]}
-        />
-        {micMissing && (
-          <div className="mt-1.5">
-            <WarnNote testId="mic-missing-warning" role="note">
-              O microfone salvo não está conectado — a gravação usa o padrão do sistema até ele
-              voltar.
-            </WarnNote>
-          </div>
-        )}
-        {devicesLoaded && devices.length === 0 && (
-          <p className="mt-1.5 text-[11.5px] text-subtle">
-            Nenhum microfone encontrado (ou permissão ainda não concedida).
-          </p>
-        )}
-      </div>
-
-      <div>
-        <Label help="Idioma pedido à transcrição (melhora a precisão). Idiomas fora da lista também são aceitos (código livre, ex.: 'nl').">
-          Idioma do ditado
-        </Label>
-        <div className="flex items-center gap-2">
-          <div className="min-w-0 flex-1">
+          help="Microfone usado no ditado por voz e na chamada de voz (o menu do botão de microfone do composer mostra a mesma lista). Se o microfone escolhido for desconectado, a gravação usa o padrão do sistema e avisa."
+          status={
+            micMissing ? (
+              <WarnNote testId="mic-missing-warning" role="note">
+                O microfone salvo não está conectado — a gravação usa o padrão do sistema até ele
+                voltar.
+              </WarnNote>
+            ) : devicesLoaded && devices.length === 0 ? (
+              'Nenhum microfone encontrado (ou permissão ainda não concedida).'
+            ) : undefined
+          }
+          control={
             <Select
-              value={langIsCommon ? input.language : CUSTOM_LANGUAGE}
-              label="Idioma do ditado"
-              onChange={(v) => {
-                if (v === CUSTOM_LANGUAGE) setLangDraft(langIsCommon ? '' : input.language)
-                else {
-                  setLangDraft(null)
-                  saveInput({ language: v })
-                }
-              }}
+              value={input.deviceId ?? '__default__'}
+              label="Microfone padrão"
+              className="w-[280px]"
+              onChange={(v) => saveInput({ deviceId: v === '__default__' ? null : v })}
               options={[
-                ...LANGUAGES,
                 {
-                  value: CUSTOM_LANGUAGE,
-                  label: 'Outro (digitar)…',
-                  description: 'Código livre (ISO)'
-                }
+                  value: '__default__',
+                  label: systemLabel ? `Padrão do sistema (${systemLabel})` : 'Padrão do sistema'
+                },
+                ...(micMissing && input.deviceId
+                  ? [
+                      {
+                        value: input.deviceId,
+                        label: 'Microfone salvo (desconectado)',
+                        description: 'Não encontrado — a gravação usa o padrão do sistema'
+                      }
+                    ]
+                  : []),
+                ...devices.map((d, i) => ({
+                  value: d.deviceId,
+                  label: d.label || `Microfone ${i + 1}`
+                }))
               ]}
             />
-          </div>
-          {!langIsCommon || langDraft !== null ? (
-            <input
-              type="text"
-              value={langDraft ?? input.language}
-              spellCheck={false}
-              aria-label="Idioma (código)"
-              data-testid="language-custom"
-              placeholder="ex.: nl, pl, tr"
-              onChange={(e) => setLangDraft(e.target.value)}
-              onBlur={() => {
-                const v = (langDraft ?? '').trim()
-                setLangDraft(null)
-                // vazio não grava (o normalizador manda '' de volta ao padrão pt-BR)
-                if (v) saveInput({ language: v })
-              }}
-              onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
-              className="field w-[140px] font-mono text-[12.5px]"
-            />
-          ) : null}
-        </div>
+          }
+        />
+        <OptionRow
+          label="Idioma do ditado"
+          help="Idioma pedido à transcrição (melhora a precisão). Idiomas fora da lista também são aceitos (código livre, ex.: 'nl')."
+          control={
+            <>
+              {!langIsCommon || langDraft !== null ? (
+                <input
+                  type="text"
+                  value={langDraft ?? input.language}
+                  spellCheck={false}
+                  aria-label="Idioma (código)"
+                  data-testid="language-custom"
+                  placeholder="ex.: nl, pl, tr"
+                  onChange={(e) => setLangDraft(e.target.value)}
+                  onBlur={() => {
+                    const v = (langDraft ?? '').trim()
+                    setLangDraft(null)
+                    // vazio não grava (o normalizador manda '' de volta ao padrão pt-BR)
+                    if (v) saveInput({ language: v })
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+                  className="field h-8 w-[120px] py-0 font-mono text-[12.5px]"
+                />
+              ) : null}
+              <Select
+                value={langIsCommon ? input.language : CUSTOM_LANGUAGE}
+                label="Idioma do ditado"
+                className="w-[220px]"
+                onChange={(v) => {
+                  if (v === CUSTOM_LANGUAGE) setLangDraft(langIsCommon ? '' : input.language)
+                  else {
+                    setLangDraft(null)
+                    saveInput({ language: v })
+                  }
+                }}
+                options={[
+                  ...LANGUAGES,
+                  {
+                    value: CUSTOM_LANGUAGE,
+                    label: 'Outro (digitar)…',
+                    description: 'Código livre (ISO)'
+                  }
+                ]}
+              />
+            </>
+          }
+        />
       </div>
     </div>
   )
@@ -458,16 +459,21 @@ export function AudioSettings(): React.JSX.Element | null {
   const dictationPage = (
     <AudioSection title="Ditado" bare testId="dictation-settings">
       {saveErrorBox}
-      <div className="space-y-2">
-        <ToggleRow
-          label="Push-to-talk"
-          checked={pttActive}
-          onChange={(v) => input.pttKey && !pttProblem && saveInput({ pttEnabled: v })}
-          help={
-            'Segure a tecla para falar e solte para parar e transcrever. Só funciona com a janela do ClearChat em foco e fica desligada enquanto o ditado não está disponível (chamada de voz, pergunta pendente, Configurações abertas).\nA tecla precisa ser F1–F24 ou ter Ctrl/Alt/Meta — uma tecla que digita deixaria de funcionar no app.\nO clique no microfone do composer funciona com ou sem push-to-talk.'
-          }
-        />
-        <div className="flex flex-wrap items-center gap-2">
+      {/* push-to-talk: a linha da opção leva a tecla embaixo (mesmo card das vizinhas) */}
+      <OptionRow
+        label="Push-to-talk"
+        help={
+          'Segure a tecla para falar e solte para parar e transcrever. Só funciona com a janela do ClearChat em foco e fica desligada enquanto o ditado não está disponível (chamada de voz, pergunta pendente, Configurações abertas).\nA tecla precisa ser F1–F24 ou ter Ctrl/Alt/Meta — uma tecla que digita deixaria de funcionar no app.\nO clique no microfone do composer funciona com ou sem push-to-talk.'
+        }
+        control={
+          <Switch
+            checked={pttActive}
+            label="Push-to-talk"
+            onChange={(v) => input.pttKey && !pttProblem && saveInput({ pttEnabled: v })}
+          />
+        }
+      >
+        <div className="mt-2 flex flex-wrap items-center gap-2">
           {/* "sem tecla" já diz que o push-to-talk está inativo (sem linha extra) */}
           <span data-testid={input.pttKey ? undefined : 'ptt-inactive-hint'}>
             <Kbd>{input.pttKey ? formatHotkeyLabel(input.pttKey) : 'sem tecla'}</Kbd>
@@ -484,11 +490,13 @@ export function AudioSettings(): React.JSX.Element | null {
           )}
         </div>
         {pttProblem && (
-          <WarnNote testId="ptt-key-invalid">
-            A tecla salva não vale como push-to-talk: {pttProblem}
-          </WarnNote>
+          <div className="mt-2">
+            <WarnNote testId="ptt-key-invalid">
+              A tecla salva não vale como push-to-talk: {pttProblem}
+            </WarnNote>
+          </div>
         )}
-      </div>
+      </OptionRow>
 
       <MicActivationLevel
         value={input.activationDb}
@@ -703,17 +711,21 @@ export function AudioSettings(): React.JSX.Element | null {
       {/* `fillers.prompt` ainda não é consumido (a decisão é por regra): campo escondido até ser */}
       {callDefaults.fillers.enabled && (
         <details data-testid="voice-call-fillers-pools" className="group">
-          <summary className="cursor-pointer text-[12px] text-subtle select-none hover:text-fg">
+          <summary className={DISCLOSURE}>
+            <ChevronRight
+              aria-hidden
+              className="size-3 transition-transform group-open:rotate-90"
+            />
             Editar os preâmbulos
           </summary>
           <div className="mt-2 space-y-3">
             {callDefaults.fillers.pool && (
-              <div className="flex items-center gap-2 text-[11.5px] text-subtle">
+              <div className="flex items-center gap-2 text-[13px] text-subtle">
                 <span>Preâmbulos personalizados — gere os clipes de novo depois de editar.</span>
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="ml-auto h-6 px-2 text-[11px]"
+                  className="ml-auto"
                   data-testid="voice-call-fillers-reset"
                   onClick={() =>
                     saveCallDefaults({ fillers: { ...callDefaults.fillers, pool: null } })
@@ -968,7 +980,7 @@ function KeyCaptureField({
         <span
           role="alert"
           data-testid="ptt-key-problem"
-          className="basis-full text-[11px] leading-snug text-warning"
+          className="basis-full text-[12px] leading-snug text-warning"
         >
           {problem}
         </span>

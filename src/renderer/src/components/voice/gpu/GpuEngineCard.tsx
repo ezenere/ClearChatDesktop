@@ -102,17 +102,15 @@ export function GpuEngineCard({
     : e.measured
 
   return (
+    // uma linha do card agrupado da lista de motores (sem borda + fundo próprios)
     <div
-      className={cn(
-        'rounded-xl border bg-elevated/40 px-3.5 py-3',
-        compat.level === 'blocked' ? 'border-border/60' : 'border-border/80'
-      )}
+      className="settings-row"
       data-testid={`gpu-engine-${e.id}`}
       data-install={e.install.state}
       data-compat={compat.level}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span className="text-[13px] font-medium text-fg/90">{e.label}</span>
+        <span className="text-[14px] leading-5 text-fg">{e.label}</span>
         <Badge
           tone={installed ? 'success' : e.install.state === 'broken' ? 'danger' : 'neutral'}
           testId={`gpu-engine-state-${e.id}`}
@@ -183,8 +181,8 @@ export function GpuEngineCard({
           data-testid={`gpu-engine-license-${e.id}`}
           title={`Licença: ${e.license.name}${e.license.commercial ? '' : ' — uso NÃO comercial'}`}
           className={cn(
-            'inline-flex shrink-0 items-center gap-1 rounded-full border px-1.5 py-px text-[10px] leading-4 whitespace-nowrap hover:underline',
-            e.license.commercial ? 'border-border text-subtle' : 'border-warning/35 text-warning'
+            'inline-flex shrink-0 items-center gap-1 rounded-full px-1.5 py-px text-[10.5px] leading-4 font-medium whitespace-nowrap hover:underline',
+            e.license.commercial ? 'bg-hover text-subtle' : 'bg-warning/12 text-warning'
           )}
         >
           {/* nome completo no tooltip; no badge só o essencial (os nomes reais são longos) */}
@@ -211,10 +209,10 @@ export function GpuEngineCard({
         </Badge>
       </div>
 
-      <p className="mt-1 text-[11.5px] text-subtle">
+      <p className="mt-1 text-[13px] leading-[18px] text-subtle">
         {formatMb(e.sizeMb)} de download · ~{formatMb(e.vramMb)} de VRAM
         {measured && (
-          <span className="text-fg/80" data-testid={`gpu-engine-measured-${e.id}`}>
+          <span className="text-muted" data-testid={`gpu-engine-measured-${e.id}`}>
             {' · '}
             {measuredLine(e.kind, measured)}
             {measured.at && formatDate(measured.at) ? ` (teste de ${formatDate(measured.at)})` : ''}
@@ -229,7 +227,7 @@ export function GpuEngineCard({
         <ul
           id={`gpu-engine-reasons-${e.id}`}
           className={cn(
-            'mt-1 list-disc space-y-0.5 pl-4 text-[11.5px]',
+            'mt-1 list-disc space-y-0.5 pl-4 text-[12px]',
             compat.level === 'blocked' ? 'text-danger' : 'text-warning'
           )}
           data-testid={`gpu-engine-reasons-${e.id}`}
@@ -246,23 +244,20 @@ export function GpuEngineCard({
         e.vram.releases.length > 0 &&
         vramFreeMb != null &&
         vramFreeMb < e.vramMb && (
-          <p
-            className="mt-1 text-[11.5px] text-subtle"
-            data-testid={`gpu-engine-vram-note-${e.id}`}
-          >
+          <p className="mt-1 text-[12px] text-subtle" data-testid={`gpu-engine-vram-note-${e.id}`}>
             Ao usar, o app libera {e.vram.releases.join(', ')} da GPU para caber (VRAM livre agora:{' '}
             {formatMb(vramFreeMb)}; com a troca: {formatMb(e.vram.availMb)}).
           </p>
         )}
       {act.note && (
-        <p className="mt-1 text-[11.5px] text-subtle" data-testid={`gpu-engine-note-${e.id}`}>
+        <p className="mt-1 text-[12px] text-subtle" data-testid={`gpu-engine-note-${e.id}`}>
           Instalar {act.note}.
         </p>
       )}
       {act.why && compat.level !== 'blocked' && (
         <p
           id={`gpu-engine-why-${e.id}`}
-          className="mt-1 text-[11.5px] text-subtle"
+          className="mt-1 text-[12px] text-subtle"
           data-testid={`gpu-engine-why-${e.id}`}
         >
           {act.why.charAt(0).toUpperCase() + act.why.slice(1)}.
@@ -274,17 +269,20 @@ export function GpuEngineCard({
           role="alertdialog"
           aria-labelledby={`gpu-confirm-title-${e.id}`}
           data-testid={`gpu-engine-confirm-${e.id}`}
-          className="mt-2 rounded-lg border border-warning/35 bg-warning/[0.06] px-2.5 py-2 text-[11.5px]"
+          className="alert alert-warning mt-2 block"
         >
-          <p id={`gpu-confirm-title-${e.id}`} className="flex items-start gap-1.5 text-warning">
-            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+          <p id={`gpu-confirm-title-${e.id}`} className="flex items-start gap-2.5 text-warning">
+            <TriangleAlert className="mt-px size-4 shrink-0" />
             <span>
               {e.label} pode não rodar bem neste computador
               {compat.reason ? `: ${compat.reason}` : '.'} Dá para instalar e testar — se ficar
               lento, remova e escolha outro motor.
             </span>
           </p>
-          <div className="mt-2 flex gap-2">
+          <div className="mt-2.5 flex justify-end gap-1.5">
+            <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
+              Cancelar
+            </Button>
             <Button
               size="sm"
               variant="primary"
@@ -295,9 +293,6 @@ export function GpuEngineCard({
               }}
             >
               Instalar mesmo assim
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setConfirming(false)}>
-              Cancelar
             </Button>
           </div>
         </div>
@@ -330,7 +325,7 @@ export function GpuEngineCard({
 
       {test.result && (
         <p
-          className="mt-1.5 text-[11.5px] text-success"
+          className="mt-1.5 text-[13px] text-success"
           role="status"
           data-testid={`gpu-engine-test-result-${e.id}`}
         >

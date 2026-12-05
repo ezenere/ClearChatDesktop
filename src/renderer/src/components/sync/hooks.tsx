@@ -106,14 +106,14 @@ export function useTakeover(chat: Chat): {
         }
       >
         <div
-          className="space-y-3 text-[12.5px] leading-relaxed text-muted"
+          className="space-y-3 text-[13px] leading-[19px] text-muted"
           data-testid="takeover-dialog"
         >
           {localWarn && (
-            <div className="flex items-start gap-2.5 rounded-xl border border-warning/35 bg-warning/[0.08] px-3 py-2.5 text-warning">
-              <Wrench className="mt-0.5 size-4 shrink-0" />
+            <div className="alert alert-warning">
+              <Wrench />
               <p>
-                <b className="font-semibold">Este chat usa ferramentas locais</b>
+                <b className="font-semibold text-warning">Este chat usa ferramentas locais</b>
                 {info.hostCwd ? (
                   <>
                     {' '}
@@ -138,7 +138,9 @@ export function useTakeover(chat: Chat): {
           )}
           {info.needsCwd && (
             <div>
-              <p className="mb-1.5 text-[12px]">Diretório raiz deste chat neste dispositivo:</p>
+              <p className="mb-1.5 text-[13px] font-medium text-muted">
+                Diretório raiz deste chat neste dispositivo:
+              </p>
               <button
                 type="button"
                 onClick={() =>
@@ -150,15 +152,15 @@ export function useTakeover(chat: Chat): {
                 className="field group flex items-center gap-2.5 text-left"
               >
                 <FolderOpen className="size-4 shrink-0 text-subtle group-hover:text-accent-strong" />
-                <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-fg/90">
+                <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-fg">
                   {compactPath(cwd || '~', homeDir, 60)}
                 </span>
-                <span className="text-xs text-subtle group-hover:text-fg">Alterar</span>
+                <span className="text-[12px] text-subtle group-hover:text-fg">Alterar</span>
               </button>
             </div>
           )}
           {info.pinned && (
-            <label className="flex cursor-pointer items-start gap-2 rounded-lg border border-border bg-bg/40 px-3 py-2">
+            <label className="card flex cursor-pointer items-start gap-3 px-4 py-3">
               <span className="pt-0.5">
                 <Switch
                   size="sm"
@@ -170,14 +172,14 @@ export function useTakeover(chat: Chat): {
               </span>
               <span>
                 <Lock className="mr-1 inline size-3 text-subtle" />O host está fixado em{' '}
-                <b className="text-fg/90">{host?.name ?? 'outro dispositivo'}</b>. Executar neste
+                <b className="text-fg">{host?.name ?? 'outro dispositivo'}</b>. Executar neste
                 dispositivo mesmo assim.
               </span>
             </label>
           )}
           {error && (
-            <p className="flex items-start gap-2 text-danger">
-              <CircleAlert className="mt-0.5 size-3.5 shrink-0" />
+            <p className="alert alert-danger">
+              <CircleAlert />
               {error}
             </p>
           )}

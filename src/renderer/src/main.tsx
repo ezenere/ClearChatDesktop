@@ -7,6 +7,10 @@ import { installApi } from './lib/api'
 import { setupRemoteSources } from './lib/remoteSourcesSetup'
 import { installContextMenuBridge } from './lib/contextMenu'
 import { forgetSavedCollapse } from './lib/collapse'
+import { applyCachedAppearance } from './lib/theme'
+
+// tema da última sessão já no primeiro paint (o boot confirma pelo banco — App.tsx)
+applyCachedAppearance()
 
 async function start(): Promise<void> {
   // Mock de desenvolvimento (apenas para screenshots/design sem backend). A condição é

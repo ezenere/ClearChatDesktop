@@ -13,17 +13,20 @@ import {
   Server,
   ShieldCheck,
   X,
+  Palette,
   type LucideIcon
 } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import { filterSettingsNav } from '../lib/settingsNav'
 import { cn } from '../lib/format'
 import type { SettingsTab } from '../store'
+import { IconButton } from './ui/controls'
 import { useEscapeLayer } from './ui/escape'
 import { Tip } from './ui/Tooltip'
 
 const ICONS: Record<SettingsTab, LucideIcon> = {
   defaults: MessageSquarePlus,
+  appearance: Palette,
   presets: Drama,
   audio: AudioLines,
   approvals: ShieldCheck,
@@ -39,7 +42,7 @@ const ICONS: Record<SettingsTab, LucideIcon> = {
 /** Abaixo desta largura de janela a barra lateral do modal vira só ícones (com tooltip). */
 export const SETTINGS_COMPACT_QUERY = '(max-width: 959px)'
 
-function useCompact(): boolean {
+function useSettingsCompact(): boolean {
   return useSyncExternalStore(
     (cb) => {
       const mq = window.matchMedia(SETTINGS_COMPACT_QUERY)
@@ -81,8 +84,14 @@ export function SettingsNav({
   navLabel = 'Seções das configurações',
   searchLabel = 'Procurar nas configurações',
   clearLabel = 'Limpar busca das configurações',
-  testPrefix = 'settings'
+  testPrefix = 'settings',
+  title,
+  footer
 }: {
+  /** Título do modal no topo da barra (OpenBot "Suas configurações"; só com a barra larga). */
+  title?: string
+  /** Rodapé da barra (ex.: versão), com divisor; só com a barra larga. */
+  footer?: ReactNode
   tab: string
   /** Aba ou subpágina achada pela busca (ex.: 'audio/local'). */
   onSelect: (target: string) => void
@@ -97,7 +106,7 @@ export function SettingsNav({
   /** Prefixo dos data-testid (`settings-search`, `config-search`…). */
   testPrefix?: string
 }): React.JSX.Element {
-  const compact = useCompact()
+  const compact = useSettingsCompact()
   const [query, setQuery] = useState('')
   // só no modo compacto: a busca aberta expande a barra por cima do conteúdo
   const [expanded, setExpanded] = useState(false)
@@ -158,16 +167,23 @@ export function SettingsNav({
         data-compact={compact || undefined}
         data-expanded={(compact && expanded) || undefined}
         className={cn(
-          'flex h-full flex-col border-r border-border bg-bg/30',
-          compact && expanded
-            ? 'absolute inset-y-0 left-0 z-20 w-[220px] bg-surface shadow-modal'
-            : 'w-full'
+          'flex h-full flex-col border-r border-border',
+          // busca aberta no compacto: a própria barra se alarga por cima do conteúdo (mesma folha)
+          compact && expanded ? 'absolute inset-y-0 left-0 z-20 w-[220px] bg-bg' : 'w-full'
         )}
       >
-        <div className={cn('shrink-0 pt-3 pb-1', full ? 'px-3' : 'flex justify-center px-2')}>
+        {title && !compact && (
+          <div
+            aria-hidden
+            className="flex h-7 shrink-0 items-center px-2.5 mx-2 mt-4 text-[18px] leading-6 font-semibold text-fg"
+          >
+            {title}
+          </div>
+        )}
+        <div className={cn('shrink-0 pt-3 pb-1', full ? 'px-2' : 'flex justify-center px-2')}>
           {full ? (
             <div className="relative">
-              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-subtle" />
+              <Search className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-subtle" />
               <input
                 ref={inputRef}
                 autoFocus={compact}
@@ -185,20 +201,20 @@ export function SettingsNav({
                 placeholder="Procurar"
                 aria-label={searchLabel}
                 data-testid={`${testPrefix}-search`}
-                className="h-8 w-full rounded-lg border border-border bg-bg/60 pr-7 pl-8 text-[12.5px] text-fg outline-none placeholder:text-subtle focus:border-accent/50"
+                className="h-8 w-full rounded-full bg-surface pr-8 pl-9 text-[13px] text-fg outline-none placeholder:text-subtle focus-visible:outline-none"
               />
               {query && (
-                <button
-                  type="button"
-                  aria-label={clearLabel}
+                <IconButton
+                  label={clearLabel}
+                  size="xs"
                   onClick={() => {
                     setQuery('')
                     inputRef.current?.focus()
                   }}
-                  className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded p-0.5 text-subtle hover:text-fg"
+                  className="absolute top-1/2 right-1 -translate-y-1/2 rounded-full"
                 >
-                  <X className="size-3.5" />
-                </button>
+                  <X />
+                </IconButton>
               )}
             </div>
           ) : (
@@ -208,7 +224,7 @@ export function SettingsNav({
                 aria-label="Procurar"
                 data-testid={`${testPrefix}-search-toggle`}
                 onClick={() => setExpanded(true)}
-                className="flex size-9 items-center justify-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-fg"
+                className="flex size-9 items-center justify-center rounded-lg text-subtle hover:bg-hover hover:text-fg"
               >
                 <Search className="size-4" />
               </button>
@@ -226,7 +242,7 @@ export function SettingsNav({
           {total === 0 && (
             <p
               data-testid={`${testPrefix}-search-empty`}
-              className="px-2.5 py-3 text-xs leading-relaxed text-subtle"
+              className="px-2.5 py-3 text-[13px] leading-relaxed text-subtle"
             >
               Nenhuma configuração encontrada
             </p>
@@ -234,7 +250,7 @@ export function SettingsNav({
           {groups.map(({ group, matches }, gi) => (
             <div key={group.id} role="group" aria-label={group.label} data-group={group.id}>
               {full ? (
-                <div className="px-2.5 pt-3 pb-1 text-[11px] font-medium tracking-wide text-subtle">
+                <div className="px-2.5 pt-4 pb-1 text-[12.5px] leading-[18px] font-medium text-subtle">
                   {group.label}
                 </div>
               ) : (
@@ -257,22 +273,22 @@ export function SettingsNav({
                       data-sub={(query && sub?.target) || undefined}
                       onClick={() => select(item.id, query ? sub : null)}
                       className={cn(
-                        'group flex w-full items-center rounded-lg text-[13px] transition-colors',
-                        full ? 'min-h-8 gap-2.5 px-2.5 py-1.5' : 'size-9 justify-center',
-                        active ? 'bg-active text-fg' : 'text-fg/75 hover:bg-hover hover:text-fg'
+                        'group flex w-full items-center rounded-lg text-[14px]',
+                        full ? 'min-h-8 gap-2.5 px-2.5 py-1' : 'size-9 justify-center',
+                        active ? 'bg-active text-fg' : 'text-muted hover:bg-hover hover:text-fg'
                       )}
                     >
                       <Icon
                         className={cn(
-                          'size-4 shrink-0',
-                          active ? 'text-accent-strong' : 'text-muted group-hover:text-fg'
+                          'size-4 shrink-0 stroke-[1.75]',
+                          active ? 'text-fg' : 'text-subtle group-hover:text-fg'
                         )}
                       />
                       {full && (
                         <span className="min-w-0 flex-1 text-left">
                           <span className="block truncate">{item.label}</span>
                           {query && keyword && (
-                            <span className="block truncate text-[11px] text-subtle">
+                            <span className="block truncate text-[12px] text-subtle">
                               {keyword}
                             </span>
                           )}
@@ -295,6 +311,11 @@ export function SettingsNav({
             </div>
           ))}
         </nav>
+        {footer && !compact && (
+          <div className="settings-nav-footer shrink-0 border-t border-border px-4 py-3">
+            {footer}
+          </div>
+        )}
       </aside>
     </div>
   )

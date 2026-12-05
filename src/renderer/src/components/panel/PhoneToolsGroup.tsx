@@ -12,7 +12,7 @@ import {
 import type { ChatConfig } from '@shared/types'
 import { Switch } from '../ui/controls'
 import { HelpTip } from '../ui/Tooltip'
-import { InheritMark } from './inherit'
+import { ToolGroupTitle, ToolRow } from './fields'
 import { ToolFullChip } from './ToolFullChip'
 
 /**
@@ -36,48 +36,44 @@ export function PhoneToolsGroup({
     patch: (p: Partial<ChatConfig>) => void
   }
 }): React.JSX.Element {
+  // grupo próprio da lista (card agrupado), rótulo sem caixa alta; desligadas = título `subtle`
+  // (sem esmaecer o switch por opacidade)
   return (
-    <div data-testid="tools-device-phone" className="mt-2 border-t border-border/60 pt-2">
-      <div className="flex items-center gap-1.5 px-0.5">
-        <span className="text-[11px] font-medium tracking-wide text-subtle uppercase">
-          {DEVICE_ONLY_TITLE.phone}
-        </span>
+    <div data-testid="tools-device-phone" className="pt-3">
+      <ToolGroupTitle title={DEVICE_ONLY_TITLE.phone}>
         <HelpTip label={DEVICE_ONLY_TITLE.phone}>{DEVICE_ONLY_NOTE.phone}</HelpTip>
-      </div>
-      <div className="-mx-1.5 mt-1 space-y-px">
+      </ToolGroupTitle>
+      <div className="group-card">
         {PHONE_TOOL_NAMES.map((t) => {
           const on = tools.includes(t)
           return (
-            <div
+            <ToolRow
               key={t}
-              data-device-only="phone"
-              data-tool={t}
-              className="flex h-8 items-center gap-2.5 rounded-lg px-1.5 hover:bg-hover/50"
-            >
-              <span className="inline-flex opacity-60">
-                <Switch
-                  size="sm"
-                  checked={on}
-                  label={PHONE_TOOL_LABELS[t]}
-                  onChange={(v) => onToggle(t, v)}
-                />
-              </span>
-              <span
-                title={DEVICE_ONLY_LABEL.phone}
-                className="min-w-0 flex-1 truncate text-[12.5px] text-faint"
-              >
-                {PHONE_TOOL_LABELS[t]}
-              </span>
-              {marks && <InheritMark units={[`enabledTools.${t}`]} />}
-              {compact && on && (
-                <ToolFullChip name={t} cfg={compact.cfg} patch={compact.patch} dim />
-              )}
-              <span className="truncate font-mono text-[10.5px] text-faint/80">{t}</span>
-              <HelpTip label={PHONE_TOOL_LABELS[t]}>
-                {PHONE_TOOL_HELP[t]} Definição e execução no celular: neste computador ela não vai
-                na request nem no texto das tools.
-              </HelpTip>
-            </div>
+              tool={t}
+              deviceOnly="phone"
+              label={PHONE_TOOL_LABELS[t]}
+              labelTitle={DEVICE_ONLY_LABEL.phone}
+              muted
+              info={
+                <HelpTip label={PHONE_TOOL_LABELS[t]}>
+                  {PHONE_TOOL_HELP[t]} Definição e execução no celular: neste computador ela não vai
+                  na request nem no texto das tools.
+                </HelpTip>
+              }
+              inherit={marks ? [`enabledTools.${t}`] : undefined}
+              control={
+                <>
+                  {compact && on && (
+                    <ToolFullChip name={t} cfg={compact.cfg} patch={compact.patch} dim />
+                  )}
+                  <Switch
+                    checked={on}
+                    label={PHONE_TOOL_LABELS[t]}
+                    onChange={(v) => onToggle(t, v)}
+                  />
+                </>
+              }
+            />
           )
         })}
       </div>

@@ -118,15 +118,18 @@ export function GpuModeSection({
   return (
     <section
       ref={root}
-      className="settings-section settings-divided"
+      className="page-section"
       data-testid="gpu-mode-section"
       data-expanded={expanded}
     >
       <div className="flex items-center gap-2">
         {embedded ? (
-          <h4 className="text-[13px] font-medium text-fg" data-testid="gpu-mode-title">
+          <h3
+            className="text-[15px] leading-[22px] font-semibold text-fg"
+            data-testid="gpu-mode-title"
+          >
             GPU local (Modo avançado)
-          </h4>
+          </h3>
         ) : (
           <button
             type="button"
@@ -329,7 +332,7 @@ function GpuModeBody({
       <div ref={enginesRef} className="space-y-4" data-testid="gpu-engines">
         <div className="space-y-2" data-testid="gpu-engines-tts">
           <div className="flex flex-wrap items-baseline gap-2">
-            <span className="text-[13px] font-medium text-fg/90">Voz (TTS)</span>
+            <h4 className="text-[14px] leading-5 font-medium text-fg">Voz (TTS)</h4>
             <HelpTip label="Motores de voz da GPU" wide>
               <p>
                 Motores que FALAM as respostas. Cada um é um download separado (pesos do Hugging
@@ -350,11 +353,11 @@ function GpuModeBody({
               <Chip tip="Instalar um motor baixa o runtime junto.">+ runtime</Chip>
             )}
           </div>
-          {ttsList.map(card)}
+          <div className="group-card">{ttsList.map(card)}</div>
         </div>
         <div className="space-y-2" data-testid="gpu-engines-stt">
           <div className="flex flex-wrap items-baseline gap-2">
-            <span className="text-[13px] font-medium text-fg/90">Transcrição (STT)</span>
+            <h4 className="text-[14px] leading-5 font-medium text-fg">Transcrição (STT)</h4>
             <HelpTip label="Transcrição na GPU" wide>
               <p>
                 O modelo que ESCUTA (ditado, chamada e a transcrição automática das suas vozes). É
@@ -367,7 +370,7 @@ function GpuModeBody({
               </p>
             </HelpTip>
           </div>
-          {sttList.map(card)}
+          <div className="group-card">{sttList.map(card)}</div>
         </div>
       </div>
       <GpuUserVoices status={status} whisperInstalled={whisper?.install.state === 'installed'} />
@@ -385,12 +388,10 @@ function HardwareCard({
   loading: boolean
 }): React.JSX.Element {
   return (
-    <div
-      className="rounded-xl border border-border bg-elevated/40 px-3.5 py-3"
-      data-testid="gpu-hardware"
-    >
+    // bloco único = card agrupado de uma linha (mesma moldura das listas da página)
+    <div className="group-card settings-row" data-testid="gpu-hardware">
       <div className="flex items-center gap-2">
-        <span className="text-[13px] font-medium text-fg/90">Hardware</span>
+        <span className="text-[14px] leading-5 text-fg">Hardware</span>
         <HelpTip label="Hardware">
           Lido do sistema (nvidia-smi / informações do sistema) ao abrir esta seção e quando o
           servidor local liga ou desliga. “VRAM livre” é a memória da placa sem uso agora — o
@@ -414,19 +415,19 @@ function HardwareCard({
         <p
           role="alert"
           data-testid="gpu-incompatible"
-          className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-danger"
+          className="mt-1.5 flex items-center gap-1.5 text-[13px] text-danger"
         >
           <OctagonX className="size-3.5 shrink-0" />
           <span className="min-w-0">{verdict.title}</span>
         </p>
       )}
-      <ul className="mt-2 space-y-1 text-[11.5px] text-muted" data-testid="gpu-list">
+      <ul className="mt-1.5 space-y-1 text-[13px] text-subtle" data-testid="gpu-list">
         {status.gpus.length ? (
           status.gpus.map((g, i) => (
             <li key={`${g.name}-${i}`} className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
               <Cpu className="size-3.5 shrink-0 text-subtle" />
-              <span className="font-medium text-fg/85">{g.name}</span>
-              <span className="text-subtle">{VENDOR[g.vendor]}</span>
+              <span className="font-medium text-fg">{g.name}</span>
+              <span className="text-faint">{VENDOR[g.vendor]}</span>
               {g.vramTotalMb != null && (
                 <span data-testid="gpu-vram">
                   VRAM {formatMb(g.vramTotalMb)}
@@ -513,13 +514,9 @@ function RuntimeCard({
   }
 
   return (
-    <div
-      className="rounded-xl border border-border bg-elevated/40 px-3.5 py-3"
-      data-testid="gpu-runtime"
-      data-state={rt.state}
-    >
+    <div className="group-card settings-row" data-testid="gpu-runtime" data-state={rt.state}>
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[13px] font-medium text-fg/90">Runtime</span>
+        <span className="text-[14px] leading-5 text-fg">Runtime</span>
         <HelpTip label="Runtime da GPU" wide>
           <p>
             Python + PyTorch (CUDA) + o servidor local e as bibliotecas de áudio, numa pasta própria
@@ -543,7 +540,7 @@ function RuntimeCard({
                 ? 'com problema'
                 : 'não instalado'}
         </Badge>
-        <span className="text-[11.5px] text-subtle" data-testid="gpu-runtime-size">
+        <span className="text-[13px] text-subtle" data-testid="gpu-runtime-size">
           {rt.state === 'installed'
             ? `${rt.sizeMb != null ? formatMb(rt.sizeMb) : ''} em disco${enginesMb ? ` + ${formatMb(enginesMb)} de motores` : ''}`
             : `${sizeLabel} de download`}
@@ -586,7 +583,7 @@ function RuntimeCard({
         </span>
       </div>
       {blocked && rt.state !== 'installed' && (
-        <p className="mt-1 text-[11.5px] text-danger" data-testid="gpu-runtime-blocked">
+        <p className="mt-1 text-[13px] text-danger" data-testid="gpu-runtime-blocked">
           Instalação bloqueada: este computador não roda nenhum motor.
         </p>
       )}
@@ -617,7 +614,7 @@ function RuntimeCard({
         />
       )}
       {rt.state === 'installing' && rt.progress?.bytes != null && (
-        <p className="text-[10.5px] text-faint tabular-nums">
+        <p className="text-[12px] text-faint tabular-nums">
           {formatMb(rt.progress.bytes / 1048576)} baixados
         </p>
       )}
@@ -650,13 +647,17 @@ function ConfirmBox({
       role="alertdialog"
       aria-label={yes}
       data-testid={testId}
-      className="mt-2 rounded-lg border border-warning/35 bg-warning/[0.06] px-2.5 py-2 text-[11.5px]"
+      className="alert alert-warning mt-2 block"
     >
-      <p className="flex items-start gap-1.5 text-warning">
-        <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+      <p className="flex items-start gap-2.5 text-warning">
+        <TriangleAlert className="mt-px size-4 shrink-0" />
         <span>{text}</span>
       </p>
-      <div className="mt-2 flex gap-2">
+      {/* forma única da confirmação: Cancelar ghost + ação à direita */}
+      <div className="mt-2.5 flex justify-end gap-1.5">
+        <Button size="sm" variant="ghost" onClick={onNo}>
+          Cancelar
+        </Button>
         <Button
           size="sm"
           variant={danger ? 'danger' : 'primary'}
@@ -664,9 +665,6 @@ function ConfirmBox({
           onClick={onYes}
         >
           {yes}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onNo}>
-          Cancelar
         </Button>
       </div>
     </div>
@@ -705,15 +703,15 @@ function ServerLine({ status }: { status: GpuStatus }): React.JSX.Element {
   }
   return (
     <div
-      className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[12px]"
+      className="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-1 px-1 text-[13px] text-muted"
       data-testid="gpu-server"
       data-state={sv.state}
     >
       <span className={cn('size-2 shrink-0 rounded-full', SERVER_DOT[sv.state])} aria-hidden />
-      <span className="text-fg/85">Servidor local:</span>
+      <span className="text-fg">Servidor local:</span>
       {/* o detalhe do estado ("desliga após 15 min sem uso") vai no tooltip do próprio estado */}
       <Tip label={line.hint}>
-        <span data-testid="gpu-server-state" tabIndex={0} className="text-fg/85 outline-none">
+        <span data-testid="gpu-server-state" tabIndex={0} className="text-muted outline-none">
           {line.text}
           <span className="sr-only" data-testid="gpu-server-hint">
             {' '}
@@ -738,8 +736,8 @@ function ServerLine({ status }: { status: GpuStatus }): React.JSX.Element {
           size="sm"
           variant="ghost"
           loading={busy}
-          className="ml-auto h-6 px-1.5 text-[11.5px]"
-          icon={<Square className="size-2.5" fill="currentColor" />}
+          className="ml-auto"
+          icon={<Square className="size-3" fill="currentColor" />}
           data-testid="gpu-server-stop"
           onClick={stop}
         >
@@ -747,7 +745,7 @@ function ServerLine({ status }: { status: GpuStatus }): React.JSX.Element {
         </Button>
       )}
       {sv.state === 'error' && sv.error && (
-        <p className="w-full text-[11px] text-warning" data-testid="gpu-server-error">
+        <p className="w-full text-[12px] text-warning" data-testid="gpu-server-error">
           {sv.error.split('\n')[0]}
         </p>
       )}

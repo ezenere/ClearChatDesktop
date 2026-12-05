@@ -340,7 +340,7 @@ export function CompactToolsInfo({
         {view.prompt && (
           <pre
             data-testid="compact-tools-native-prompt"
-            className="rounded-lg border border-border bg-bg/80 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/90"
+            className="rounded-lg bg-control p-2.5 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-fg"
           >
             {view.prompt}
           </pre>
@@ -371,7 +371,7 @@ export function CompactToolsInfo({
       </p>
       <pre
         data-testid="compact-tools-prompt"
-        className="rounded-lg border border-border bg-bg/80 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/90"
+        className="rounded-lg bg-control p-2.5 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-fg"
       >
         {COMPACT_TOOLS_PROMPT}
       </pre>
@@ -431,7 +431,7 @@ function EnvBlock({
     }
   }, [sessionId, cwd, deps])
   return (
-    <pre className="max-h-60 overflow-auto rounded-lg border border-border bg-bg/80 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/90">
+    <pre className="max-h-60 overflow-auto rounded-lg bg-control p-2.5 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-fg">
       {text ?? fallback}
     </pre>
   )
@@ -1056,8 +1056,8 @@ export function AttachmentApiInfo({
 function Block({ label, text }: { label: string; text: string | null }): React.JSX.Element {
   return (
     <div className="mt-2">
-      <div className="mb-1 text-[11px] text-subtle">{label}</div>
-      <pre className="max-h-60 overflow-auto rounded-lg border border-border bg-bg/80 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/90">
+      <div className="mb-1 text-[12px] font-medium text-subtle">{label}</div>
+      <pre className="max-h-60 overflow-auto rounded-lg bg-control p-2.5 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-fg">
         {text ? text : <span className="text-subtle italic">(nada)</span>}
       </pre>
     </div>

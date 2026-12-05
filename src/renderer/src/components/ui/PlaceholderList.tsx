@@ -29,14 +29,14 @@ export function PlaceholderList({
     <>
       {groups.map((g) => (
         <div key={g.title}>
-          {groups.length > 1 && <div className="mb-0.5 font-medium text-fg/90">{g.title}</div>}
-          <dl className="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5 text-[11px]">
+          {groups.length > 1 && <div className="mb-0.5 font-medium text-fg">{g.title}</div>}
+          <dl className="grid grid-cols-[auto_1fr] gap-x-2.5 gap-y-0.5 text-[12px]">
             {g.items.map((p) => (
               <div key={p.key} className="contents">
                 <dt className="font-mono text-accent-strong">{`{{${p.key}}}`}</dt>
                 <dd>
                   {p.desc}
-                  {p.required && <span className="text-warning/90"> · obrigatório</span>}
+                  {p.required && <span className="text-warning"> · obrigatório</span>}
                 </dd>
               </div>
             ))}
@@ -47,10 +47,10 @@ export function PlaceholderList({
     </>
   )
   return (
-    <div data-testid={testId} className="space-y-1">
+    <div data-testid={testId} className="space-y-1.5">
       {groups.map((g, i) => (
-        <div key={g.title} className="flex flex-wrap items-center gap-1 text-[10.5px]">
-          <span className="mr-0.5 font-medium text-subtle">{g.title}</span>
+        <div key={g.title} className="flex flex-wrap items-center gap-1">
+          <span className="mr-1 text-[12px] font-medium text-subtle">{g.title}</span>
           {i === 0 && (
             <HelpTip label="Placeholders" wide side="left" className="mr-0.5">
               {help}
@@ -60,10 +60,11 @@ export function PlaceholderList({
             <code
               key={p.key}
               title={p.required ? `${p.desc} · obrigatório` : p.desc}
-              className="rounded bg-white/[0.04] px-1 py-px font-mono text-[10.5px] text-accent-strong/90"
+              // valor copiável: pílula do Chip em mono (sem borda)
+              className="inline-flex h-[18px] items-center rounded-full bg-hover px-1.5 font-mono text-[11px] text-accent-strong"
             >
               {`{{${p.key}}}`}
-              {p.required && <span className="text-warning/90">*</span>}
+              {p.required && <span className="text-warning">*</span>}
             </code>
           ))}
         </div>

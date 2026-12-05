@@ -21,14 +21,14 @@ import { cn } from '../../lib/format'
 import { useStore } from '../../store'
 import { Popover } from '../ui/layers'
 import { Tip } from '../ui/Tooltip'
-import { VOICE_SEGMENT_WIDTH, VoiceCallButton } from './VoiceCallButton'
+import { VoiceCallButton } from './VoiceCallButton'
 
 /** Rótulo do menu/seta: o microfone vale para o ditado E para a chamada. */
 export const MIC_MENU_LABEL = 'Microfone (ditado e chamada)'
 
-/** Segmento do grupo (altura cheia, sem cantos próprios — o grupo arredonda e recorta). */
+/** Botão do grupo: pílula solta de 28 px como os outros botões do composer (sem borda/divisor). */
 const SEGMENT =
-  'flex h-full shrink-0 items-center justify-center text-subtle transition-colors hover:bg-hover hover:text-fg focus-visible:bg-hover focus-visible:text-fg focus-visible:outline-none'
+  'press flex size-7 shrink-0 items-center justify-center rounded-full bg-hover text-subtle hover:bg-active hover:text-fg focus-visible:bg-active focus-visible:text-fg focus-visible:outline-none'
 
 /**
  * `[ telefone | mic | ˅ ]` na barra do composer (some sem `window.api.voice`). `dictationOff`:
@@ -77,7 +77,7 @@ export function VoiceGroup({
       role="group"
       aria-label="Voz: chamada, ditado e microfone"
       data-testid="voice-group"
-      className="flex h-[30px] shrink-0 items-stretch divide-x divide-border overflow-hidden rounded-lg border border-border bg-elevated/40"
+      className="flex h-7 shrink-0 items-center gap-1.5"
     >
       <VoiceCallButton session={session} segment />
       <Tip
@@ -105,8 +105,7 @@ export function VoiceGroup({
           }}
           className={cn(
             SEGMENT,
-            VOICE_SEGMENT_WIDTH,
-            dictationOff && 'cursor-default opacity-40 hover:bg-transparent'
+            dictationOff && 'cursor-default opacity-[.42] hover:bg-hover hover:text-subtle'
           )}
         >
           <Mic className="size-4" />
@@ -125,7 +124,10 @@ export function VoiceGroup({
             aria-label={MIC_MENU_LABEL}
             aria-haspopup="menu"
             aria-expanded={open}
-            className={cn(SEGMENT, 'w-5 text-faint', open && 'bg-hover text-fg')}
+            className={cn(
+              'press -ml-1 flex size-7 shrink-0 items-center justify-center rounded-full text-faint hover:bg-hover hover:text-fg focus-visible:bg-hover focus-visible:outline-none',
+              open && 'bg-active text-fg'
+            )}
           >
             <ChevronDown className="size-3.5" />
           </button>
@@ -199,10 +201,10 @@ function MicMenu({
       onClick={(e) => e.stopPropagation()}
       onKeyDown={onKeyDown}
     >
-      <p className="border-b border-border px-3 py-2 text-[11px] text-subtle">
+      <p className="px-2.5 pt-1 pb-1.5 text-[13px] leading-snug text-subtle">
         Microfone do ditado e da chamada (o mesmo de Configurações → Áudio)
       </p>
-      <div className="max-h-[260px] overflow-y-auto p-1">
+      <div className="max-h-[260px] overflow-y-auto">
         <MenuItem
           testId="voice-mic-option-system"
           label={systemLabel ? `Padrão do sistema (${systemLabel})` : 'Padrão do sistema'}
@@ -229,7 +231,7 @@ function MicMenu({
           />
         ))}
         {devices.length === 0 && (
-          <p className="px-2.5 py-2 text-[11.5px] text-subtle">
+          <p className="px-2.5 py-2 text-[13px] text-subtle">
             Nenhum microfone encontrado (ou permissão ainda não concedida).
           </p>
         )}
@@ -242,7 +244,7 @@ function MicMenu({
           onClose()
           setSettingsOpen(true, 'audio')
         }}
-        className="flex w-full items-center gap-2 border-t border-border px-3 py-2 text-[12px] text-muted transition-colors hover:bg-hover hover:text-fg focus-visible:bg-hover focus-visible:outline-none"
+        className="mt-1.5 flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-[13px] text-fg shadow-[0_-1px_0_var(--color-border)] hover:bg-hover focus-visible:bg-hover focus-visible:outline-none"
       >
         <Settings2 className="size-3.5" />
         Configurações → Áudio…
@@ -276,17 +278,16 @@ function MenuItem({
       title={hint}
       onClick={onClick}
       className={cn(
-        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] transition-colors hover:bg-hover focus-visible:bg-hover focus-visible:outline-none',
-        checked ? 'text-fg' : 'text-muted',
+        'flex min-h-8 w-full items-center gap-2 rounded-lg px-2.5 py-1 text-left text-[13px] text-fg hover:bg-hover focus-visible:bg-hover focus-visible:outline-none',
         warning && 'text-warning'
       )}
     >
       {warning && <TriangleAlert className="size-3.5 shrink-0" />}
       <span className="min-w-0 flex-1">
         <span className="block truncate">{label}</span>
-        {hint && <span className="block truncate text-[10.5px] text-subtle">{hint}</span>}
+        {hint && <span className="block truncate text-[12px] text-subtle">{hint}</span>}
       </span>
-      {checked && !warning && <Check className="size-3.5 shrink-0 text-accent-strong" />}
+      {checked && !warning && <Check className="size-4 shrink-0 text-fg" />}
     </button>
   )
 }

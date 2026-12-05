@@ -1,0 +1,108 @@
+/* Realce de sintaxe (highlight.js) com cores por esquema: escuro = paleta GitHub Dark, claro = GitHub
+   Light. As classes .hljs-* são as do highlight.js; o fundo do bloco vem do componente (token). */
+:root {
+  --code-fg: #e6edf3;
+  --code-keyword: #ff7b72;
+  --code-title: #d2a8ff;
+  --code-constant: #79c0ff;
+  --code-string: #a5d6ff;
+  --code-builtin: #ffa657;
+  --code-comment: #8b949e;
+  --code-tag: #7ee787;
+  --code-bullet: #f2cc60;
+  --code-add-fg: #aff5b4;
+  --code-add-bg: rgb(46 160 67 / 0.15);
+  --code-del-fg: #ffdcd7;
+  --code-del-bg: rgb(248 81 73 / 0.15);
+}
+html[data-scheme='light'] {
+  --code-fg: #24292e;
+  --code-keyword: #d73a49;
+  --code-title: #6f42c1;
+  --code-constant: #005cc5;
+  --code-string: #032f62;
+  --code-builtin: #e36209;
+  --code-comment: #6a737d;
+  --code-tag: #22863a;
+  --code-bullet: #735c0f;
+  --code-add-fg: #22863a;
+  --code-add-bg: #f0fff4;
+  --code-del-fg: #b31d28;
+  --code-del-bg: #ffeef0;
+}
+.hljs {
+  color: var(--code-fg);
+  background: transparent;
+}
+.hljs-doctag,
+.hljs-keyword,
+.hljs-meta .hljs-keyword,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-type,
+.hljs-variable.language_ {
+  color: var(--code-keyword);
+}
+.hljs-title,
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-title.function_ {
+  color: var(--code-title);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-literal,
+.hljs-meta,
+.hljs-number,
+.hljs-operator,
+.hljs-selector-attr,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-variable,
+.hljs-section {
+  color: var(--code-constant);
+}
+.hljs-meta .hljs-string,
+.hljs-regexp,
+.hljs-string {
+  color: var(--code-string);
+}
+.hljs-built_in,
+.hljs-symbol {
+  color: var(--code-builtin);
+}
+.hljs-code,
+.hljs-comment,
+.hljs-formula {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.hljs-name,
+.hljs-quote,
+.hljs-selector-pseudo,
+.hljs-selector-tag {
+  color: var(--code-tag);
+}
+.hljs-subst {
+  color: var(--code-fg);
+}
+.hljs-section {
+  font-weight: 600;
+}
+.hljs-bullet {
+  color: var(--code-bullet);
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+.hljs-addition {
+  color: var(--code-add-fg);
+  background-color: var(--code-add-bg);
+}
+.hljs-deletion {
+  color: var(--code-del-fg);
+  background-color: var(--code-del-bg);
+}

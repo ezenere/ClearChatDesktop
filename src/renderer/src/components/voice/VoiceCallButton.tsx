@@ -34,11 +34,6 @@ import { useHostInfo } from '../sync/hooks'
 import { Tip } from '../ui/Tooltip'
 
 /**
- * Largura do telefone e do mic no grupo `[ telefone | mic | ˅ ]` (30 px de altura, 28 por dentro da
- * borda): quase quadrados — antes eram `w-7` (~24 px), estreitos e altos.
- */
-export const VOICE_SEGMENT_WIDTH = 'w-[30px]'
-/**
  * O telefone do lucide ocupa a caixa inteira (o mic, ~⅔ da largura) e parecia maior: caixa de
  * ⅞ da do mic (size-3.5 × size-4) com o traço compensado (mesma espessura na tela) e meio pixel
  * para a direita/cima (a curva do fone puxa o desenho para baixo/esquerda).
@@ -171,7 +166,7 @@ export function VoiceCallButton({
     >
       {/* span: o tooltip continua funcionando com o botão desabilitado */}
       {/* no grupo, a largura fica no span (é ele que leva a borda do divisor, como o mic) */}
-      <span className={cn('flex shrink-0', segment && VOICE_SEGMENT_WIDTH)}>
+      <span className="flex shrink-0">
         <button
           type="button"
           data-testid="voice-call-button"
@@ -185,10 +180,10 @@ export function VoiceCallButton({
             void (mine ? stopVoiceCall() : start())
           }}
           className={cn(
-            'flex shrink-0 items-center justify-center text-subtle transition-colors hover:bg-hover hover:text-fg',
-            segment ? 'h-full w-full' : 'size-7 rounded-lg',
-            mine && 'voice-call-button-active bg-accent/15 text-accent-strong hover:bg-accent/25',
-            (busy || remote || off || unavailable) && 'opacity-40',
+            'flex size-7 shrink-0 items-center justify-center text-subtle hover:text-fg',
+            segment ? 'press rounded-full bg-hover hover:bg-active' : 'rounded-lg hover:bg-hover',
+            mine && 'voice-call-button-active bg-accent-soft text-accent-strong hover:bg-active',
+            (busy || remote || off || unavailable) && 'opacity-[.42]',
             className
           )}
         >

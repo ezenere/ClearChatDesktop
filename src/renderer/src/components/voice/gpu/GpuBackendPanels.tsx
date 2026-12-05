@@ -76,7 +76,7 @@ export function GpuReadiness({
           data-level={p.level}
           role={p.level === 'error' ? 'alert' : undefined}
           className={cn(
-            'flex items-start gap-1.5 text-[11.5px] leading-snug',
+            'flex items-start gap-1.5 text-[12px] leading-snug',
             p.level === 'error'
               ? 'text-danger'
               : p.level === 'warn'
@@ -199,7 +199,7 @@ export function GpuTtsPanel({
 
   return (
     <div className="space-y-3" data-testid="tts-gpu">
-      <div className="flex flex-wrap items-center gap-2 text-[11.5px] text-subtle">
+      <div className="flex flex-wrap items-center gap-2 text-[12px] text-subtle">
         {engine?.measured && <span>{measuredLine('tts', engine.measured)}</span>}
         {engine && !engine.license.commercial && <Badge>não comercial</Badge>}
         {engine && engine.compat.level !== 'ok' && (
@@ -239,11 +239,11 @@ export function GpuTtsPanel({
               })),
               extra:
                 gr.key === 'builtin' && !gr.voices.length ? (
-                  <span className="text-[11.5px] text-subtle">O modelo não tem vozes prontas.</span>
+                  <span className="text-[12px] text-subtle">O modelo não tem vozes prontas.</span>
                 ) : gr.key === 'cc0' &&
                   GPU_CC0_VOICES.some((c) => !gr.voices.some((v) => v.id === c.id)) ? (
                   <span className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-[11.5px] text-subtle">
+                    <span className="text-[12px] text-subtle">
                       {gr.voices.length
                         ? 'Mais vozes brasileiras de domínio público:'
                         : 'Vozes brasileiras de domínio público para clonar (~90 KB cada):'}
@@ -273,7 +273,7 @@ export function GpuTtsPanel({
                   (close: () => void) => (
                     <span className="flex flex-wrap items-center gap-2">
                       {!gr.voices.length && (
-                        <span className="text-[11.5px] text-subtle">Nenhuma voz sua ainda.</span>
+                        <span className="text-[12px] text-subtle">Nenhuma voz sua ainda.</span>
                       )}
                       <button
                         type="button"
@@ -282,7 +282,7 @@ export function GpuTtsPanel({
                           close()
                           openGpuLocalModels('voices')
                         }}
-                        className="text-[11.5px] text-accent-strong hover:underline"
+                        className="text-[12px] text-accent-strong hover:underline"
                       >
                         Gravar ou enviar uma voz…
                       </button>
@@ -340,10 +340,7 @@ export function GpuSttPanel({
   const id = s.gpu?.engine ?? 'whisper-large-v3-turbo'
   const engine = status?.engines.find((e) => e.id === id) ?? null
   return (
-    <div
-      className="space-y-2 rounded-xl border border-border bg-elevated/40 px-3.5 py-3"
-      data-testid="stt-gpu"
-    >
+    <div className="group-card settings-row space-y-2" data-testid="stt-gpu">
       <div className="flex flex-wrap items-center gap-2">
         <Label
           className="mb-0"
@@ -351,7 +348,7 @@ export function GpuSttPanel({
         >
           Motor
         </Label>
-        <span className="text-[12px] text-fg/90">{engine?.label ?? 'Whisper large-v3-turbo'}</span>
+        <span className="text-[13px] text-fg">{engine?.label ?? 'Whisper large-v3-turbo'}</span>
         <Badge
           tone={engine?.install.state === 'installed' ? 'success' : 'warning'}
           testId="stt-gpu-state"
@@ -359,9 +356,9 @@ export function GpuSttPanel({
           {engine?.install.state === 'installed' ? 'instalado' : 'não instalado'}
         </Badge>
         {engine?.measured && (
-          <span className="text-[11.5px] text-subtle">{measuredLine('stt', engine.measured)}</span>
+          <span className="text-[12px] text-subtle">{measuredLine('stt', engine.measured)}</span>
         )}
-        <span className="ml-auto text-[11.5px] text-subtle">
+        <span className="ml-auto text-[12px] text-subtle">
           gerenciar em <GpuSectionLink testId="stt-gpu-manage" />
         </span>
       </div>

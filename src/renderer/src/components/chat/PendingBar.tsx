@@ -3,14 +3,15 @@
 // "1 de N", ‹ ›, "Abrir subsessão") e avisos vermelhos de subagentes que falharam. Questionário /
 // falha de conexão ocupando o composer têm precedência: a fila espera (só uma linha de aviso).
 // Ver SPEC.md → "Aprovações → UI → Fila acima do composer".
-import { ArrowUpRight, ChevronLeft, ChevronRight, CircleX, Hand, X } from 'lucide-react'
+import { ChevronLeft, ChevronRight, CircleX, Hand, X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { ApprovalRequest, Session } from '@shared/types'
 import { anchorFor, isAnchorShown, queuedApprovals, shortFailure } from '../../lib/approvalAnchors'
 import { cn, sessionLabel } from '../../lib/format'
 import { useStore, type SubFailure } from '../../store'
-import { C, Tip } from '../ui/Tooltip'
-import { ApprovalWithDetail } from './ToolCard'
+import { C } from '../ui/Tooltip'
+import { IconButton } from '../ui/controls'
+import { ApprovalWithDetail, OpenSubButton } from './ToolCard'
 import { toolDisplayName } from '../../lib/mcp'
 
 export function PendingBar({
@@ -62,7 +63,7 @@ export function PendingBar({
         <FailureNotice key={f.sessionId} failure={f} onDismiss={() => dismiss(f.sessionId)} />
       ))}
       {failures.length > 3 && (
-        <p className="pl-1 text-[11px] text-danger/80">
+        <p className="pl-1 text-[12px] text-danger">
           + {failures.length - 3} subagentes falharam — veja no seletor de sessões
         </p>
       )}
@@ -70,7 +71,7 @@ export function PendingBar({
         (blocked ? (
           <div
             data-testid="approval-queue-waiting"
-            className="flex items-center gap-1.5 pl-1 text-[11.5px] text-warning/85"
+            className="flex items-center gap-1.5 pl-1 text-[12px] text-warning"
           >
             <Hand className="size-3.5 shrink-0" />
             {queue.length === 1
@@ -120,13 +121,13 @@ function ApprovalQueue({
   return (
     <div
       data-testid="approval-queue"
-      className="animate-pop-in overflow-hidden rounded-xl border border-warning/35 bg-surface shadow-[0_0_0_3px_rgb(245_181_68/0.06),0_8px_30px_-12px_rgb(0_0_0/0.7)]"
+      className="stack-card stack-card-warning animate-pop-in overflow-hidden"
     >
-      <div className="flex h-9 items-center gap-2 px-3">
+      <div className="flex h-10 items-center gap-2 pr-1.5 pl-3">
         <Hand className="size-3.5 shrink-0 text-warning" />
         <span
           data-testid="approval-queue-who"
-          className="min-w-0 truncate text-[12.5px] font-medium text-fg/90"
+          className="min-w-0 truncate text-[13px] font-medium text-fg"
         >
           {who}
         </span>
@@ -135,48 +136,40 @@ function ApprovalQueue({
         <span className="flex-1" />
         {queue.length > 1 && (
           <span className="flex shrink-0 items-center gap-0.5">
-            <Tip label="Anterior">
-              <button
-                type="button"
-                aria-label="Aprovação anterior"
-                disabled={index === 0}
-                onClick={() => go(index - 1)}
-                className="rounded-md p-0.5 text-subtle hover:bg-hover hover:text-fg disabled:opacity-30"
-              >
-                <ChevronLeft className="size-3.5" />
-              </button>
-            </Tip>
+            <IconButton
+              size="xs"
+              label="Anterior"
+              aria-label="Aprovação anterior"
+              disabled={index === 0}
+              onClick={() => go(index - 1)}
+            >
+              <ChevronLeft />
+            </IconButton>
             <span
               data-testid="approval-queue-count"
-              className="px-0.5 text-[11.5px] text-muted tabular-nums"
+              className="px-0.5 text-[12px] text-muted tabular-nums"
             >
               {index + 1} de {queue.length}
             </span>
-            <Tip label="Próxima">
-              <button
-                type="button"
-                aria-label="Próxima aprovação"
-                disabled={index >= queue.length - 1}
-                onClick={() => go(index + 1)}
-                className="rounded-md p-0.5 text-subtle hover:bg-hover hover:text-fg disabled:opacity-30"
-              >
-                <ChevronRight className="size-3.5" />
-              </button>
-            </Tip>
+            <IconButton
+              size="xs"
+              label="Próxima"
+              aria-label="Próxima aprovação"
+              disabled={index >= queue.length - 1}
+              onClick={() => go(index + 1)}
+            >
+              <ChevronRight />
+            </IconButton>
           </span>
         )}
         {isOther && sub && (
-          <button
-            type="button"
+          <OpenSubButton
             onClick={() => void openChat(sub.chatId, sub.id)}
-            className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-accent-strong hover:bg-accent-soft"
-          >
-            <ArrowUpRight className="size-3" />
-            {sub.depth > 0 ? 'Abrir subsessão' : 'Abrir principal'}
-          </button>
+            label={sub.depth > 0 ? 'Abrir subsessão' : 'Abrir principal'}
+          />
         )}
       </div>
-      <div className="max-h-[42vh] overflow-y-auto">
+      <div className="max-h-[42vh] overflow-y-auto px-0.5">
         <ApprovalWithDetail key={cur.id} request={cur} fromSubagent={fromSubagent} />
       </div>
     </div>
@@ -197,31 +190,18 @@ function FailureNotice({
       data-testid="sub-failure-notice"
       role="alert"
       className={cn(
-        'flex animate-pop-in items-center gap-2 rounded-xl border border-danger/30 bg-danger/[0.07] py-1.5 pr-1.5 pl-3 text-[12.5px]'
+        'stack-card stack-card-danger flex min-h-10 animate-pop-in items-center gap-2 py-1 pr-1.5 pl-3 text-[13px]'
       )}
     >
       <CircleX className="size-3.5 shrink-0 text-danger" />
-      <span className="min-w-0 flex-1 truncate text-fg/90" title={error}>
+      <span className="min-w-0 flex-1 truncate text-fg" title={error}>
         Subagente <span className="font-medium">“{failure.title}”</span> falhou
         <span className="text-muted">: {shortFailure(error)}</span>
       </span>
-      <button
-        type="button"
-        onClick={() => void openChat(failure.chatId, failure.sessionId)}
-        className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-accent-strong hover:bg-accent-soft"
-      >
-        <ArrowUpRight className="size-3" /> Abrir subsessão
-      </button>
-      <Tip label="Dispensar">
-        <button
-          type="button"
-          aria-label="Dispensar aviso"
-          onClick={onDismiss}
-          className="rounded-md p-1 text-subtle hover:bg-hover hover:text-fg"
-        >
-          <X className="size-3.5" />
-        </button>
-      </Tip>
+      <OpenSubButton onClick={() => void openChat(failure.chatId, failure.sessionId)} />
+      <IconButton size="sm" label="Dispensar" aria-label="Dispensar aviso" onClick={onDismiss}>
+        <X />
+      </IconButton>
     </div>
   )
 }

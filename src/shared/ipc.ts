@@ -144,7 +144,8 @@ export const IPC = {
     runBytes: 'viewer:runBytes'
   },
   app: {
-    capabilities: 'app:capabilities'
+    capabilities: 'app:capabilities',
+    setWindowTheme: 'app:setWindowTheme'
   },
   updates: {
     status: 'updates:status',
@@ -1341,6 +1342,11 @@ export interface ClearApi {
   }
   app: {
     capabilities(): Promise<AppCapabilities>
+    /**
+     * Cores da moldura da janela no tema atual (Configurações → Aparência): fundo da janela e
+     * `titleBarOverlay` (Windows/Linux). Cores `#rrggbb`; inválidas são ignoradas.
+     */
+    setWindowTheme(colors: { background: string; symbol: string }): Promise<void>
   }
   /** Aviso de versão nova (SPEC → "Atualizações"): só consulta o GitHub; nada é baixado. */
   updates: {

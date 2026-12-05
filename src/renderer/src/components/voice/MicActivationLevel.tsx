@@ -10,7 +10,7 @@ import { AudioCapture } from '../../lib/audio/capture'
 import { captureErrorText } from '../../lib/voice/dictation'
 import { cn } from '../../lib/format'
 import { Button } from '../ui/controls'
-import { HelpTip } from '../ui/Tooltip'
+import { OptionRow } from '../panel/fields'
 
 const MOCK = import.meta.env.VITE_CLEAR_MOCK === '1'
 /** Faixa do medidor (dBFS): a da ativação com uma folga dos dois lados. */
@@ -77,24 +77,26 @@ export function MicActivationLevel({
 
   const above = level != null && level >= shown
   return (
-    <div className="space-y-1.5" data-testid="mic-activation">
-      <div className="flex items-center gap-1.5 text-[13px] text-fg/90">
-        Nível de ativação
-        <HelpTip label="Nível de ativação">
+    // linha de opção (card agrupado com as vizinhas): título + valor à direita, medidor embaixo
+    <OptionRow
+      testId="mic-activation"
+      label="Nível de ativação"
+      help={
+        <>
           Abaixo deste nível o som não conta como fala: o trecho nem vai para a transcrição (ditado
           e chamada de voz). Evita que silêncio e ruído virem texto inventado — o “Tchau.” ou
           “Obrigado.” que aparecem do nada. Clique em Testar, fale normalmente e deixe a linha entre
           o ruído da sala (parado) e a sua voz. Vale só neste computador (depende do microfone e da
           sala; não sincroniza). Padrão {DEFAULT_ACTIVATION_DB} dB.
-        </HelpTip>
-        <span
-          className="ml-auto font-mono text-[11.5px] text-subtle"
-          data-testid="mic-activation-value"
-        >
+        </>
+      }
+      control={
+        <span className="text-[13px] text-muted tabular-nums" data-testid="mic-activation-value">
           {shown} dB
         </span>
-      </div>
-      <div className="flex items-center gap-2">
+      }
+    >
+      <div className="mt-2.5 flex items-center gap-2">
         <div
           className="relative h-3 min-w-0 flex-1 overflow-hidden rounded-full bg-hover"
           data-testid="mic-activation-meter"
@@ -104,14 +106,14 @@ export function MicActivationLevel({
             <div
               className={cn(
                 'absolute inset-y-0 left-0 rounded-full transition-[width] duration-75',
-                above ? 'bg-success/70' : 'bg-subtle/40'
+                above ? 'bg-success' : 'bg-faint'
               )}
               style={{ width: `${meterPct(level)}%` }}
             />
           )}
           {peak != null && (
             <div
-              className="absolute inset-y-0 w-px bg-fg/40"
+              className="absolute inset-y-0 w-px bg-subtle"
               style={{ left: `${meterPct(peak)}%` }}
             />
           )}
@@ -156,19 +158,19 @@ export function MicActivationLevel({
           if (draft != null && draft !== value) onChange(draft)
           setDraft(null)
         }}
-        className="w-full accent-accent-strong"
+        className="mt-1.5 w-full accent-accent-strong"
       />
       {testing && level != null && (
-        <p className="text-[11.5px] text-subtle" data-testid="mic-activation-status">
+        <p className="text-[12px] text-subtle" data-testid="mic-activation-status">
           {above ? 'Fala detectada' : 'Abaixo do nível — não conta como fala'} · {Math.round(level)}{' '}
           dB
         </p>
       )}
       {error && (
-        <p role="alert" className="text-[11.5px] text-danger" data-testid="mic-activation-error">
+        <p role="alert" className="text-[12px] text-danger" data-testid="mic-activation-error">
           {error}
         </p>
       )}
-    </div>
+    </OptionRow>
   )
 }

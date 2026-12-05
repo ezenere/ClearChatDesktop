@@ -9,9 +9,11 @@ import type { Chat } from '@shared/types'
 import { formatFullDateTime } from '../../lib/dates'
 import { useStore } from '../../store'
 import { PresetIcon } from '../presets/PresetIcon'
+import { cn } from '../../lib/format'
 import { useHostInfo } from '../sync/hooks'
-import { Button, Label } from '../ui/controls'
+import { Button, IconButton } from '../ui/controls'
 import { ModelLabel } from '../ui/ModelLabel'
+import { SettingsGroup, SettingsRow } from '../ui/settingsRows'
 
 export function ChatGeneralSection({
   chat,
@@ -35,9 +37,8 @@ export function ChatGeneralSection({
   return (
     <div className="space-y-6" data-testid="chat-general">
       <TitleField chat={chat} />
-      <div>
-        <Label>Informações</Label>
-        <dl className="divide-y divide-border/70 overflow-hidden rounded-lg border border-border bg-bg/30 text-[12.5px]">
+      <SettingsGroup title="Informações">
+        <dl>
           <InfoRow label="Persona" onOpen={() => go(['chat'])} openLabel="Trocar a persona">
             {chat.config.presetId ? (
               <span className="flex min-w-0 items-center gap-1.5">
@@ -71,7 +72,7 @@ export function ChatGeneralSection({
             <CopyId id={chat.id} />
           </InfoRow>
         </dl>
-      </div>
+      </SettingsGroup>
       <DeleteChat chat={chat} />
     </div>
   )
@@ -103,7 +104,7 @@ function TitleField({ chat }: { chat: Chat }): React.JSX.Element {
   useEffect(() => () => commit(), []) // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <div>
-      <Label>Título</Label>
+      <h3 className="mb-2 px-0.5 text-[15px] leading-[22px] font-semibold text-fg">Título</h3>
       <div className="flex items-center gap-2">
         <input
           className="field min-w-0 flex-1"
@@ -150,18 +151,24 @@ function InfoRow({
   onOpen?: () => void
   openLabel?: string
 }): React.JSX.Element {
+  // linha do card agrupado: rótulo 14 à esquerda, valor 13 à direita; com destino, a linha inteira é
+  // o botão (como as PageLinks) e o chevron fica no fim
   return (
-    <div className="flex min-h-9 items-center gap-3 px-3 py-1.5">
-      <dt className="w-32 shrink-0 text-subtle">{label}</dt>
-      <dd className="flex min-w-0 flex-1 items-center text-fg/90">{children}</dd>
+    <div
+      className={cn('settings-row group flex-row! items-center gap-4', onOpen && 'hover:bg-hover')}
+    >
+      <dt className="shrink-0 text-[14px] leading-5 text-fg">{label}</dt>
+      <dd className="flex min-w-0 flex-1 items-center justify-end text-[13px] leading-[18px] text-muted">
+        {children}
+      </dd>
       {onOpen && (
         <button
           type="button"
           aria-label={openLabel}
           onClick={onOpen}
-          className="grid size-6 shrink-0 place-items-center rounded-md text-faint hover:bg-hover hover:text-fg"
+          className="shrink-0 text-faint outline-none group-hover:text-muted after:absolute after:inset-0 after:rounded-[inherit] focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset"
         >
-          <ChevronRight className="size-3.5" />
+          <ChevronRight aria-hidden className="size-4" />
         </button>
       )}
     </div>
@@ -172,66 +179,74 @@ function CopyId({ id }: { id: string }): React.JSX.Element {
   const [copied, setCopied] = useState(false)
   return (
     <span className="flex min-w-0 items-center gap-1.5">
-      <code className="truncate font-mono text-[11.5px] text-muted">{id}</code>
-      <button
-        type="button"
-        aria-label="Copiar ID do chat"
+      <code className="truncate font-mono text-[12px] text-muted">{id}</code>
+      <IconButton
+        size="xs"
+        label="Copiar ID do chat"
+        className="-my-1"
         onClick={() => {
           void navigator.clipboard.writeText(id).then(() => {
             setCopied(true)
             setTimeout(() => setCopied(false), 1200)
           })
         }}
-        className="grid size-6 shrink-0 place-items-center rounded-md text-faint hover:bg-hover hover:text-fg"
       >
-        {copied ? <Check className="size-3.5 text-success" /> : <Copy className="size-3.5" />}
-      </button>
+        {copied ? <Check className="text-success" /> : <Copy />}
+      </IconButton>
     </span>
   )
 }
 
-/** "Apagar chat…" → confirmação no lugar (o modal fecha sozinho quando o chat some). */
+/**
+ * "Apagar chat…" → confirmação na própria linha (forma única: texto + Cancelar ghost + Apagar
+ * danger, à direita). O modal fecha sozinho quando o chat some.
+ */
 function DeleteChat({ chat }: { chat: Chat }): React.JSX.Element {
   const deleteChat = useStore((s) => s.deleteChat)
   const [confirm, setConfirm] = useState(false)
   return (
-    <div className="rounded-lg border border-danger/25 bg-danger/[0.04] p-3">
-      {confirm ? (
-        <div className="space-y-2.5">
-          <p className="text-[12.5px] text-fg/90">
-            Apagar “{chat.title || 'Novo chat'}”? A conversa e os subagentes dela somem — não dá
-            para desfazer.
-          </p>
-          <div className="flex justify-end gap-2">
-            <Button variant="ghost" onClick={() => setConfirm(false)}>
-              Cancelar
-            </Button>
+    <SettingsGroup>
+      <SettingsRow
+        title="Apagar chat"
+        description={
+          confirm ? (
+            <span className="text-muted">
+              Apagar “{chat.title || 'Novo chat'}”? A conversa e os subagentes dela somem — não dá
+              para desfazer.
+            </span>
+          ) : (
+            'A conversa e os subagentes dela'
+          )
+        }
+        control={
+          confirm ? (
+            <>
+              <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+                Cancelar
+              </Button>
+              <Button
+                size="sm"
+                variant="danger"
+                icon={<Trash2 className="size-3.5" />}
+                data-testid="chat-general-delete-confirm"
+                onClick={() => void deleteChat(chat.id)}
+              >
+                Apagar chat
+              </Button>
+            </>
+          ) : (
             <Button
+              size="sm"
               variant="danger"
               icon={<Trash2 className="size-3.5" />}
-              data-testid="chat-general-delete-confirm"
-              onClick={() => void deleteChat(chat.id)}
+              data-testid="chat-general-delete"
+              onClick={() => setConfirm(true)}
             >
-              Apagar chat
+              Apagar…
             </Button>
-          </div>
-        </div>
-      ) : (
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="text-[13px] text-fg/90">Apagar chat</div>
-            <div className="text-[11.5px] text-subtle">A conversa e os subagentes dela</div>
-          </div>
-          <Button
-            variant="danger"
-            icon={<Trash2 className="size-3.5" />}
-            data-testid="chat-general-delete"
-            onClick={() => setConfirm(true)}
-          >
-            Apagar…
-          </Button>
-        </div>
-      )}
-    </div>
+          )
+        }
+      />
+    </SettingsGroup>
   )
 }

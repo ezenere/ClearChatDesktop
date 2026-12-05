@@ -15,8 +15,8 @@ import {
 import { smartApproveActive } from '@shared/smartApprove'
 import type { ApprovalItem, ApprovalMode } from '@shared/types'
 import { approvalsSummary } from '../../lib/configSummary'
-import { cn } from '../../lib/format'
 import { useConfigFocus } from '../../lib/configFocus'
+import { cn } from '../../lib/format'
 import { useStore } from '../../store'
 import { AutoApproveInfo } from '../apiDocs'
 import type { CfgProps } from '../panel/editors'
@@ -92,45 +92,48 @@ export function ChatApprovalSection({
       }
     >
       {APPROVAL_ITEM_GROUPS.map((g) => (
-        <div key={g.title} className="space-y-2.5">
-          <div className="border-b border-border/50 pb-1 text-[11px] text-subtle">{g.title}</div>
-          {g.items.map((item) => {
-            const missing = !judge && effectiveMode(cfg, global, item) === 'smart'
-            return (
-              <div key={item}>
-                <div className="mb-1 flex items-baseline gap-2">
-                  <span className="text-[12.5px] text-fg/90">{ITEM_LABEL[item]}</span>
-                  <span className="font-mono text-[10.5px] text-faint">{ITEM_TOOL[item]}</span>
-                  <InheritMark units={[unit(item)]} />
-                  {missing && (
-                    <span
-                      data-testid={`smart-missing-${item}`}
-                      title={`${SMART_NEEDS_MODEL}. Sem modelo, este item pede sua confirmação.`}
-                      className="ml-auto inline-flex items-center gap-1 text-[11px] text-warning/90"
-                    >
-                      <AlertTriangle className="size-3" /> sem modelo · pergunta
-                    </span>
-                  )}
+        <div key={g.title}>
+          <div className="mb-2 px-0.5 text-[13px] font-medium text-subtle">{g.title}</div>
+          <div className="group-card">
+            {g.items.map((item) => {
+              const missing = !judge && effectiveMode(cfg, global, item) === 'smart'
+              return (
+                <div key={item} className="settings-row">
+                  <div className="mb-2 flex items-baseline gap-2">
+                    <span className="text-[14px] leading-5 text-fg">{ITEM_LABEL[item]}</span>
+                    <span className="font-mono text-[12px] text-subtle">{ITEM_TOOL[item]}</span>
+                    <InheritMark units={[unit(item)]} />
+                    {missing && (
+                      <span
+                        data-testid={`smart-missing-${item}`}
+                        title={`${SMART_NEEDS_MODEL}. Sem modelo, este item pede sua confirmação.`}
+                        className="ml-auto inline-flex items-center gap-1 text-[12px] text-warning"
+                      >
+                        <AlertTriangle className="size-3" /> sem modelo · pergunta
+                      </span>
+                    )}
+                  </div>
+                  <ModeSelector
+                    item={item}
+                    value={
+                      inh
+                        ? inh.isOwn(unit(item))
+                          ? effectiveMode(cfg, global, item)
+                          : null
+                        : (overrides[item] ?? null)
+                    }
+                    globalMode={inh ? inheritedMode(item) : global[item]}
+                    starLabel={inh ? `Herdado (${inh.source(unit(item))})` : undefined}
+                    smartUnavailable={!judge}
+                    onChange={(m) => set(item, m)}
+                    label={`Aprovação: ${ITEM_LABEL[item]}`}
+                    testId={`chat-mode-${item}`}
+                    stretch
+                  />
                 </div>
-                <ModeSelector
-                  item={item}
-                  value={
-                    inh
-                      ? inh.isOwn(unit(item))
-                        ? effectiveMode(cfg, global, item)
-                        : null
-                      : (overrides[item] ?? null)
-                  }
-                  globalMode={inh ? inheritedMode(item) : global[item]}
-                  starLabel={inh ? `Herdado (${inh.source(unit(item))})` : undefined}
-                  smartUnavailable={!judge}
-                  onChange={(m) => set(item, m)}
-                  label={`Aprovação: ${ITEM_LABEL[item]}`}
-                  testId={`chat-mode-${item}`}
-                />
-              </div>
-            )
-          })}
+              )
+            })}
+          </div>
         </div>
       ))}
       {inh ? (
@@ -182,7 +185,7 @@ export function ChatApprovalSection({
       <button
         type="button"
         onClick={() => setSettingsOpen(true, 'approvals')}
-        className="inline-flex items-center gap-1.5 text-[11.5px] text-accent-strong hover:underline"
+        className="inline-flex items-center gap-1.5 text-[13px] text-accent-strong hover:underline"
       >
         <Settings2 className="size-3.5" /> Padrões globais e listas (Configurações → Aprovações)
       </button>
@@ -208,47 +211,56 @@ function AcceptEditsRow({
 }): React.JSX.Element {
   const shown = value ?? globalValue
   return (
-    <div className="space-y-1 border-t border-border/50 pt-2.5">
-      <div className="flex items-baseline gap-2">
-        <span className="text-[12.5px] text-fg/90">Aceitar edições dentro da raiz do chat</span>
-        <HelpTip label="Aceitar edições dentro da raiz do chat" className="self-center">
-          Ligado: escrever/editar arquivos cujo caminho (após seguir links) fica dentro da raiz roda
-          sem perguntar e sem o juiz, em qualquer modo. Caminhos protegidos (.env, .git/hooks,
-          ~/.ssh…) continuam perguntando.
-        </HelpTip>
-        <span className="font-mono text-[10.5px] text-faint">write_file · edit_file</span>
-        <InheritMark units={['acceptEditsInRoot']} />
-      </div>
-      <div
-        role="radiogroup"
-        aria-label="Aceitar edições dentro da raiz do chat"
-        data-testid="chat-accept-edits"
-        data-inherit={value == null ? 'true' : undefined}
-        className="flex rounded-lg border border-border bg-bg/60 p-0.5"
-      >
-        {[true, false].map((v) => {
-          const selected = shown === v
-          const star = globalValue === v
-          return (
-            <button
-              key={String(v)}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              data-value={v ? 'on' : 'off'}
-              data-global={star || undefined}
-              title={star ? starLabel : undefined}
-              onClick={() => onChange(v)}
-              className={cn(
-                'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] transition-colors',
-                selected ? 'bg-active text-fg shadow-sm' : 'text-subtle hover:text-fg'
-              )}
-            >
-              {v ? 'Ligado' : 'Desligado'}
-              {star && <Star aria-hidden className="size-2.5 shrink-0 fill-current opacity-70" />}
-            </button>
-          )
-        })}
+    <div className="group-card">
+      <div className="settings-row">
+        <div className="mb-2 flex items-baseline gap-2">
+          <span className="text-[14px] leading-5 text-fg">
+            Aceitar edições dentro da raiz do chat
+          </span>
+          <HelpTip label="Aceitar edições dentro da raiz do chat" className="self-center">
+            Ligado: escrever/editar arquivos cujo caminho (após seguir links) fica dentro da raiz
+            roda sem perguntar e sem o juiz, em qualquer modo. Caminhos protegidos (.env,
+            .git/hooks, ~/.ssh…) continuam perguntando.
+          </HelpTip>
+          <span className="font-mono text-[12px] text-subtle">write_file · edit_file</span>
+          <InheritMark units={['acceptEditsInRoot']} />
+        </div>
+        <div
+          role="radiogroup"
+          aria-label="Aceitar edições dentro da raiz do chat"
+          data-testid="chat-accept-edits"
+          data-inherit={value == null ? 'true' : undefined}
+          className="seg seg-stretch"
+        >
+          {[true, false].map((v) => {
+            const selected = shown === v
+            const star = globalValue === v
+            return (
+              <button
+                key={String(v)}
+                type="button"
+                role="radio"
+                aria-checked={selected}
+                data-value={v ? 'on' : 'off'}
+                data-global={star || undefined}
+                title={star ? starLabel : undefined}
+                onClick={() => onChange(v)}
+                className="seg-item"
+              >
+                {v ? 'Ligado' : 'Desligado'}
+                {star && (
+                  <Star
+                    aria-hidden
+                    className={cn(
+                      'size-2.5 shrink-0 fill-current',
+                      selected ? 'text-accent-strong' : 'text-faint'
+                    )}
+                  />
+                )}
+              </button>
+            )
+          })}
+        </div>
       </div>
     </div>
   )

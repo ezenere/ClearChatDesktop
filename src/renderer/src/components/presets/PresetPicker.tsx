@@ -39,17 +39,18 @@ export function PresetPicker({
         aria-haspopup="listbox"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
+        // gatilho = campo (DESIGN §5 `field`): valor numa linha, detalhe em text-subtle ao lado
         className={cn(
-          'no-drag group flex w-full min-w-0 items-center gap-3 rounded-xl border bg-surface px-3 py-2.5 text-left transition-colors hover:border-border-strong hover:bg-hover/60',
-          open ? 'border-border-strong' : 'border-border'
+          'field no-drag group flex min-w-0 items-center gap-2.5 py-1.5 pl-2 text-left',
+          open && 'border-subtle'
         )}
       >
-        <PresetIcon icon={current?.icon} />
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] font-medium text-fg">
+        <PresetIcon icon={current?.icon} size="sm" />
+        <span className="flex min-w-0 flex-1 items-baseline gap-2">
+          <span className="shrink-0 truncate text-[13px] font-medium text-fg">
             {current ? (customized ? 'Personalizado' : current.name) : 'Sem persona'}
           </span>
-          <span className="block truncate text-[11.5px] text-subtle">
+          <span className="min-w-0 truncate text-[13px] text-subtle">
             {current
               ? customized
                 ? `a partir de ${current.name}`
@@ -63,18 +64,18 @@ export function PresetPicker({
           <ModelLabel
             providerId={cur.providerId}
             model={cur.model}
-            className="max-w-[45%] text-[11px] text-subtle max-[1179px]:hidden"
-            modelClassName="font-mono"
+            className="max-w-[40%] text-[12px] text-subtle max-[1179px]:hidden"
+            short
           />
         )}
         <ChevronDown
-          className={cn('size-3.5 shrink-0 text-subtle transition-transform', open && 'rotate-180')}
+          className={cn('size-4 shrink-0 text-subtle transition-transform', open && 'rotate-180')}
         />
       </button>
       <Popover open={open} onClose={() => setOpen(false)} anchor={anchor} maxHeight={400}>
         <div role="listbox" aria-label="Personas" className="min-h-0 overflow-y-auto p-1">
           {presets.length === 0 && (
-            <div className="px-2.5 py-2 text-xs text-subtle">
+            <div className="px-2.5 py-2 text-[13px] text-subtle">
               Nenhuma persona. Ajuste os campos e use “Salvar como persona”.
             </div>
           )}
@@ -95,13 +96,13 @@ export function PresetPicker({
                 <PresetIcon icon={p.icon} size="sm" />
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-[13px] text-fg">{p.name}</span>
-                  <span className="block truncate text-[10.5px] text-subtle">
+                  <span className="block truncate text-[12px] text-subtle">
                     {c.model ? (
                       <ModelLabel
                         providerId={c.providerId}
                         model={c.model}
                         className="max-w-full"
-                        modelClassName="font-mono"
+                        short
                       />
                     ) : (
                       'sem modelo'
@@ -120,9 +121,9 @@ export function PresetPicker({
               setOpen(false)
               setSettingsOpen(true, 'presets')
             }}
-            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-muted hover:bg-hover hover:text-fg"
+            className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] text-muted hover:bg-hover hover:text-fg"
           >
-            <Settings2 className="size-3.5" /> Gerenciar personas…
+            <Settings2 className="size-4 text-subtle" /> Gerenciar personas…
           </button>
         </div>
       </Popover>

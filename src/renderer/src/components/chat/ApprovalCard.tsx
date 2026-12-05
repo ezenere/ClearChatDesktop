@@ -35,6 +35,7 @@ import { cn } from '../../lib/format'
 import { useStore } from '../../store'
 import { ListEntryEditor, SmartMissingNote } from '../approvals/ApprovalControls'
 import { Button } from '../ui/controls'
+import { Chip } from '../ui/Chip'
 import { C } from '../ui/Tooltip'
 import { SmartApproveLine } from './SmartApprove'
 import { isMcpToolName } from '@shared/mcp'
@@ -97,11 +98,8 @@ export function ApprovalPrompt({
       />
     )
   return (
-    <div
-      data-testid="approval-card"
-      className="border-t border-warning/20 bg-warning/[0.045] px-3.5 py-3"
-    >
-      <div className="flex items-center gap-2 text-[13px] text-fg">
+    <div data-testid="approval-card" className="px-2.5 pt-1.5 pb-2.5">
+      <div className="flex min-h-6 items-center gap-2 text-[13px] text-fg">
         <Hand className="size-3.5 shrink-0 text-warning" />
         <span className="min-w-0">
           {sched ? (
@@ -114,37 +112,29 @@ export function ApprovalPrompt({
         </span>
       </div>
       {sched && (
-        <div data-testid="approval-schedule" className="mt-2 space-y-1.5 text-[12.5px]">
-          <p className="flex items-center gap-1.5 text-fg/90">
-            <AlarmClock className="size-3.5 shrink-0 text-accent-strong" />
+        <div data-testid="approval-schedule" className="mt-2 space-y-2 text-[13px]">
+          <p className="flex items-center gap-1.5 text-fg">
+            <AlarmClock className="size-3.5 shrink-0 text-subtle" />
             <span>{sched.when}</span>
           </p>
-          {sched.tool && (
-            <pre className="max-h-40 overflow-auto rounded-lg bg-bg/70 px-3 py-2 font-mono text-[11.5px] whitespace-pre-wrap text-fg/85">
-              {sched.tool}
-            </pre>
-          )}
+          {sched.tool && <pre className="step-block max-h-40">{sched.tool}</pre>}
           {sched.message && (
-            <p className="rounded-lg border border-border/70 bg-bg/40 px-3 py-1.5 text-[12.5px] whitespace-pre-wrap text-fg/85">
+            <p className="rounded-lg bg-control px-3 py-2 text-[13px] whitespace-pre-wrap text-fg">
               {sched.message}
             </p>
           )}
-          <p className="text-[11.5px] leading-snug text-subtle">
+          <p className="text-[12px] leading-snug text-subtle">
             Roda sozinho enquanto o ClearChat estiver aberto — cada disparo
             {sched.tool ? ' roda a ferramenta' : ''} sem perguntar de novo e acorda o agente. Fechar
             o app cancela.
           </p>
         </div>
       )}
-      {detail && (
-        <pre className="mt-2 max-h-40 overflow-auto rounded-lg bg-bg/70 px-3 py-2 font-mono text-[11.5px] whitespace-pre-wrap text-fg/85">
-          {detail}
-        </pre>
-      )}
+      {detail && <pre className="step-block mt-2 max-h-40">{detail}</pre>}
       {request.protectedPath && (
         <p
           data-testid="approval-protected"
-          className="mt-2 flex items-start gap-1.5 text-[11.5px] leading-snug text-warning/90"
+          className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug text-warning"
         >
           <Lock className="mt-px size-3.5 shrink-0" />
           <span>
@@ -160,11 +150,11 @@ export function ApprovalPrompt({
         </div>
       )}
       {request.smartApprove && (
-        <div className="-mx-3.5 mt-2 border-y border-warning/15 bg-bg/30">
-          <SmartApproveLine rec={request.smartApprove} pending />
+        <div className="mt-2">
+          <SmartApproveLine rec={request.smartApprove} pending bare />
         </div>
       )}
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
         <Button variant="primary" size="sm" onClick={() => void approve(request.id, 'allow')}>
           Permitir
         </Button>
@@ -219,11 +209,8 @@ function ListsPrompt({
   }
 
   return (
-    <div
-      data-testid="approval-card"
-      className="border-t border-warning/20 bg-warning/[0.045] px-3.5 py-3"
-    >
-      <div className="flex items-center gap-2 text-[13px] text-fg">
+    <div data-testid="approval-card" className="px-2.5 pt-1.5 pb-2.5">
+      <div className="flex min-h-6 items-center gap-2 text-[13px] text-fg">
         <Hand className="size-3.5 shrink-0 text-warning" />
         <span className="min-w-0">
           {item === 'pages'
@@ -232,17 +219,17 @@ function ListsPrompt({
               ? `Permitir que ${who} execute estes ${items.length} sub-comandos?`
               : `Permitir que ${who} execute este comando?`}
         </span>
-        <span className="ml-auto shrink-0 text-[11px] text-faint">
+        <span className="ml-auto shrink-0 text-[12px] text-faint">
           {ITEM_LABEL[item]} · {request.smartApprove ? 'listas + Smart-Approve' : 'listas'} ·{' '}
           <span className="font-mono">{ITEM_TOOL[item]}</span>
         </span>
       </div>
       {request.smartApprove && (
-        <div className="-mx-3.5 mt-2 border-y border-warning/15 bg-bg/30">
-          <SmartApproveLine rec={request.smartApprove} pending />
+        <div className="mt-2">
+          <SmartApproveLine rec={request.smartApprove} pending bare />
         </div>
       )}
-      <div className="mt-2 space-y-1.5">
+      <div className="mt-1.5">
         {items.map((it, index) => {
           const c = choices[index]
           const indent = { marginLeft: `${(it.depth ?? 0) * 14}px` }
@@ -252,61 +239,55 @@ function ListsPrompt({
                 <div
                   data-testid="approval-group"
                   style={indent}
-                  className="flex items-center gap-1 pt-0.5 text-[10.5px] font-medium text-subtle"
+                  className="flex min-h-7 items-center gap-1 pt-1 text-[12px] font-medium text-subtle"
                 >
                   <CornerDownRight className="size-3 shrink-0 text-faint" />
                   {heads[index]}
                 </div>
               )}
+              {/* linha sem anel: comando mono à esquerda, decisão/estado à direita; divisor entre
+                  as linhas (nada de caixa dentro da moldura de aviso) */}
               <div
                 data-testid="approval-sub"
                 style={indent}
-                className={cn(
-                  'rounded-lg border px-2.5 py-1.5',
-                  it.verdict === 'allow'
-                    ? 'border-success/20 bg-success/[0.04]'
-                    : c
-                      ? c.allow
-                        ? 'border-success/25 bg-bg/50'
-                        : 'border-danger/25 bg-bg/50'
-                      : 'border-border bg-bg/60'
-                )}
+                className={cn('py-1', index > 0 && !heads[index] && 'border-t border-border')}
               >
-                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                  <code className="min-w-[min(12rem,100%)] flex-1 font-mono text-[11.5px] break-all whitespace-pre-wrap text-fg/90">
+                <div className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
+                  <code className="min-w-[min(12rem,100%)] flex-1 font-mono text-[12.5px] break-all whitespace-pre-wrap text-fg">
                     {it.text || '(vazio)'}
                   </code>
                   {it.protectedPath && (
-                    <span
-                      data-testid="sub-protected"
-                      title={`Sempre pergunta: ${it.protectedPath}`}
-                      className="inline-flex shrink-0 items-center gap-1 rounded bg-danger/10 px-1.5 py-px text-[10.5px] text-danger/90"
+                    <Chip
+                      tone="danger"
+                      testId="sub-protected"
+                      tip={`Sempre pergunta: ${it.protectedPath}`}
+                      icon={<Lock className="size-3" />}
                     >
-                      <Lock className="size-3" /> caminho protegido
-                    </span>
+                      caminho protegido
+                    </Chip>
                   )}
                   {it.verdict === 'allow' && it.readOnly ? (
                     <span
                       data-testid="sub-readonly"
-                      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-success/90"
+                      className="inline-flex shrink-0 items-center gap-1 text-[12px] text-success"
                     >
-                      <Check className="size-3" /> leitura (sempre liberada)
+                      <Check className="size-3.5" /> leitura (sempre liberada)
                     </span>
                   ) : it.verdict === 'allow' ? (
                     <span
                       data-testid="sub-whitelisted"
-                      className="inline-flex shrink-0 items-center gap-1 text-[11px] text-success/90"
+                      className="inline-flex shrink-0 items-center gap-1 text-[12px] text-success"
                     >
-                      <Check className="size-3" /> liberado pela lista “{it.entry}”
+                      <Check className="size-3.5" /> liberado pela lista “{it.entry}”
                     </span>
                   ) : c ? (
                     <span
                       className={cn(
-                        'inline-flex shrink-0 items-center gap-1 text-[11px]',
-                        c.allow ? 'text-success/90' : 'text-danger/90'
+                        'inline-flex shrink-0 items-center gap-1 text-[12px]',
+                        c.allow ? 'text-success' : 'text-danger'
                       )}
                     >
-                      {c.allow ? <Check className="size-3" /> : <Ban className="size-3" />}
+                      {c.allow ? <Check className="size-3.5" /> : <Ban className="size-3.5" />}
                       {c.allow ? 'Sim' : 'Não'}
                       {c.pattern && ` + ${c.allow ? 'whitelist' : 'blacklist'} “${c.pattern}”`}
                       <button
@@ -323,11 +304,10 @@ function ListsPrompt({
                       </button>
                     </span>
                   ) : (
-                    <span className="flex shrink-0 flex-wrap items-center gap-1">
+                    <span className="flex shrink-0 flex-wrap items-center gap-1.5">
                       <Button
                         size="sm"
                         variant="primary"
-                        className="h-6 px-2"
                         disabled={busy}
                         onClick={() => decide(index, { allow: true })}
                       >
@@ -336,7 +316,6 @@ function ListsPrompt({
                       <Button
                         size="sm"
                         variant="secondary"
-                        className="h-6 px-2"
                         disabled={busy || !!it.reason || !it.suggestion}
                         title={
                           it.reason
@@ -350,7 +329,6 @@ function ListsPrompt({
                       <Button
                         size="sm"
                         variant="secondary"
-                        className="h-6 px-2"
                         disabled={busy}
                         onClick={() => decide(index, { allow: false })}
                       >
@@ -358,8 +336,7 @@ function ListsPrompt({
                       </Button>
                       <Button
                         size="sm"
-                        variant="danger"
-                        className="h-6 px-2"
+                        variant="ghost-danger"
                         disabled={busy || !it.suggestion}
                         title="Negar e salvar um padrão na blacklist global"
                         onClick={() => setEditing({ index, list: 'deny' })}
@@ -370,10 +347,8 @@ function ListsPrompt({
                   )}
                 </div>
                 {((it.note && it.note !== it.group) || it.reason) && (
-                  <p className="mt-0.5 flex items-start gap-1 text-[10.5px] leading-snug text-subtle">
-                    {it.reason && (
-                      <AlertTriangle className="mt-px size-3 shrink-0 text-warning/90" />
-                    )}
+                  <p className="mt-0.5 flex items-start gap-1 text-[12px] leading-snug text-subtle">
+                    {it.reason && <AlertTriangle className="mt-px size-3 shrink-0 text-warning" />}
                     <span>
                       {[
                         it.note !== it.group && it.note,
@@ -401,7 +376,7 @@ function ListsPrompt({
           )
         })}
       </div>
-      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         {pending.length > 1 && (
           <Button
             size="sm"
@@ -419,7 +394,7 @@ function ListsPrompt({
             Sim para todos
           </Button>
         )}
-        <span className="text-[11px] text-faint">
+        <span className="text-[12px] text-faint">
           {pending.length > 1
             ? 'Executa só quando todos forem “Sim”; qualquer “Não” cancela tudo.'
             : '“+ whitelist/blacklist” salva um padrão nas listas globais (Configurações → Aprovações).'}
@@ -453,7 +428,7 @@ function ScriptPreview({ script }: { script: ApprovalScript }): React.JSX.Elemen
       <p
         data-testid="script-preview"
         data-status={script.status}
-        className="mt-1 flex min-w-0 items-center gap-1 text-[10.5px] text-subtle"
+        className="mt-1 flex min-w-0 items-center gap-1 text-[12px] text-subtle"
       >
         <FileCode className="size-3 shrink-0 text-faint" />
         <span className="shrink-0">{note}:</span>
@@ -472,7 +447,7 @@ function ScriptPreview({ script }: { script: ApprovalScript }): React.JSX.Elemen
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((o) => !o)}
-        className="flex max-w-full min-w-0 items-center gap-1 text-[10.5px] text-subtle hover:text-fg"
+        className="flex max-w-full min-w-0 items-center gap-1 text-[12px] text-subtle hover:text-fg"
       >
         <ChevronRight
           className={cn('size-3 shrink-0 text-faint transition-transform', open && 'rotate-90')}
@@ -483,10 +458,7 @@ function ScriptPreview({ script }: { script: ApprovalScript }): React.JSX.Elemen
         </span>
       </button>
       {open && (
-        <pre
-          data-testid="script-head"
-          className="mt-0.5 max-h-56 overflow-auto rounded-md border border-border/60 bg-bg/50 px-2 py-1 font-mono text-[10.5px] leading-snug whitespace-pre text-muted"
-        >
+        <pre data-testid="script-head" className="step-block mt-1 max-h-56 whitespace-pre">
           {script.content}
           {script.truncated ? '\n…' : ''}
         </pre>

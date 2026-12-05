@@ -8,6 +8,7 @@ import { activeSkills, filterSkills, shortLocation, skillsConfigOf } from '../..
 import { selectPendingSkills, useStore } from '../../store'
 import { ApiInfo, C, Tip } from '../ui/Tooltip'
 import { Popover } from '../ui/layers'
+import { Chip } from '../ui/Chip'
 import { useSkillsDiscovery } from './hooks'
 
 export function SkillPickerButton({
@@ -33,8 +34,8 @@ export function SkillPickerButton({
           }}
           data-testid="skill-picker-button"
           className={cn(
-            'flex size-7 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-hover hover:text-fg',
-            open && 'bg-hover text-fg'
+            'press flex size-7 items-center justify-center rounded-full bg-hover text-subtle hover:bg-active hover:text-fg',
+            open && 'bg-active text-fg'
           )}
           aria-label="Carregar skill"
         >
@@ -48,7 +49,7 @@ export function SkillPickerButton({
           anchor={anchor}
           width={380}
           maxHeight={380}
-          className="p-0"
+          className="p-1.5"
         >
           <PickerBody chat={chat} sessionId={sessionId} onClose={() => setOpen(false)} />
         </Popover>
@@ -82,8 +83,8 @@ function PickerBody({
   }
   return (
     <div data-testid="skill-picker" onClick={(e) => e.stopPropagation()}>
-      <div className="flex items-center gap-2 border-b border-border px-3 py-2">
-        <Search className="size-3.5 shrink-0 text-faint" />
+      <div className="mb-1 flex h-8 items-center gap-2 rounded-lg bg-hover px-2.5">
+        <Search className="size-4 shrink-0 text-subtle" />
         <input
           ref={input}
           value={q}
@@ -107,15 +108,15 @@ function PickerBody({
           }}
           className="min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-faint"
         />
-        <span className="shrink-0 text-[10.5px] text-faint tabular-nums">
+        <span className="shrink-0 text-[12px] text-faint tabular-nums">
           {list.length}/{all.length}
         </span>
       </div>
-      <div className="max-h-[300px] overflow-y-auto p-1">
+      <div className="max-h-[300px] overflow-y-auto">
         {loading && !disc ? (
-          <p className="px-2.5 py-2 text-[12px] text-subtle">Carregando…</p>
+          <p className="px-2.5 py-2 text-[13px] text-subtle">Carregando…</p>
         ) : !all.length ? (
-          <div className="px-2.5 py-2 text-[12px] text-subtle">
+          <div className="px-2.5 py-2 text-[13px] text-subtle">
             Nenhuma skill ativa neste chat.{' '}
             <button
               type="button"
@@ -129,7 +130,7 @@ function PickerBody({
             </button>
           </div>
         ) : !list.length ? (
-          <p className="px-2.5 py-2 text-[12px] text-subtle">Nenhuma skill para “{q}”.</p>
+          <p className="px-2.5 py-2 text-[13px] text-subtle">Nenhuma skill para “{q}”.</p>
         ) : (
           list.map((s, i) => {
             const already = chosen.includes(s.name)
@@ -143,25 +144,25 @@ function PickerBody({
                 onMouseEnter={() => setSel(i)}
                 onClick={() => pick(s.name)}
                 className={cn(
-                  'flex w-full items-start gap-2 rounded-lg px-2.5 py-1.5 text-left',
-                  i === sel ? 'bg-hover' : 'hover:bg-hover/60'
+                  'flex min-h-8 w-full items-start gap-2.5 rounded-lg px-2.5 py-1.5 text-left',
+                  i === sel && 'bg-hover'
                 )}
               >
-                <Lightbulb className="mt-0.5 size-3.5 shrink-0 text-accent-strong/80" />
+                <Lightbulb className="mt-0.5 size-4 shrink-0 text-subtle" />
                 <span className="min-w-0 flex-1">
                   <span className="flex items-center gap-1.5">
-                    <span className="truncate font-mono text-[12px] text-fg/90">{s.name}</span>
-                    {already && (
-                      <span className="text-[10.5px] text-accent-strong">na mensagem</span>
-                    )}
+                    <span className="truncate text-[14px] leading-5 font-medium text-fg">
+                      {s.name}
+                    </span>
+                    {already && <Chip tone="accent">na mensagem</Chip>}
                     <span
-                      className="ml-auto max-w-[45%] shrink-0 truncate text-[10.5px] text-faint"
+                      className="ml-auto max-w-[45%] shrink-0 truncate text-[12px] text-faint"
                       title={s.dir}
                     >
                       {shortLocation(s.locationLabel)}
                     </span>
                   </span>
-                  <span className="line-clamp-2 text-[11.5px] leading-snug text-subtle">
+                  <span className="line-clamp-2 text-[13px] leading-snug text-subtle">
                     {s.description}
                   </span>
                 </span>
@@ -170,7 +171,7 @@ function PickerBody({
           })
         )}
       </div>
-      <p className="border-t border-border px-3 py-1.5 text-[10.5px] text-faint">
+      <p className="px-2.5 pt-1.5 pb-1 text-[12px] leading-snug text-faint">
         O SKILL.md é lido no envio e vai junto com a mensagem.{' '}
         <span className="text-subtle">↑/↓ Enter · Esc fecha</span>
       </p>
@@ -190,27 +191,34 @@ export function SkillChip({
     <div
       data-testid="skill-chip"
       data-skill={name}
-      className="flex h-9 animate-pop-in items-center gap-2 rounded-xl border border-accent/30 bg-accent-soft/40 pr-1.5 pl-2.5 text-[12.5px]"
+      className="group/chip relative flex h-[52px] max-w-[240px] min-w-0 animate-pop-in items-center gap-2.5 rounded-xl bg-hover py-2 pr-8 pl-2"
     >
-      <Lightbulb className="size-3.5 shrink-0 text-accent-strong" />
-      <span className="text-muted">
-        Carregar skill <span className="font-mono text-fg/90">{name}</span>
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-accent-soft text-accent-strong">
+        <Lightbulb className="size-4" strokeWidth={1.75} />
       </span>
-      <ApiInfo title={`Skill ${name}`} side="top">
-        <p>
-          No envio, o SKILL.md desta skill é lido e anexado à mensagem como um part <C>text</C>{' '}
-          <C>{'<skill name="…" path="…">…</skill>'}</C>, antes do texto digitado. Se não puder ser
-          lido, a mensagem não é enviada (erro legível).
-        </p>
-      </ApiInfo>
-      <button
-        type="button"
-        onClick={onRemove}
-        className="rounded-md p-0.5 text-subtle hover:bg-hover hover:text-fg"
-        aria-label={`Remover skill ${name}`}
-      >
-        <X className="size-3.5" />
-      </button>
+      <span className="min-w-0 leading-tight">
+        <span className="block truncate text-[13px] font-medium text-fg">{name}</span>
+        <span className="flex items-center gap-1 text-[12px] text-subtle">
+          Carregar skill
+          <ApiInfo title={`Skill ${name}`} side="top">
+            <p>
+              No envio, o SKILL.md desta skill é lido e anexado à mensagem como um part <C>text</C>{' '}
+              <C>{'<skill name="…" path="…">…</skill>'}</C>, antes do texto digitado. Se não puder
+              ser lido, a mensagem não é enviada (erro legível).
+            </p>
+          </ApiInfo>
+        </span>
+      </span>
+      <Tip label="Remover skill">
+        <button
+          type="button"
+          onClick={onRemove}
+          className="absolute top-1 right-1 flex size-6 items-center justify-center rounded-full text-faint group-hover/chip:text-subtle hover:bg-active hover:text-fg"
+          aria-label={`Remover skill ${name}`}
+        >
+          <X className="size-3.5" />
+        </button>
+      </Tip>
     </div>
   )
 }

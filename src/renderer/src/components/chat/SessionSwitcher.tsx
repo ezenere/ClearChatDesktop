@@ -7,6 +7,7 @@ import { api } from '../../lib/api'
 import { Popover } from '../ui/layers'
 import { ModelLabel } from '../ui/ModelLabel'
 import { sessionProviderId } from '@shared/models'
+import { Chip } from '../ui/Chip'
 import { Tip } from '../ui/Tooltip'
 import { barAttrs, useBarLevel } from '../../lib/useBarCollapse'
 
@@ -35,12 +36,12 @@ export function StatusDot({
       className={cn(
         'inline-block size-1.5 shrink-0 rounded-full',
         status === 'running' && 'animate-pulse-soft bg-accent-strong',
-        status === 'waiting' && 'bg-accent-strong/50 ring-2 ring-accent-strong/20',
+        status === 'waiting' && 'bg-accent-strong',
         (status === 'awaiting_approval' ||
           status === 'awaiting_input' ||
           status === 'awaiting_retry') &&
           'bg-warning',
-        status === 'done' && 'bg-success/80',
+        status === 'done' && 'bg-success',
         status === 'error' && 'bg-danger',
         status === 'interrupted' && 'bg-subtle',
         status === 'idle' && 'bg-faint',
@@ -125,8 +126,8 @@ export function SessionSwitcher({
             void openSession(s.id)
           }}
           className={cn(
-            'flex w-full items-center gap-2 rounded-lg py-1.5 pr-2 text-left text-[13px] hover:bg-hover',
-            s.id === currentId && 'bg-hover/60'
+            'flex min-h-8 w-full items-center gap-2 rounded-lg py-1 pr-2 text-left text-[13px] hover:bg-hover',
+            s.id === currentId && 'bg-active'
           )}
           style={{ paddingLeft: 10 + s.depth * 18 }}
         >
@@ -139,7 +140,7 @@ export function SessionSwitcher({
                 e.stopPropagation()
                 toggle(s.id)
               }}
-              className="-ml-4 rounded p-0.5 text-faint hover:text-fg"
+              className="-ml-7 grid size-5 shrink-0 place-items-center rounded-md text-faint hover:bg-hover hover:text-fg"
             >
               <ChevronRight
                 className={cn('size-3 transition-transform', !isCollapsed && 'rotate-90')}
@@ -147,25 +148,22 @@ export function SessionSwitcher({
             </span>
           ) : null}
           {s.depth === 0 ? (
-            <MessageSquare className="size-3.5 shrink-0 text-muted" />
+            <MessageSquare className="size-4 shrink-0 text-subtle" />
           ) : (
-            <Bot className="size-3.5 shrink-0 text-accent-strong/80" />
+            <Bot className="size-4 shrink-0 text-accent-strong" />
           )}
           <span className="min-w-0 flex-1 truncate">{sessionLabel(s)}</span>
-          {approvals.some((a) => a.sessionId === s.id) && (
-            <span className="rounded bg-warning/10 px-1 text-[10px] text-warning">aprovação</span>
-          )}
+          {approvals.some((a) => a.sessionId === s.id) && <Chip tone="warning">aprovação</Chip>}
           <ModelLabel
             providerId={chat ? sessionProviderId(chat.config, s) : null}
             model={s.model}
             short
-            className="max-w-[45%] shrink-0 text-[10px] text-faint"
-            modelClassName="font-mono"
+            className="max-w-[45%] shrink-0 text-[12px] text-faint"
           />
           {kids.length > 0 && s.depth > 0 && (
-            <span className="shrink-0 rounded bg-white/[0.06] px-1 text-[10px] tabular-nums text-subtle">
+            <Chip className="tabular-nums">
               {busyKids ? `${busyKids}/${kids.length}` : kids.length}
-            </span>
+            </Chip>
           )}
           <StatusDot status={s.status} />
           {s.id === currentId && <Check className="size-3.5 shrink-0 text-accent-strong" />}
@@ -185,8 +183,8 @@ export function SessionSwitcher({
       aria-label={`Sessões: ${currentLabel} · ${subs.length} ${subs.length === 1 ? 'subagente' : 'subagentes'}`}
       onClick={() => setOpen((o) => !o)}
       className={cn(
-        'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-lg border border-border px-2 text-xs whitespace-nowrap text-muted transition-colors hover:border-border-strong hover:text-fg',
-        open && 'border-border-strong text-fg'
+        'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-full bg-hover px-2.5 text-xs font-medium whitespace-nowrap text-muted hover:bg-active hover:text-fg',
+        open && 'bg-active text-fg'
       )}
     >
       {current?.depth ? (
@@ -195,7 +193,8 @@ export function SessionSwitcher({
         <MessageSquare className="size-3.5 shrink-0" />
       )}
       {level === 0 && <span className="max-w-[160px] truncate">{currentLabel}</span>}
-      <span className="rounded bg-white/[0.06] px-1 text-[10px] whitespace-nowrap tabular-nums text-subtle">
+      {/* contagem como texto apagado na própria pílula (sem pílula dentro de pílula) */}
+      <span className="font-normal whitespace-nowrap text-subtle tabular-nums">
         {subs.length} sub
       </span>
       {activeSubs > 0 && <StatusDot status="running" />}
@@ -218,30 +217,30 @@ export function SessionSwitcher({
         width={380}
         maxHeight={520}
       >
-        <div className="shrink-0 px-3 pt-2.5 pb-1">
-          <div className="text-[11px] font-medium text-subtle">
+        <div className="shrink-0 px-3 pt-2.5 pb-1.5">
+          <div className="text-[13px] font-medium text-subtle">
             Sessões deste chat · {subs.length} {subs.length === 1 ? 'subagente' : 'subagentes'}
           </div>
           {countText && (
-            <div data-testid="session-counts" className="mt-0.5 text-[10.5px] text-faint">
+            <div data-testid="session-counts" className="mt-0.5 text-[12px] text-faint">
               {countText}
             </div>
           )}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-1 pt-0">{roots.map(renderNode)}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-1.5 pt-0">{roots.map(renderNode)}</div>
         {activeSubs > 0 && (
-          <div className="shrink-0 border-t border-border p-1">
+          <div className="shrink-0 border-t border-border p-1.5">
             <button
               type="button"
               onClick={() => {
                 setOpen(false)
                 void run(() => api.agent.stopSubagents(chatId), 'Falha ao parar subagentes')
               }}
-              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[12.5px] text-danger/90 hover:bg-danger/10"
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2.5 text-left text-[13px] text-danger hover:bg-danger/15"
             >
-              <Square className="size-3" fill="currentColor" />
+              <Square className="size-3.5" fill="currentColor" />
               Parar todos os subagentes
-              <span className="ml-auto text-[10.5px] text-faint tabular-nums">
+              <span className="ml-auto text-[12px] text-faint tabular-nums">
                 {activeSubs} ativos
               </span>
             </button>

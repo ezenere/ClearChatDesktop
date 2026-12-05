@@ -104,12 +104,9 @@ function Section({
   children?: React.ReactNode
 }): React.JSX.Element {
   return (
-    <div
-      data-testid={`spend-${id}`}
-      className="border-t border-border/50 px-3 py-2 first:border-t-0"
-    >
+    <div data-testid={`spend-${id}`} className="border-t border-border px-3 py-2 first:border-t-0">
       <div className="flex items-baseline gap-2">
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg/90">
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">
           {title}
           <span className="font-normal text-faint">
             {' · '}
@@ -118,10 +115,7 @@ function Section({
         </span>
         <span
           data-testid={`spend-${id}-cost`}
-          className={cn(
-            'shrink-0 text-[12.5px] tabular-nums',
-            t.costed ? 'text-fg/90' : 'text-subtle'
-          )}
+          className={cn('shrink-0 text-[13px] tabular-nums', t.costed ? 'text-fg' : 'text-subtle')}
         >
           {costText(t)}
         </span>
@@ -179,7 +173,7 @@ function VoiceSection({ v }: { v: VoiceSpend }): React.JSX.Element {
           value={`${formatCallDuration(v.userSpeechMs)} · ${formatCallDuration(v.ttsAudioMs)}`}
         />
         {v.tts.estimated > 0 && (
-          <p className="mt-0.5 pl-3 text-[11px] text-faint">
+          <p className="mt-0.5 pl-3 text-[12px] text-faint">
             ≈ = estimativa pelo preço de lista da voz (fora do total).
           </p>
         )}
@@ -205,18 +199,16 @@ function SpendPopoverBody({ spend }: { spend: ChatSpend }): React.JSX.Element {
       onClick={(e) => e.stopPropagation()}
     >
       <div className="flex shrink-0 items-baseline gap-2 px-3 pt-2.5 pb-1.5">
-        <span className="flex-1 text-[11px] font-semibold tracking-[0.06em] text-subtle uppercase">
-          Gasto deste chat
-        </span>
+        <span className="flex-1 text-[13px] font-medium text-subtle">Gasto deste chat</span>
         <span data-testid="spend-total" className="text-[14px] font-semibold tabular-nums">
           {costText({ cost: total.cost, calls: total.calls, costed: total.calls - total.unknown })}
         </span>
       </div>
-      <div className="min-h-0 flex-1 overflow-y-auto border-y border-border/50">
+      <div className="-mx-1.5 min-h-0 flex-1 overflow-y-auto border-y border-border px-1.5">
         <Section id="main" title="Respostas" t={spend.main}>
           {spend.main.calls > 0 && <TokenRows t={spend.main} id="main" />}
           {spend.voice.llm.calls > 0 && (
-            <p data-testid="spend-main-voice-note" className="mt-0.5 pl-3 text-[11px] text-faint">
+            <p data-testid="spend-main-voice-note" className="mt-0.5 pl-3 text-[12px] text-faint">
               sem os turnos das chamadas de voz (em “Chamadas de voz”)
             </p>
           )}
@@ -235,11 +227,9 @@ function SpendPopoverBody({ spend }: { spend: ChatSpend }): React.JSX.Element {
                 type="button"
                 aria-expanded={subsOpen}
                 onClick={() => setSubsOpen((o) => !o)}
-                className="mt-1 -ml-1 flex items-center gap-1 rounded-md px-1 py-0.5 text-[11.5px] text-accent-strong hover:bg-accent-soft"
+                className="mt-1 -ml-2 flex h-6 items-center gap-1 rounded-md px-2 text-[12px] text-muted hover:bg-hover hover:text-fg"
               >
-                <ChevronRight
-                  className={cn('size-3 transition-transform', subsOpen && 'rotate-90')}
-                />
+                <ChevronRight className="step-chevron" data-open={subsOpen} />
                 Por subagente
               </button>
             )}
@@ -256,7 +246,7 @@ function SpendPopoverBody({ spend }: { spend: ChatSpend }): React.JSX.Element {
               </div>
             )}
             {spend.missingSessions > 0 && (
-              <p className="mt-1 text-[11px] text-faint">Carregando subagentes…</p>
+              <p className="mt-1 text-[12px] text-faint">Carregando subagentes…</p>
             )}
           </Section>
         )}
@@ -276,9 +266,9 @@ function SpendPopoverBody({ spend }: { spend: ChatSpend }): React.JSX.Element {
             </Section>
           ))}
       </div>
-      <div className="shrink-0 px-3 pt-1.5 pb-2.5 text-[11px] leading-snug text-faint">
+      <div className="shrink-0 px-3 pt-2 pb-1.5 text-[12px] leading-snug text-faint">
         {total.unknown > 0 && (
-          <p data-testid="spend-unknown" className="mb-1 text-warning/85">
+          <p data-testid="spend-unknown" className="mb-1 text-warning">
             {plural(total.unknown, 'chamada', 'chamadas')} sem custo informado pelo provedor (fora
             do total).
           </p>
@@ -342,7 +332,7 @@ export function SpendButton({ chat }: { chat: Chat }): React.JSX.Element | null 
         label={
           <span>
             Gasto deste chat: <span className="tabular-nums">{label}</span>
-            <span className="block text-[11px] text-subtle">
+            <span className="block text-[12px] text-subtle">
               Segundo o provedor · clique para detalhar
             </span>
           </span>
@@ -360,9 +350,9 @@ export function SpendButton({ chat }: { chat: Chat }): React.JSX.Element | null 
             setOpen((o) => !o)
           }}
           className={cn(
-            'no-drag flex h-7 shrink-0 items-center gap-1 rounded-lg text-[11px] whitespace-nowrap tabular-nums text-subtle transition-colors hover:bg-hover hover:text-fg',
-            level === 0 ? 'px-1.5' : 'w-7 justify-center',
-            open && 'bg-hover text-fg'
+            'no-drag flex h-7 shrink-0 items-center gap-1 rounded-full bg-hover text-[12px] whitespace-nowrap tabular-nums text-subtle hover:bg-active hover:text-fg',
+            level === 0 ? 'px-2.5' : 'w-7 justify-center',
+            open && 'bg-active text-fg'
           )}
         >
           <Receipt className="size-3.5 shrink-0" />

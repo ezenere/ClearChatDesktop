@@ -23,7 +23,7 @@ import { ModelInfoLine } from './panel/editors'
 import { PresetPicker } from './presets/PresetPicker'
 import { SavePresetDialog } from './presets/SavePresetDialog'
 import { Tip } from './ui/Tooltip'
-import { Button, Kbd, Label } from './ui/controls'
+import { Button, Label } from './ui/controls'
 import { ModelPicker } from './ui/ModelPicker'
 
 /**
@@ -156,7 +156,7 @@ export function NewChat(): React.JSX.Element {
 
   return (
     <div
-      className="flex min-h-0 flex-1 justify-center overflow-y-auto px-8"
+      className="scroll-fade-top flex min-h-0 flex-1 justify-center overflow-y-auto px-8"
       onKeyDown={(e) => {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
           e.preventDefault()
@@ -164,10 +164,12 @@ export function NewChat(): React.JSX.Element {
         }
       }}
     >
-      <div className="w-full max-w-[600px] animate-slide-up py-[9vh]">
-        <h1 className="text-[24px] font-semibold tracking-tight">Novo chat</h1>
+      {/* tela de formulário (DESIGN §6 lacunas "Tela vazia"): rótulos e campos soltos na folha —
+          nada de card que só embrulha um campo (o campo já tem a própria moldura) */}
+      <div className="w-full max-w-[560px] animate-slide-up py-[9vh]">
+        <h1 className="text-[20px] leading-7 font-semibold">Novo chat</h1>
 
-        <div className="mt-8 space-y-5">
+        <div className="mt-6 space-y-5">
           <div>
             <Label
               className="min-h-[18px]"
@@ -176,7 +178,7 @@ export function NewChat(): React.JSX.Element {
                   <button
                     type="button"
                     onClick={() => pickPreset(preset.id)}
-                    className="inline-flex items-center gap-1 text-subtle hover:text-fg"
+                    className="inline-flex items-center gap-1 text-[12px] text-subtle hover:text-fg"
                   >
                     <RotateCcw className="size-3" /> Desfazer alterações
                   </button>
@@ -185,7 +187,7 @@ export function NewChat(): React.JSX.Element {
             >
               Persona
             </Label>
-            <div className="flex items-stretch gap-2">
+            <div className="flex items-center gap-2">
               <div className="min-w-0 flex-1">
                 <PresetPicker
                   presets={presets}
@@ -198,7 +200,8 @@ export function NewChat(): React.JSX.Element {
               {(customized || presets.length === 0) && (
                 <Button
                   variant="secondary"
-                  className="h-auto animate-fade-in px-3"
+                  size="lg"
+                  className="animate-fade-in"
                   icon={<BookmarkPlus className="size-4 text-accent-strong" />}
                   onClick={() => setSaveOpen(true)}
                 >
@@ -221,9 +224,9 @@ export function NewChat(): React.JSX.Element {
             {providerMissing && !changed.includes('model') && !changed.includes('providerId') && (
               <p
                 data-testid="preset-provider-missing"
-                className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-warning/85"
+                className="mt-1.5 flex items-center gap-1.5 text-[12px] text-warning"
               >
-                <AlertTriangle className="size-3 shrink-0" />
+                <AlertTriangle className="size-3.5 shrink-0" />
                 {`O provedor do modelo de “${preset?.name}” não existe mais — ${
                   base.model ? 'usando o modelo padrão.' : 'escolha outro modelo.'
                 }`}
@@ -241,9 +244,9 @@ export function NewChat(): React.JSX.Element {
             <button
               type="button"
               onClick={() => void pickDir()}
-              className="field group flex w-full min-w-0 items-center gap-2.5 text-left"
+              className="field group flex h-9 w-full min-w-0 items-center gap-2.5 text-left"
             >
-              <FolderOpen className="size-4 shrink-0 text-subtle group-hover:text-accent-strong" />
+              <FolderOpen className="size-4 shrink-0 text-subtle group-hover:text-fg" />
               <span
                 data-testid="new-chat-root"
                 className="min-w-0 flex-1 truncate font-mono text-[12.5px]"
@@ -255,69 +258,58 @@ export function NewChat(): React.JSX.Element {
                   <span className="font-sans text-subtle">Escolher pasta…</span>
                 )}
               </span>
-              <span className="text-xs text-subtle group-hover:text-fg">Alterar</span>
+              <span className="text-[12px] text-subtle group-hover:text-fg">Alterar</span>
             </button>
           </div>
-        </div>
 
-        {showStorage && (
-          <div className="mt-6" data-testid="new-chat-storage">
-            <Label>Onde guardar</Label>
-            <div className="grid grid-cols-2 gap-2">
-              {(
-                [
-                  {
-                    v: 'online',
-                    icon: <Cloud className="size-4" />,
-                    title: 'Salvar online',
-                    text: 'Cifrado no servidor; sincroniza com os seus dispositivos.'
-                  },
-                  {
-                    v: 'live',
-                    icon: <Radio className="size-4" />,
-                    title: 'Só ao vivo',
-                    text: 'Fica só neste dispositivo; os outros o veem enquanto este app estiver aberto.'
-                  }
-                ] as const
-              ).map((o) => (
-                // o que cada opção faz: no tooltip do cartão, não em texto à vista
-                <Tip key={o.v} label={o.text}>
-                  <button
-                    type="button"
-                    data-testid={`new-chat-storage-${o.v}`}
-                    aria-pressed={chosenStorage === o.v}
-                    onClick={() => setStorage(o.v)}
-                    className={
-                      'field flex items-start gap-2.5 text-left ' +
-                      (chosenStorage === o.v
-                        ? 'border-accent/60 bg-accent-soft/40 ring-1 ring-accent/40'
-                        : 'text-muted hover:text-fg')
+          {showStorage && (
+            <div data-testid="new-chat-storage">
+              <Label>Onde guardar</Label>
+              {/* escolha entre duas opções = segmentado (DESIGN §5), não cartões com borda de cor */}
+              <div className="seg seg-stretch">
+                {(
+                  [
+                    {
+                      v: 'online',
+                      icon: <Cloud className="size-4" />,
+                      title: 'Salvar online',
+                      text: 'Cifrado no servidor; sincroniza com os seus dispositivos.'
+                    },
+                    {
+                      v: 'live',
+                      icon: <Radio className="size-4" />,
+                      title: 'Só ao vivo',
+                      text: 'Fica só neste dispositivo; os outros o veem enquanto este app estiver aberto.'
                     }
-                  >
-                    <span
-                      className={
-                        'mt-0.5 shrink-0 ' +
-                        (chosenStorage === o.v ? 'text-accent-strong' : 'text-subtle')
-                      }
+                  ] as const
+                ).map((o) => (
+                  <Tip key={o.v} label={o.text}>
+                    <button
+                      type="button"
+                      data-testid={`new-chat-storage-${o.v}`}
+                      aria-pressed={chosenStorage === o.v}
+                      onClick={() => setStorage(o.v)}
+                      className="seg-item"
                     >
                       {o.icon}
-                    </span>
-                    <span className="min-w-0 self-center">
-                      <span className="block text-[13px] font-medium text-fg">{o.title}</span>
+                      <span className="truncate">{o.title}</span>
                       <span className="sr-only">{o.text}</span>
-                    </span>
-                  </button>
-                </Tip>
-              ))}
+                    </button>
+                  </Tip>
+                ))}
+              </div>
+              <p aria-hidden className="mt-1.5 text-[12px] leading-snug text-subtle">
+                {chosenStorage === 'online'
+                  ? 'Cifrado no servidor; sincroniza com os seus dispositivos.'
+                  : 'Fica só neste dispositivo; os outros o veem enquanto este app estiver aberto.'}
+              </p>
             </div>
-          </div>
-        )}
+          )}
+        </div>
 
         <div className="mt-8 flex items-center justify-end gap-3">
-          <span className="flex items-center gap-1 text-[11px] text-subtle">
-            <Kbd>{isMac ? '⌘' : 'Ctrl'}</Kbd>
-            <Kbd>Enter</Kbd>
-          </span>
+          {/* atalho como texto apagado, sem teclas com caixa (DESIGN §5) */}
+          <span className="text-[12px] text-faint">{isMac ? '⌘+Enter' : 'Ctrl+Enter'}</span>
           <Button
             variant="primary"
             size="lg"

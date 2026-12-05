@@ -1,5 +1,6 @@
-import { FolderOpen, Pencil, Plus, RotateCcw, Server, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ChevronRight, FolderOpen, Plus, RotateCcw, Server, Trash2 } from 'lucide-react'
+import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { createPortal } from 'react-dom'
 import { DEFAULT_BASE_URL, DEFAULT_SYSTEM_PROMPT } from '@shared/defaults'
 import { defaultModelRef } from '@shared/models'
 import { inferProviderKind, PROVIDER_KIND_LABEL, providerKind } from '@shared/providerKinds'
@@ -12,7 +13,7 @@ import { PresetIcon } from './presets/PresetIcon'
 import { ModelFieldInfo, SystemPromptInfo } from './apiDocs'
 import { ProviderFields, TestButton, TestResult } from './ProviderForm'
 import { draftToInput, useProviderTest, type ProviderDraft } from '../lib/provider'
-import { AutoTextarea, Button, Label } from './ui/controls'
+import { AutoTextarea, Button, IconButton } from './ui/controls'
 import { Modal } from './ui/layers'
 import { ModelPicker } from './ui/ModelPicker'
 import { Select } from './ui/Select'
@@ -28,10 +29,12 @@ import { VersionFooter } from './UpdateNotice'
 import { AutoTitleHelp, AutoTitleAside, AutoTitleSettings } from './AutoTitleSettings'
 import { autoTitleEnabled, normalizeAutoTitleSettings } from '@shared/autoTitle'
 import { AudioSettings } from './voice/AudioSettings'
-import { SettingsNav } from './SettingsNav'
+import { SETTINGS_COMPACT_QUERY, SettingsNav } from './SettingsNav'
 import { settingsTabShape } from '../lib/settingsNav'
-import { buildPages, usePageNav } from './ui/pageNodes'
+import { buildPages, PageHeaderSlot, usePageNav } from './ui/pageNodes'
+import { SettingsGroup, SettingsRow } from './ui/settingsRows'
 import { SettingsPages } from './SettingsPages'
+import { AppearanceSettings } from './AppearanceSettings'
 
 function toDraft(p?: Provider): ProviderDraft {
   return p
@@ -85,7 +88,7 @@ function ProviderEditor({
   }
 
   return (
-    <div className="animate-fade-in rounded-xl border border-border-strong/70 bg-bg/40 p-4">
+    <div className="animate-fade-in">
       <ProviderFields
         draft={draft}
         providerId={provider?.id}
@@ -95,11 +98,11 @@ function ProviderEditor({
           setError(null)
         }}
       />
-      <div className="mt-3 space-y-2 empty:hidden">
+      <div className="mt-4 space-y-2 empty:hidden">
         <TestResult result={result} />
         {error && <TestResult result={{ ok: false, error }} />}
       </div>
-      <div className="mt-4 flex items-center gap-2">
+      <div className="mt-5 flex items-center gap-2">
         <TestButton testing={testing} onClick={() => void test(draft, provider?.id)} />
         <div className="ml-auto flex gap-2">
           <Button variant="ghost" onClick={onDone}>
@@ -124,56 +127,66 @@ function ProviderRow({
   const [confirm, setConfirm] = useState(false)
   const run = useStore((s) => s.run)
   const refreshProviders = useStore((s) => s.refreshProviders)
+  // linha do card agrupado: a linha toda abre o provedor (botão "Editar …" que cobre a linha);
+  // a lixeira aparece no hover e confirma no lugar (DESIGN §5 "Confirmação destrutiva")
   return (
     <div
-      className="group flex items-center gap-3 rounded-xl border border-border bg-bg/30 px-3.5 py-2.5"
+      className="settings-row group flex-row! items-center gap-3 hover:bg-hover"
       onMouseLeave={() => setConfirm(false)}
     >
-      <div className="flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-elevated">
-        <Server className="size-3.5 text-muted" />
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-baseline gap-2 text-[13px] font-medium">
+      <span className="icon-tile">
+        <Server className="stroke-[1.75] group-hover:text-fg" />
+      </span>
+      <button
+        type="button"
+        onClick={onEdit}
+        aria-label={`Editar ${provider.name}`}
+        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset"
+      >
+        <span className="flex items-baseline gap-2 text-[14px] leading-5 font-medium text-fg">
           {provider.name}
-          <span className="text-[11px] font-normal text-subtle">
+          <span className="text-[13px] font-normal text-subtle">
             {PROVIDER_KIND_LABEL[providerKind(provider)]}
           </span>
-        </div>
-        <div className="truncate font-mono text-[11px] text-subtle">
+        </span>
+        <span className="mt-0.5 block truncate font-mono text-[12px] leading-[18px] text-subtle">
           {provider.baseUrl}
           {provider.apiKey && (
             <span className="ml-2 text-faint">•••• {provider.apiKey.slice(-4)}</span>
           )}
-        </div>
-      </div>
-      <div className="flex items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100">
-        <Button size="sm" variant="ghost" icon={<Pencil className="size-3.5" />} onClick={onEdit}>
-          Editar
-        </Button>
+        </span>
+      </button>
+      <div className="relative z-10 flex items-center gap-1.5">
         {confirm ? (
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() =>
-              void run(async () => {
-                await api.providers.delete(provider.id)
-                await refreshProviders()
-              }, 'Erro ao remover provedor')
-            }
-          >
-            Remover?
-          </Button>
+          <>
+            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() =>
+                void run(async () => {
+                  await api.providers.delete(provider.id)
+                  await refreshProviders()
+                }, 'Erro ao remover provedor')
+              }
+            >
+              Remover?
+            </Button>
+          </>
         ) : (
-          <Button
+          <IconButton
             size="sm"
-            variant="ghost"
-            className="hover:text-danger"
-            icon={<Trash2 className="size-3.5" />}
+            label="Remover"
+            className="opacity-0 group-hover:opacity-100 hover:text-danger focus-visible:opacity-100"
             onClick={() => setConfirm(true)}
-            aria-label="Remover"
-          />
+          >
+            <Trash2 />
+          </IconButton>
         )}
       </div>
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-faint" />
     </div>
   )
 }
@@ -208,41 +221,57 @@ function DefaultsMain(): React.JSX.Element {
     providers.map((p) => p.id)
   )
   return (
-    <div className="space-y-4">
+    <SettingsGroup>
       <DefaultPresetField />
-      <div>
-        <Label info={<ModelFieldInfo />}>Modelo padrão</Label>
-        <ModelPicker
-          value={def.providerId ? def : null}
-          placeholder="Não definido — escolha no Novo chat"
-          onChange={(ref) =>
-            void setSettings({ defaultProviderId: ref.providerId, defaultModel: ref.model })
-          }
-        />
-        <div className="mt-1.5 empty:hidden">
-          <ModelInfoLine providerId={def.providerId} model={def.model} />
-        </div>
-      </div>
-      <div>
-        <Label>Pasta de trabalho padrão</Label>
-        <button
-          type="button"
-          onClick={() =>
-            void run(async () => {
-              const d = await api.fs.pickDirectory()
-              if (d) await setSetting('defaultCwd', d)
-            })
-          }
-          className="field group flex items-center gap-2.5 text-left"
-        >
-          <FolderOpen className="size-4 shrink-0 text-subtle group-hover:text-accent-strong" />
-          <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]">
+      <SettingsRow
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            Modelo padrão
+            <ModelFieldInfo />
+          </span>
+        }
+        description={
+          def.providerId && def.model ? (
+            <span className="block pt-0.5 empty:hidden">
+              <ModelInfoLine providerId={def.providerId} model={def.model} />
+            </span>
+          ) : undefined
+        }
+        control={
+          <ModelPicker
+            value={def.providerId ? def : null}
+            placeholder="Não definido — escolha no Novo chat"
+            className="w-[340px]"
+            onChange={(ref) =>
+              void setSettings({ defaultProviderId: ref.providerId, defaultModel: ref.model })
+            }
+          />
+        }
+      />
+      <SettingsRow
+        title="Pasta de trabalho padrão"
+        description={
+          <span className="block truncate font-mono text-[12px]">
             {shortPath(settings.defaultCwd ?? homeDir ?? '~', homeDir)}
           </span>
-          <span className="text-xs text-subtle group-hover:text-fg">Alterar</span>
-        </button>
-      </div>
-    </div>
+        }
+        control={
+          <Button
+            size="sm"
+            variant="secondary"
+            icon={<FolderOpen className="size-3.5" />}
+            onClick={() =>
+              void run(async () => {
+                const d = await api.fs.pickDirectory()
+                if (d) await setSetting('defaultCwd', d)
+              })
+            }
+          >
+            Alterar
+          </Button>
+        }
+      />
+    </SettingsGroup>
   )
 }
 
@@ -250,6 +279,7 @@ function DefaultPromptField(): React.JSX.Element {
   const settings = useStore((s) => s.settings)
   const setSetting = useStore((s) => s.setSetting)
   const [prompt, setPrompt] = useState(settings.defaultSystemPrompt ?? DEFAULT_SYSTEM_PROMPT)
+  const slot = useContext(PageHeaderSlot)
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
   useEffect(
     () => () => {
@@ -262,30 +292,33 @@ function DefaultPromptField(): React.JSX.Element {
     if (timer.current) clearTimeout(timer.current)
     timer.current = setTimeout(() => void setSetting('defaultSystemPrompt', v), 500)
   }
+  // o título da página já diz o que é o campo: o </> e o "Restaurar padrão" vão para o cabeçalho
   return (
     <div>
-      <Label
-        info={<SystemPromptInfo />}
-        hint={
-          prompt !== DEFAULT_SYSTEM_PROMPT && (
-            <button
-              type="button"
-              onClick={() => onPrompt(DEFAULT_SYSTEM_PROMPT)}
-              className="inline-flex items-center gap-1 hover:text-fg"
-            >
-              <RotateCcw className="size-3" /> Restaurar padrão
-            </button>
-          )
-        }
-      >
-        System prompt padrão
-      </Label>
+      {slot &&
+        createPortal(
+          <>
+            <SystemPromptInfo />
+            {prompt !== DEFAULT_SYSTEM_PROMPT && (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<RotateCcw className="size-3.5" />}
+                onClick={() => onPrompt(DEFAULT_SYSTEM_PROMPT)}
+              >
+                Restaurar padrão
+              </Button>
+            )}
+          </>,
+          slot
+        )}
       <AutoTextarea
         value={prompt}
+        aria-label="System prompt padrão"
         onChange={(e) => onPrompt(e.target.value)}
         minRows={8}
         maxRows={22}
-        className="field text-[12.5px] leading-relaxed"
+        className="field text-[13px] leading-relaxed"
       />
     </div>
   )
@@ -297,26 +330,29 @@ function DefaultPresetField(): React.JSX.Element {
   const setSetting = useStore((s) => s.setSetting)
   const NONE = '__none__'
   return (
-    <div>
-      <Label>Persona padrão do Novo chat</Label>
-      <Select
-        value={presets.some((p) => p.id === defaultPresetId) ? defaultPresetId : NONE}
-        onChange={(v) => void setSetting('defaultPresetId', v === NONE ? null : v)}
-        options={[
-          ...presets.map((p) => ({
-            value: p.id,
-            label: (
-              <span className="flex items-center gap-2">
-                <PresetIcon icon={p.icon} size="sm" className="size-5 border-0 bg-transparent" />
-                {p.name}
-              </span>
-            ),
-            description: p.description || undefined
-          })),
-          { value: NONE, label: 'Nenhuma (só os padrões das subpáginas)' }
-        ]}
-      />
-    </div>
+    <SettingsRow
+      title="Persona padrão do Novo chat"
+      control={
+        <Select
+          value={presets.some((p) => p.id === defaultPresetId) ? defaultPresetId : NONE}
+          onChange={(v) => void setSetting('defaultPresetId', v === NONE ? null : v)}
+          className="w-[340px]"
+          options={[
+            ...presets.map((p) => ({
+              value: p.id,
+              label: (
+                <span className="flex items-center gap-2">
+                  <PresetIcon icon={p.icon} size="sm" className="size-5 bg-transparent" />
+                  {p.name}
+                </span>
+              ),
+              description: p.description || undefined
+            })),
+            { value: NONE, label: 'Nenhuma (só os padrões das subpáginas)' }
+          ]}
+        />
+      }
+    />
   )
 }
 
@@ -350,18 +386,30 @@ function ProvidersList(): React.JSX.Element {
   const providers = useStore((s) => s.providers)
   const { open } = usePageNav()
   return (
-    <div className="space-y-2.5">
+    <div className="group-card">
       {providers.map((p) => (
         <ProviderRow key={p.id} provider={p} onEdit={() => open(p.id)} />
       ))}
-      <button
-        type="button"
-        onClick={() => open('new')}
-        className="flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
-      >
-        <Plus className="size-4" /> Adicionar provedor
-      </button>
+      {!providers.length && (
+        <div className="settings-row text-[13px] text-subtle">Nenhum provedor ainda.</div>
+      )}
     </div>
+  )
+}
+
+/** "Adicionar provedor" no cabeçalho da página (DESIGN §7: nada de botão tracejado). */
+function AddProviderButton(): React.JSX.Element {
+  const { open } = usePageNav()
+  return (
+    <Button
+      size="sm"
+      variant="secondary"
+      icon={<Plus className="size-3.5" />}
+      className="ml-auto"
+      onClick={() => open('new')}
+    >
+      Adicionar provedor
+    </Button>
   )
 }
 
@@ -377,6 +425,7 @@ function ProvidersPages(): React.JSX.Element {
         </>
       ),
       links: 'none',
+      aside: <AddProviderButton />,
       render: () => <ProvidersList />,
       child: (id) => {
         const p = providers.find((x) => x.id === id)
@@ -394,13 +443,28 @@ function ProvidersPages(): React.JSX.Element {
   return <SettingsPages root={root} />
 }
 
-/** Personas: a lista; cada persona abre o editor numa subpágina. */
+/** Janela estreita: a barra lateral está só com ícones (mesma consulta do SettingsNav). */
+function useCompact(): boolean {
+  return useSyncExternalStore(
+    (cb) => {
+      const mq = window.matchMedia(SETTINGS_COMPACT_QUERY)
+      mq.addEventListener('change', cb)
+      return () => mq.removeEventListener('change', cb)
+    },
+    () => window.matchMedia(SETTINGS_COMPACT_QUERY).matches
+  )
+}
+
 export function SettingsModal(): React.JSX.Element {
   const open = useStore((s) => s.settingsOpen)
   const setOpen = useStore((s) => s.setSettingsOpen)
   const tab = useStore((s) => s.settingsTab)
   const path = useStore((s) => s.settingsPath)
+  const compact = useCompact()
 
+  // Janela larga: o título mora no topo da barra lateral e o × flutua no canto do conteúdo
+  // (styles/settings.css → "Modal de Configurações"); a versão vai para o rodapé da barra.
+  // Compacto (só ícones): cabeçalho padrão do Modal e a versão no pé do conteúdo.
   return (
     <Modal
       open={open}
@@ -409,13 +473,15 @@ export function SettingsModal(): React.JSX.Element {
       width={1040}
       height="min(800px, 84vh)"
       bare
-      bodyClassName="border-t border-border"
+      floatingHeader
       testId="settings-modal"
     >
       <SettingsNav
         tab={tab}
         onSelect={(t) => setOpen(true, t as SettingsTarget)}
         panelId="settings-panel"
+        title="Configurações"
+        footer={<VersionFooter />}
       />
       <div className="flex min-w-0 flex-1 flex-col">
         <div
@@ -427,13 +493,15 @@ export function SettingsModal(): React.JSX.Element {
           data-tab={tab}
           data-path={path.join('/') || undefined}
           data-page-scroll
-          className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-5"
+          className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-6"
         >
           <SettingsTabPages tab={tab} />
         </div>
-        <div className="flex shrink-0 items-center gap-2 border-t border-border bg-bg/30 px-5 py-3">
-          <VersionFooter />
-        </div>
+        {compact && (
+          <div className="flex shrink-0 items-center gap-2 border-t border-border px-6 py-2.5">
+            <VersionFooter />
+          </div>
+        )}
       </div>
     </Modal>
   )
@@ -441,6 +509,8 @@ export function SettingsModal(): React.JSX.Element {
 
 function SettingsTabPages({ tab }: { tab: SettingsTab }): React.JSX.Element {
   switch (tab) {
+    case 'appearance':
+      return <AppearanceSettings />
     case 'account':
       return <AccountPages />
     case 'providers':

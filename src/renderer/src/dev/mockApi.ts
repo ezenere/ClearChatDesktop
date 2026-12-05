@@ -2794,6 +2794,7 @@ export function createMockApi(scenario: string): ClearApi {
         })
     },
     app: {
+      setWindowTheme: async () => {},
       capabilities: () =>
         delay({
           bwrap: true,

@@ -5,6 +5,7 @@
 import {
   Check,
   CircleAlert,
+  CircleCheck,
   Cloud,
   CloudOff,
   Copy,
@@ -26,7 +27,7 @@ import type { SyncDevice, SyncStatus } from '@shared/sync'
 import { api, errorMessage } from '../../lib/api'
 import { cn, relativeTime } from '../../lib/format'
 import { useStore } from '../../store'
-import { Button, Label, Spinner, Switch } from '../ui/controls'
+import { Button, IconButton, Label, Spinner, Switch } from '../ui/controls'
 import { Chip } from '../ui/Chip'
 import { HelpTip, Tip } from '../ui/Tooltip'
 import { SecretInput } from '../ProviderForm'
@@ -90,25 +91,23 @@ function DevicesList({ devices }: { devices: SyncDevices }): React.JSX.Element {
   const [name, setName] = useState('')
   const [confirm, setConfirm] = useState<string | null>(null)
   const run = useStore((s) => s.run)
-  if (error) return <p className="text-[12px] text-subtle">Lista indisponível: {error}</p>
+  if (error) return <p className="text-[13px] text-subtle">Lista indisponível: {error}</p>
   if (!list) return <Spinner className="size-3.5" />
   return (
-    <div
-      data-testid="sync-devices"
-      className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-bg/30"
-    >
+    // lista = um card agrupado com divisor recuado (DESIGN §7), não `divide-y` de ponta a ponta
+    <div data-testid="sync-devices" className="group-card">
       {list.map((d) => (
         <div
           key={d.id}
           data-testid="sync-device"
-          className="group flex items-center gap-3 px-3.5 py-2.5"
+          className="settings-row group flex-row! items-center gap-3 hover:bg-hover"
           onMouseLeave={() => setConfirm(null)}
         >
-          <div className="relative flex size-8 shrink-0 items-center justify-center rounded-lg border border-border bg-elevated">
+          <div className="icon-tile relative">
             <DeviceIcon d={d} />
             <span
               className={cn(
-                'absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full border-2 border-surface',
+                'absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-bg',
                 d.online ? 'bg-success' : 'bg-faint'
               )}
             />
@@ -129,39 +128,24 @@ function DevicesList({ devices }: { devices: SyncDevices }): React.JSX.Element {
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  className="field h-7 text-[12.5px]"
+                  className="field h-8 text-[13px]"
                   autoFocus
                 />
-                <Button
-                  size="sm"
-                  type="submit"
-                  icon={<Check className="size-3.5" />}
-                  aria-label="Salvar"
-                />
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  icon={<X className="size-3.5" />}
-                  onClick={() => setEditing(null)}
-                  aria-label="Cancelar"
-                />
+                <IconButton size="md" type="submit" label="Salvar">
+                  <Check />
+                </IconButton>
+                <IconButton size="md" label="Cancelar" onClick={() => setEditing(null)}>
+                  <X />
+                </IconButton>
               </form>
             ) : (
               <>
-                <div className="flex items-baseline gap-2 text-[13px] font-medium">
+                <div className="flex items-center gap-2 text-[14px] leading-5 text-fg">
                   {d.name}
-                  {d.current && (
-                    <span className="rounded-full bg-accent-soft px-1.5 py-px text-[10.5px] font-normal text-accent-strong">
-                      este dispositivo
-                    </span>
-                  )}
-                  {d.push && (
-                    <span className="rounded-full bg-elevated px-1.5 py-px text-[10.5px] font-normal text-muted">
-                      notificações
-                    </span>
-                  )}
+                  {d.current && <Chip tone="accent">este dispositivo</Chip>}
+                  {d.push && <Chip>notificações</Chip>}
                 </div>
-                <div className="truncate text-[11px] text-subtle">
+                <div className="mt-0.5 truncate text-[13px] leading-[18px] text-subtle">
                   {d.platform} · {d.client}
                   {d.appVersion ? ` ${d.appVersion}` : ''} ·{' '}
                   {d.online
@@ -174,17 +158,27 @@ function DevicesList({ devices }: { devices: SyncDevices }): React.JSX.Element {
             )}
           </div>
           {editing !== d.id && (
-            <div className="flex items-center gap-1 opacity-60 transition-opacity group-hover:opacity-100">
-              <Button
+            <div
+              className={cn(
+                'flex items-center gap-1.5 group-focus-within:opacity-100 group-hover:opacity-100',
+                confirm !== d.id && 'opacity-0'
+              )}
+            >
+              <IconButton
                 size="sm"
-                variant="ghost"
-                icon={<Pencil className="size-3.5" />}
-                aria-label="Renomear"
+                label="Renomear"
                 onClick={() => {
                   setEditing(d.id)
                   setName(d.name)
                 }}
-              />
+              >
+                <Pencil />
+              </IconButton>
+              {confirm === d.id && (
+                <Button size="sm" variant="ghost" onClick={() => setConfirm(null)}>
+                  Cancelar
+                </Button>
+              )}
               {confirm === d.id ? (
                 <Button
                   size="sm"
@@ -224,13 +218,17 @@ function PasswordChange(): React.JSX.Element {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   if (!open)
     return (
-      <Button icon={<KeyRound className="size-3.5" />} onClick={() => setOpen(true)}>
+      <Button
+        variant="secondary"
+        icon={<KeyRound className="size-3.5" />}
+        onClick={() => setOpen(true)}
+      >
         Trocar senha de criptografia
       </Button>
     )
   return (
     <form
-      className="space-y-2 rounded-xl border border-border-strong/70 bg-bg/40 p-3.5"
+      className="card space-y-3 p-4"
       onSubmit={(e) => {
         e.preventDefault()
         if (a !== b) return setMsg({ ok: false, text: 'As senhas não conferem.' })
@@ -261,7 +259,10 @@ function PasswordChange(): React.JSX.Element {
         </div>
       </div>
       {msg && (
-        <p className={cn('text-[12px]', msg.ok ? 'text-success' : 'text-danger')}>{msg.text}</p>
+        <p className={cn('alert', msg.ok ? 'alert-success' : 'alert-danger')}>
+          {msg.ok ? <CircleCheck /> : <CircleAlert />}
+          <span>{msg.text}</span>
+        </p>
       )}
       <div className="flex justify-end gap-2">
         <Button variant="ghost" onClick={() => setOpen(false)}>
@@ -284,19 +285,20 @@ function RecoveryKey(): React.JSX.Element {
   const toast = useStore((s) => s.toast)
   if (key)
     return (
-      <div
-        className="space-y-2.5 rounded-xl border border-warning/30 bg-warning/[0.05] p-3.5"
-        data-testid="recovery-key"
-      >
-        <p className="text-[12px] text-warning">
+      // um card só: o aviso é uma linha de texto em tom de aviso e a chave um bloco de um tom,
+      // sem borda (nada de caixa com borda dentro de alerta — CFG-47)
+      <div className="card space-y-3 p-4" data-testid="recovery-key">
+        <p className="flex items-start gap-2 text-[13px] text-warning">
+          <TriangleAlert className="mt-px size-4 shrink-0" />
           Guarde esta chave num lugar seguro — ela é mostrada só agora. A anterior deixou de valer.
         </p>
-        <code className="block rounded-lg border border-border bg-bg/60 px-3 py-2.5 text-center font-mono text-[13px] tracking-wide select-all">
+        <code className="block rounded-lg bg-control px-3 py-2.5 text-center font-mono text-[14px] select-all">
           {key}
         </code>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
+            variant="secondary"
             icon={<Copy className="size-3.5" />}
             onClick={() => {
               void navigator.clipboard.writeText(key)
@@ -307,6 +309,7 @@ function RecoveryKey(): React.JSX.Element {
           </Button>
           <Button
             size="sm"
+            variant="secondary"
             icon={<Download className="size-3.5" />}
             onClick={() => {
               const a = document.createElement('a')
@@ -320,7 +323,7 @@ function RecoveryKey(): React.JSX.Element {
           >
             Baixar .txt
           </Button>
-          <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-[12px] text-muted">
+          <label className="ml-auto flex cursor-pointer items-center gap-2 text-[13px] text-muted">
             <Switch size="sm" label="Guardei a chave" checked={saved} onChange={setSaved} />
             Guardei a chave
           </label>
@@ -331,8 +334,8 @@ function RecoveryKey(): React.JSX.Element {
       </div>
     )
   return confirm ? (
-    <div className="flex items-center gap-2 rounded-xl border border-border bg-bg/30 px-3 py-2 text-[12px] text-muted">
-      <TriangleAlert className="size-3.5 shrink-0 text-warning" />
+    <div className="alert alert-warning items-center! py-2!">
+      <TriangleAlert />
       <span className="flex-1">A chave atual deixa de funcionar.</span>
       <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
         Cancelar
@@ -355,7 +358,11 @@ function RecoveryKey(): React.JSX.Element {
       </Button>
     </div>
   ) : (
-    <Button icon={<KeyRound className="size-3.5" />} onClick={() => setConfirm(true)}>
+    <Button
+      variant="secondary"
+      icon={<KeyRound className="size-3.5" />}
+      onClick={() => setConfirm(true)}
+    >
       Gerar nova chave de recuperação
     </Button>
   )
@@ -372,7 +379,7 @@ function SkillsLink(): React.JSX.Element {
       .catch(() => setN(null))
   }, [tick])
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-elevated/40">
+    <div className="group-card">
       <PageLinkRow
         node={{
           id: 'skills',
@@ -395,24 +402,25 @@ function AccountHome({ status }: { status: SyncStatus }): React.JSX.Element {
   const [confirmLogout, setConfirmLogout] = useState(false)
   const conn = connectionLabel(status)
   return (
-    <div className="space-y-5" data-testid="account-tab">
-      <div className="flex items-start gap-3.5 rounded-2xl border border-border bg-bg/30 p-4">
-        <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-accent/30 bg-accent-soft text-[17px] font-semibold text-accent-strong uppercase">
+    <div className="space-y-6" data-testid="account-tab">
+      {/* cabeçalho da conta como o "Perfil" do OpenBot: avatar + nome sobre a folha, sem caixa */}
+      <div className="flex items-center gap-3.5">
+        <div className="flex size-12 shrink-0 items-center justify-center rounded-full bg-accent-soft text-[17px] font-semibold text-accent-strong uppercase">
           {(status.account?.name || status.account?.email || '?').slice(0, 1)}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="text-[14px] font-semibold tracking-tight">
+          <div className="text-[15px] leading-[22px] font-semibold text-fg">
             {status.account?.name || status.account?.email}
           </div>
-          <div className="truncate text-[12px] text-subtle">{status.account?.email}</div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-muted">
+          <div className="truncate text-[13px] text-subtle">{status.account?.email}</div>
+          <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted">
             <span className="flex items-center gap-1.5" data-testid="sync-connection">
               <span className={cn('size-1.5 rounded-full', TONE[conn.tone])} />
               {conn.text}
             </span>
             <Tip label={status.server.url}>
               <span className="flex items-center gap-1">
-                <Cloud className="size-3" /> {status.server.name ?? status.server.url}
+                <Cloud className="size-3.5" /> {status.server.name ?? status.server.url}
               </span>
             </Tip>
             {status.lastSyncAt && (
@@ -422,6 +430,7 @@ function AccountHome({ status }: { status: SyncStatus }): React.JSX.Element {
         </div>
         <Button
           size="sm"
+          variant="secondary"
           icon={<RefreshCw className={cn('size-3.5', syncing && 'animate-spin')} />}
           disabled={syncing}
           onClick={() => {
@@ -439,13 +448,13 @@ function AccountHome({ status }: { status: SyncStatus }): React.JSX.Element {
         status.quota ||
         status.protocolError ||
         status.connection === 'offline') && (
-        <div className="space-y-1.5">
+        <div className="space-y-2">
           {status.protocolError && <Problem text={status.protocolError} />}
           {status.quota && <Problem text={status.quota} />}
           {status.error && <Problem text={status.error} />}
           {status.connection === 'offline' && !status.protocolError && (
-            <p className="flex items-start gap-2 rounded-lg border border-border bg-bg/30 px-2.5 py-2 text-[12px] text-muted">
-              <CloudOff className="mt-px size-3.5 shrink-0 text-subtle" />
+            <p className="alert">
+              <CloudOff />
               Sem conexão com o servidor. Você continua usando o app normalmente; as mudanças
               {status.pending
                 ? ` (${status.pending} pendente${status.pending > 1 ? 's' : ''})`
@@ -459,7 +468,7 @@ function AccountHome({ status }: { status: SyncStatus }): React.JSX.Element {
       <PageLinks />
       <SkillsLink />
 
-      <div className="settings-divided flex flex-wrap items-center gap-2">
+      <div className="page-section flex flex-wrap items-center gap-2">
         <Button
           variant="ghost"
           icon={<Lock className="size-3.5" />}
@@ -474,9 +483,7 @@ function AccountHome({ status }: { status: SyncStatus }): React.JSX.Element {
         </Button>
         {confirmLogout ? (
           <>
-            <span className="ml-auto text-[12px] text-subtle">
-              Os dados deste computador ficam.
-            </span>
+            <span className="ml-auto text-[13px] text-muted">Os dados deste computador ficam.</span>
             <Button variant="ghost" onClick={() => setConfirmLogout(false)}>
               Cancelar
             </Button>
@@ -514,33 +521,37 @@ function PushNotify({ status }: { status: SyncStatus }): React.JSX.Element {
   const refreshSync = useStore((s) => s.refreshSync)
   const run = useStore((s) => s.run)
   return (
-    <div className="flex items-start gap-3" data-testid="push-notify">
-      <div className="min-w-0 flex-1">
-        <div className="text-[13px] text-fg/90">
-          Avisar no celular quando eu estiver ausente ou quando o pedido vier do celular
-          <HelpTip label="Avisar no celular" className="ml-1.5 -translate-y-px">
-            Aprovações, perguntas e respostas prontas. Ausente = tela bloqueada ou sem uso há 5
-            minutos.
-          </HelpTip>
+    <div className="group-card">
+      <div className="settings-row flex-row! items-center gap-4" data-testid="push-notify">
+        <div className="min-w-0 flex-1">
+          <div className="text-[14px] leading-5 text-fg">
+            Avisar no celular quando eu estiver ausente ou quando o pedido vier do celular
+            <HelpTip label="Avisar no celular" className="ml-1.5 -translate-y-px">
+              Aprovações, perguntas e respostas prontas. Ausente = tela bloqueada ou sem uso há 5
+              minutos.
+            </HelpTip>
+          </div>
+          {!status.push.available && (
+            <div className="mt-1">
+              <Chip tip="Este servidor não tem notificações push configuradas.">
+                indisponível neste servidor
+              </Chip>
+            </div>
+          )}
         </div>
-        {!status.push.available && (
-          <Chip tip="Este servidor não tem notificações push configuradas.">
-            indisponível neste servidor
-          </Chip>
-        )}
-      </div>
-      <div className="pt-0.5">
-        <Switch
-          checked={status.push.enabled}
-          disabled={!status.push.available}
-          label="Avisar no celular"
-          onChange={(on) => {
-            void run(async () => {
-              await api.sync.setPushNotify(on)
-              await refreshSync()
-            })
-          }}
-        />
+        <div>
+          <Switch
+            checked={status.push.enabled}
+            disabled={!status.push.available}
+            label="Avisar no celular"
+            onChange={(on) => {
+              void run(async () => {
+                await api.sync.setPushNotify(on)
+                await refreshSync()
+              })
+            }}
+          />
+        </div>
       </div>
     </div>
   )
@@ -572,9 +583,9 @@ function Security(): React.JSX.Element {
 
 function Problem({ text }: { text: string }): React.JSX.Element {
   return (
-    <p className="flex items-start gap-2 rounded-lg border border-danger/25 bg-danger/[0.07] px-2.5 py-2 text-[12px] text-danger">
-      <CircleAlert className="mt-px size-3.5 shrink-0" />
-      {text}
+    <p className="alert alert-danger">
+      <CircleAlert />
+      <span>{text}</span>
     </p>
   )
 }
@@ -611,7 +622,8 @@ export function AccountPages(): React.JSX.Element {
         ) : ready ? (
           <AccountHome status={ready} />
         ) : (
-          <div data-testid="account-tab" className="rounded-2xl border border-border bg-bg/30 p-4">
+          // sem card em volta (CFG-46): o fluxo fica direto na folha, como as outras páginas
+          <div data-testid="account-tab">
             <AccountFlow />
           </div>
         )

@@ -19,7 +19,7 @@ test('grupos, ordem e rótulos (todas as abas, uma vez cada)', () => {
   assert.deepEqual(
     SETTINGS_NAV.map((g) => [g.label, g.items.map((i) => i.label)]),
     [
-      ['Geral', ['Novos chats', 'Personas', 'Áudio']],
+      ['Geral', ['Novos chats', 'Personas', 'Aparência', 'Áudio']],
       [
         'Agente',
         ['Aprovações', 'Memórias', 'Skills', 'Conectores', 'Pesquisa na web', 'Tempo e mapas']
@@ -30,6 +30,7 @@ test('grupos, ordem e rótulos (todas as abas, uma vez cada)', () => {
   const all = SETTINGS_NAV_ITEMS.map((i) => i.id).sort()
   assert.deepEqual(all, [
     'account',
+    'appearance',
     'approvals',
     'audio',
     'defaults',
@@ -49,7 +50,7 @@ test('grupos, ordem e rótulos (todas as abas, uma vez cada)', () => {
 
 test('busca vazia: tudo, sem "melhor"', () => {
   const r = filterSettingsNav('   ')
-  assert.equal(r.total, 11)
+  assert.equal(r.total, 12)
   assert.equal(r.best, null)
   assert.equal(r.groups.length, 3)
 })

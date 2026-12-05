@@ -29,14 +29,14 @@ import {
 } from '@shared/defaults'
 import type { CapturePrompts, CapturedEntry, ChatConfig, ContextCaptureConfig } from '@shared/types'
 import { api } from '../../lib/api'
-import { cn, formatCost, relativeTime } from '../../lib/format'
+import { formatCost, relativeTime } from '../../lib/format'
 import { useStore } from '../../store'
 import { AutoTextarea, Button, Switch } from '../ui/controls'
 import { Chip } from '../ui/Chip'
 import { ModelPicker } from '../ui/ModelPicker'
 import { C, HelpTip, Tip } from '../ui/Tooltip'
 import { PlaceholderList } from '../ui/PlaceholderList'
-import { CollapsibleSection, NumberInput, RestoreButton, ToggleRow } from './fields'
+import { CollapsibleSection, NumberInput, OptionRow, RestoreButton, ToggleRow } from './fields'
 import { SideThinkingField } from './SideThinkingField'
 import { PromptCacheToggle } from './PromptCacheToggle'
 import { SIDE_THINKING } from '@shared/sideReasoning'
@@ -96,69 +96,73 @@ export function CaptureFields({
   }
   const isOwn = (k: keyof ContextCaptureConfig): boolean => !!own && k in own
   const star = (v: string | number): string => `★ ${v}`
+  // um card agrupado: cada campo da coleta é uma linha (título à esquerda, controle à direita)
   return (
-    <div data-testid={testId} className="space-y-2.5">
-      <div className="flex items-center gap-1">
-        <div className="min-w-0 flex-1">
-          <ToggleRow
-            label="Coleta automática de contexto"
-            help={
-              <>
-                <p>
-                  Depois de cada mensagem sua, um modelo barato atualiza (em segundo plano) uma
-                  descrição curta do que você quer e permite — o juiz lê antes de decidir. Recebe só
-                  as suas mensagens e o texto das últimas falas do agente (nunca resultados de
-                  tool).
-                </p>
-                <p>
-                  Só olha o que veio depois da última mensagem já resumida (nada é reenviado);
-                  mensagens seguidas viram uma chamada só; Parar cancela o resumo em andamento. Sem
-                  itens em Smart-Approve, nenhuma chamada é feita.
-                </p>
-                {inherited && <p>Cada campo vazio/★ herda o padrão global (Aprovações).</p>}
-              </>
-            }
-            checked={c.enabled && hasModel}
-            onChange={(enabled) => set({ enabled })}
-          />
-        </div>
-        {isOwn('enabled') && (
-          <InheritBack what="ligada/desligada" onClick={() => set({ enabled: undefined })} />
-        )}
-      </div>
-      <div className="flex items-center gap-1.5">
-        <span className="w-[118px] shrink-0 text-[12px] text-fg/90">Modelo do resumo</span>
-        <ModelPicker
-          className="min-w-0 flex-1"
-          value={hasModel ? { providerId: c.providerId!, model: c.model! } : null}
-          placeholder="Nenhum"
-          // padrão desligado até escolher um modelo: escolher liga
-          onChange={(ref) => set({ providerId: ref.providerId, model: ref.model, enabled: true })}
-        />
-        {isOwn('model') ? (
-          <InheritBack
-            what="modelo"
-            onClick={() => set({ providerId: undefined, model: undefined })}
-          />
-        ) : (
-          hasModel && (
-            <Tip label="Remover modelo do resumo (desliga a coleta)">
-              <button
-                type="button"
-                aria-label="Remover modelo do resumo"
-                onClick={() => set({ providerId: null, model: null, enabled: false })}
-                className="grid size-8 shrink-0 place-items-center rounded-lg text-subtle hover:bg-hover hover:text-fg"
-              >
-                <X className="size-3.5" />
-              </button>
-            </Tip>
+    <div data-testid={testId} className="group-card">
+      <ToggleRow
+        label="Coleta automática de contexto"
+        help={
+          <>
+            <p>
+              Depois de cada mensagem sua, um modelo barato atualiza (em segundo plano) uma
+              descrição curta do que você quer e permite — o juiz lê antes de decidir. Recebe só as
+              suas mensagens e o texto das últimas falas do agente (nunca resultados de tool).
+            </p>
+            <p>
+              Só olha o que veio depois da última mensagem já resumida (nada é reenviado); mensagens
+              seguidas viram uma chamada só; Parar cancela o resumo em andamento. Sem itens em
+              Smart-Approve, nenhuma chamada é feita.
+            </p>
+            {inherited && <p>Cada campo vazio/★ herda o padrão global (Aprovações).</p>}
+          </>
+        }
+        checked={c.enabled && hasModel}
+        onChange={(enabled) => set({ enabled })}
+        aside={
+          isOwn('enabled') && (
+            <InheritBack what="ligada/desligada" onClick={() => set({ enabled: undefined })} />
           )
-        )}
-      </div>
-      <div className="flex items-center gap-2.5">
-        <span className="min-w-0 flex-1 text-[12px] text-fg/90">
-          Falas do agente antes da sua (contexto){' '}
-          <HelpTip label="Falas do agente antes da sua">
+        }
+      />
+      <OptionRow
+        label="Modelo do resumo"
+        control={
+          <>
+            <ModelPicker
+              className="w-[280px]"
+              value={hasModel ? { providerId: c.providerId!, model: c.model! } : null}
+              placeholder="Nenhum"
+              // padrão desligado até escolher um modelo: escolher liga
+              onChange={(ref) =>
+                set({ providerId: ref.providerId, model: ref.model, enabled: true })
+              }
+            />
+            {isOwn('model') ? (
+              <InheritBack
+                what="modelo"
+                onClick={() => set({ providerId: undefined, model: undefined })}
+              />
+            ) : (
+              hasModel && (
+                <Tip label="Remover modelo do resumo (desliga a coleta)">
+                  <button
+                    type="button"
+                    aria-label="Remover modelo do resumo"
+                    onClick={() => set({ providerId: null, model: null, enabled: false })}
+                    className="grid size-7 shrink-0 place-items-center rounded-lg text-subtle hover:bg-hover hover:text-fg"
+                  >
+                    <X className="size-4 stroke-[1.75]" />
+                  </button>
+                </Tip>
+              )
+            )}
+          </>
+        }
+      />
+      <OptionRow
+        label="Falas do agente antes da sua (contexto)"
+        help={
+          <>
             <p>
               Quantas respostas do agente (só o texto, nunca resultados de tool) antes da sua
               mensagem nova o resumo lê, de 1 a {L.maxLookback}. O texto delas vai até{' '}
@@ -166,49 +170,58 @@ export function CaptureFields({
               {L.agentPerMessage.toLocaleString('pt-BR')} por fala, a mais recente primeiro).
             </p>
             {inherited && <p>Vazio (★) herda o padrão global.</p>}
-          </HelpTip>
-        </span>
-        <NumberInput
-          value={inherited ? own?.lookback : c.lookback}
-          disabled={false}
-          step={1}
-          min={1}
-          max={L.maxLookback}
-          int
-          label="Falas do agente lidas pelo resumo"
-          placeholder={inherited ? star(inherited.lookback) : undefined}
-          onCommit={(v) => v >= 1 && v <= L.maxLookback && set({ lookback: v })}
-          onClear={inherited ? () => set({ lookback: undefined }) : undefined}
-        />
-      </div>
-      <div className="flex items-center gap-2.5">
-        <span className="min-w-0 flex-1 text-[12px] text-fg/90">
-          Máx. de tokens da resposta{' '}
-          <HelpTip label="Máx. de tokens da resposta">
-            <p>
-              É o único limite da descrição capturada: num REWRITE o resumidor devolve a descrição
-              inteira, então ela precisa caber nesse número de tokens. O prompt recebe esse valor (
-              <C>{'{{max_tokens}}'}</C>). Resposta cortada por ele não é gravada (aparece como
-              falha) — aumente o valor ou encurte a descrição.
-            </p>
-          </HelpTip>{' '}
-          {!inherited && <span className="text-faint">(vazio = {L.defaultMaxTokens})</span>}
-        </span>
-        <NumberInput
-          value={(inherited ? own?.maxTokens : c.maxTokens) ?? undefined}
-          disabled={false}
-          step={50}
-          min={L.minMaxTokens}
-          int
-          label="Máximo de tokens do resumo"
-          placeholder={
-            inherited ? star(inherited.maxTokens ?? L.defaultMaxTokens) : String(L.defaultMaxTokens)
-          }
-          onCommit={(v) => v >= L.minMaxTokens && set({ maxTokens: v })}
-          // vazio: no global = o padrão (400); no chat/persona = herda o global
-          onClear={() => set({ maxTokens: inherited ? undefined : null })}
-        />
-      </div>
+          </>
+        }
+        helpLabel="Falas do agente antes da sua"
+        control={
+          <NumberInput
+            value={inherited ? own?.lookback : c.lookback}
+            disabled={false}
+            step={1}
+            min={1}
+            max={L.maxLookback}
+            int
+            label="Falas do agente lidas pelo resumo"
+            placeholder={inherited ? star(inherited.lookback) : undefined}
+            onCommit={(v) => v >= 1 && v <= L.maxLookback && set({ lookback: v })}
+            onClear={inherited ? () => set({ lookback: undefined }) : undefined}
+          />
+        }
+      />
+      <OptionRow
+        label="Máx. de tokens da resposta"
+        help={
+          <p>
+            É o único limite da descrição capturada: num REWRITE o resumidor devolve a descrição
+            inteira, então ela precisa caber nesse número de tokens. O prompt recebe esse valor (
+            <C>{'{{max_tokens}}'}</C>). Resposta cortada por ele não é gravada (aparece como falha)
+            — aumente o valor ou encurte a descrição.
+          </p>
+        }
+        info={
+          !inherited && (
+            <span className="text-[13px] text-subtle">(vazio = {L.defaultMaxTokens})</span>
+          )
+        }
+        control={
+          <NumberInput
+            value={(inherited ? own?.maxTokens : c.maxTokens) ?? undefined}
+            disabled={false}
+            step={50}
+            min={L.minMaxTokens}
+            int
+            label="Máximo de tokens do resumo"
+            placeholder={
+              inherited
+                ? star(inherited.maxTokens ?? L.defaultMaxTokens)
+                : String(L.defaultMaxTokens)
+            }
+            onCommit={(v) => v >= L.minMaxTokens && set({ maxTokens: v })}
+            // vazio: no global = o padrão (400); no chat/persona = herda o global
+            onClear={() => set({ maxTokens: inherited ? undefined : null })}
+          />
+        }
+      />
       <SideThinkingField
         providerId={c.providerId}
         model={c.model}
@@ -220,15 +233,14 @@ export function CaptureFields({
         call="do resumo"
         testId={testId ? `${testId}-thinking` : 'capture-thinking'}
       />
-      <div data-testid={testId ? `${testId}-cache` : 'capture-cache'}>
-        <PromptCacheToggle
-          providerId={c.providerId}
-          model={c.model}
-          checked={c.cache !== false}
-          onChange={(on) => set({ cache: on ? undefined : false })}
-          what="capture"
-        />
-      </div>
+      <PromptCacheToggle
+        testId={testId ? `${testId}-cache` : 'capture-cache'}
+        providerId={c.providerId}
+        model={c.model}
+        checked={c.cache !== false}
+        onChange={(on) => set({ cache: on ? undefined : false })}
+        what="capture"
+      />
     </div>
   )
 }
@@ -269,10 +281,7 @@ function IssueLine({ issue }: { issue: CapturePromptIssue }): React.JSX.Element 
   return (
     <p
       data-testid={`capture-${issue.field}-${issue.level}`}
-      className={cn(
-        'mt-1 flex items-start gap-1.5 text-[11px] leading-snug',
-        issue.level === 'error' ? 'text-warning' : 'text-warning/80'
-      )}
+      className="mt-1.5 flex items-start gap-1.5 text-[12px] leading-snug text-warning"
     >
       <AlertTriangle className="mt-px size-3.5 shrink-0" />
       <span>{issue.message}</span>
@@ -333,14 +342,14 @@ export function CapturePromptsFields({
     onChange(next)
   }
   return (
-    <div data-testid={testId} className="animate-fade-in space-y-2.5">
+    <div data-testid={testId} className="animate-fade-in space-y-4">
       {PROMPT_FIELDS.map((f) => {
         const text = drafts[f.key] ?? local[f.key] ?? f.def
         const custom = toValue(f, text) != null
         return (
           <div key={f.key}>
-            <div className="mb-0.5 flex items-center gap-2">
-              <span className="min-w-0 text-[10.5px] text-faint">
+            <div className="mb-1.5 flex min-h-7 items-center gap-2">
+              <span className="min-w-0 text-[13px] leading-[18px] font-medium text-muted">
                 {f.title} (<C>{f.role}</C>)
               </span>
               {custom && (
@@ -365,7 +374,7 @@ export function CapturePromptsFields({
               }
               minRows={4}
               maxRows={16}
-              className="field font-mono text-[11px] leading-relaxed"
+              className="field font-mono text-[12.5px] leading-relaxed"
             />
             {issues
               .filter((i) => i.field === f.key)
@@ -412,10 +421,12 @@ export function SmartContextSection({
   const inUse = smartInUse(cfg, globalModes)
   const active = captureActive(cfg, globalModes, defaults)
   return (
-    <div className="space-y-3" data-testid="smart-context">
+    <div className="space-y-6" data-testid="smart-context">
       <div>
-        <div className="mb-1 flex items-center gap-2">
-          <span className="text-[12.5px] font-medium text-fg/90">Descrição do ambiente</span>
+        <div className="mb-2 flex min-h-7 items-center gap-2 px-0.5">
+          <h4 className="text-[15px] leading-[22px] font-semibold text-fg">
+            Descrição do ambiente
+          </h4>
           <HelpTip label="Descrição do ambiente">
             Vai para o juiz no começo da mensagem (<C>{'{{environment}}'}</C>): quais máquinas são
             quais, o que pode ser feito onde.
@@ -423,11 +434,11 @@ export function SmartContextSection({
           <button
             type="button"
             onClick={() => setSettingsOpen(true, 'approvals')}
-            className="ml-auto text-[11px] text-accent-strong hover:underline"
+            className="ml-auto text-[13px] text-accent-strong hover:underline"
           >
             Global
           </button>
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-subtle">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-subtle">
             <Switch
               size="sm"
               testId="env-use-global"
@@ -446,12 +457,12 @@ export function SmartContextSection({
             onChange={(e) => set({ environment: e.target.value })}
             minRows={2}
             maxRows={10}
-            className="field text-[12px] leading-relaxed"
+            className="field text-[13px] leading-relaxed"
           />
         ) : (
           <p
             data-testid="env-global-text"
-            className="rounded-lg border border-border bg-bg/40 px-2.5 py-1.5 text-[12px] whitespace-pre-wrap text-muted"
+            className="card px-3 py-2.5 text-[13px] whitespace-pre-wrap text-muted"
           >
             {effectiveEnvironment(sa, defaults) || (
               <span className="text-faint">(vazia — defina em Configurações → Aprovações)</span>
@@ -460,9 +471,9 @@ export function SmartContextSection({
         )}
       </div>
 
-      <div className="border-t border-border/60 pt-2.5">
-        <div className="mb-1.5 flex items-center gap-2">
-          <span className="text-[12.5px] font-medium text-fg/90">Coleta de contexto</span>
+      <div>
+        <div className="mb-2 flex min-h-7 items-center gap-2 px-0.5">
+          <h4 className="text-[15px] leading-[22px] font-semibold text-fg">Coleta de contexto</h4>
           {/* estado da coleta neste chat: chip ao lado do título (o porquê no tooltip) */}
           <Chip
             testId="capture-status"
@@ -479,14 +490,16 @@ export function SmartContextSection({
             {active ? 'ativa' : 'inativa'}
           </Chip>
           {ownCapture && (
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="ghost"
               data-testid="capture-use-global"
               onClick={() => set({ capture: null })}
-              className="ml-auto inline-flex items-center gap-1 text-[11px] text-subtle hover:text-fg"
+              icon={<RotateCcw className="size-3.5" />}
+              className="ml-auto"
             >
-              <RotateCcw className="size-3" /> tudo do global
-            </button>
+              tudo do global
+            </Button>
           )}
         </div>
         {/* cada campo herda o global sozinho (★); mudar um só sobrescreve aquele */}
@@ -509,8 +522,8 @@ export function SmartContextSection({
         }
         warning={capturePromptsWarning(prompts)}
       >
-        <div data-testid="chat-capture-prompts" className="space-y-2">
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-subtle">
+        <div data-testid="chat-capture-prompts" className="space-y-3">
+          <label className="inline-flex cursor-pointer items-center gap-2 text-[13px] text-subtle">
             <Switch
               size="sm"
               testId="capture-prompts-use-global"
@@ -527,7 +540,7 @@ export function SmartContextSection({
               testId="chat-capture-prompts-fields"
             />
           ) : (
-            <p className="text-[11.5px] text-muted">
+            <p className="text-[13px] text-muted">
               Global ({capturePromptsSummary(prompts)}) — edite em{' '}
               <button
                 type="button"
@@ -563,7 +576,7 @@ function CapturedContextPanel({
   const sub = subId && sessions[subId]?.depth ? sessions[subId] : null
   const st = cfg.capturedContext
   return (
-    <div className="space-y-2.5 border-t border-border/60 pt-2.5">
+    <div className="space-y-4">
       <CapturedEntryEditor
         chatId={chatId}
         sessionId={null}
@@ -620,19 +633,21 @@ function CapturedEntryEditor({
   ].filter(Boolean)
   return (
     <div data-testid={sessionId ? 'captured-context-sub' : 'captured-context'}>
-      <div className="mb-1 flex items-center gap-2">
-        <span className="text-[12px] font-medium text-fg/90">{title}</span>
+      <div className="mb-1.5 flex min-h-7 items-center gap-2">
+        <span className="text-[13px] leading-[18px] font-medium text-muted">{title}</span>
         {entry?.prev && (
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="ghost"
             data-testid="captured-undo"
             onClick={() =>
               void run(() => api.agent.undoCapturedContext(chatId, sessionId), 'Falha ao desfazer')
             }
-            className="ml-auto inline-flex items-center gap-1 text-[11px] text-subtle hover:text-fg"
+            icon={<RotateCcw className="size-3.5" />}
+            className="ml-auto"
           >
-            <RotateCcw className="size-3" /> Desfazer última mudança
-          </button>
+            Desfazer última mudança
+          </Button>
         )}
       </div>
       <AutoTextarea
@@ -644,12 +659,12 @@ function CapturedEntryEditor({
         onChange={(e) => setDraft(e.target.value)}
         minRows={2}
         maxRows={12}
-        className="field font-mono text-[11.5px] leading-relaxed"
+        className="field font-mono text-[12.5px] leading-relaxed"
       />
-      <div className="mt-1 flex items-center gap-2">
+      <div className="mt-1.5 flex min-h-7 items-center gap-2">
         <span
           data-testid="captured-meta"
-          className="min-w-0 flex-1 truncate text-[10.5px] text-faint"
+          className="min-w-0 flex-1 truncate text-[12px] text-subtle"
         >
           {meta.join(' · ') || 'Nada capturado ainda.'}
         </span>

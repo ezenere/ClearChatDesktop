@@ -13,7 +13,8 @@ export function PromptCacheToggle({
   model,
   checked,
   onChange,
-  what
+  what,
+  testId
 }: {
   providerId: string | null | undefined
   model: string | null | undefined
@@ -21,11 +22,14 @@ export function PromptCacheToggle({
   onChange: (v: boolean) => void
   /** O que fica no prefixo cacheado (texto da ajuda). */
   what: 'judge' | 'capture'
+  /** data-testid da linha. */
+  testId?: string
 }): React.JSX.Element {
   const provider = useStore((s) => s.providers.find((p) => p.id === providerId))
   const auto = !!provider && !!model && !sideCacheable(providerKind(provider), model)
   return (
     <ToggleRow
+      testId={testId}
       label="Cache do prompt"
       checked={checked}
       onChange={onChange}

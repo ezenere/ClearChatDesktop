@@ -32,11 +32,10 @@ import {
 import { useToolSearchMode } from '../../lib/useToolSearchMode'
 import { useStore } from '../../store'
 import type { CfgProps } from '../panel/editors'
-import { CollapsibleSection, ToggleRow } from '../panel/fields'
-import { InheritMark } from '../panel/inherit'
+import { CollapsibleSection, OptionRow, ToggleRow } from '../panel/fields'
 import { ToolFullChip } from '../panel/ToolFullChip'
 import { Chip } from '../ui/Chip'
-import { Switch } from '../ui/controls'
+import { Button, IconButton, Switch } from '../ui/controls'
 import { ApiInfo, C, Tip } from '../ui/Tooltip'
 
 const unit = (id: string): string => `mcpServers.${id}`
@@ -84,18 +83,22 @@ export function McpSection({
         {part !== 'details' && (
           <>
             {list.length === 0 ? (
-              <div className="flex items-center gap-2 text-[12px] text-subtle">
-                Nenhum conector cadastrado.
-                <button
-                  type="button"
-                  onClick={() => openMcp()}
-                  className="ml-auto inline-flex items-center gap-0.5 text-[11.5px] text-accent-strong hover:underline"
-                >
-                  Adicionar <ArrowUpRight className="size-3" />
-                </button>
+              <div className="group-card">
+                <div className="settings-row flex-row! items-center gap-2 text-[13px] text-subtle">
+                  Nenhum conector cadastrado.
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto flex-row-reverse"
+                    icon={<ArrowUpRight className="size-3.5" />}
+                    onClick={() => openMcp()}
+                  >
+                    Adicionar
+                  </Button>
+                </div>
               </div>
             ) : (
-              <div className="-mx-1.5 space-y-px">
+              <div className="group-card">
                 {list.map((v) => (
                   <ServerRow
                     key={v.server.id}
@@ -108,24 +111,26 @@ export function McpSection({
               </div>
             )}
             {list.length > 0 && (
-              <div className="flex items-center text-[11.5px] text-subtle">
+              <div className="flex min-h-7 items-center px-0.5 text-[13px] text-subtle">
                 <span>
                   {anyOn ? (
                     <>
-                      <span className="text-fg/85 tabular-nums">{entries.length}</span>{' '}
+                      <span className="text-fg tabular-nums">{entries.length}</span>{' '}
                       {entries.length === 1 ? 'tool vai' : 'tools vão'} {where}
                     </>
                   ) : (
                     `Nenhum conector ligado ${where}`
                   )}
                 </span>
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="-mr-2 ml-auto flex-row-reverse"
+                  icon={<ArrowUpRight className="size-3.5" />}
                   onClick={() => openMcp()}
-                  className="ml-auto inline-flex shrink-0 items-center gap-0.5 text-accent-strong hover:underline"
                 >
-                  Conectores <ArrowUpRight className="size-3" />
-                </button>
+                  Conectores
+                </Button>
               </div>
             )}
           </>
@@ -153,7 +158,7 @@ export function McpSection({
                   entries={entries}
                 />
               ))}
-            <div data-section="mcp-subagentes" className={cn(!anyOn && 'opacity-55')}>
+            <div data-section="mcp-subagentes" className="pt-3">
               <ToggleRow
                 label="Conectores nos subagentes"
                 help="Subagentes recebem as mesmas tools dos conectores ligados (com a mesma aprovação)."
@@ -186,68 +191,65 @@ function ServerRow({
   const off = new Set(choice.off ?? [])
   const active = s.tools?.tools.filter((t) => !off.has(t.name)).length ?? 0
   const label = mcpLabel(s)
+  // linha do card agrupado: plug + nome 14 + id 12 `subtle` à esquerda; estado, abrir e o switch à
+  // direita (desligado/indisponível = título `subtle`, sem opacidade)
   return (
-    <div
-      data-testid="mcp-choice"
-      data-server={s.name}
-      data-on={choice.on || undefined}
-      className="flex h-8 items-center gap-2.5 rounded-lg px-1.5 hover:bg-hover/50"
-    >
-      <Switch
-        size="sm"
-        checked={choice.on}
-        label={`Conector ${label}`}
-        onChange={(on) => onChange({ ...choice, on })}
-      />
-      <Plug
-        className={cn(
-          'size-3.5 shrink-0',
-          choice.on && !reason ? 'text-accent-strong' : 'text-faint'
-        )}
-      />
-      <span
-        className={cn(
-          'min-w-0 flex-1 truncate text-[12.5px]',
-          reason ? 'text-subtle/80' : choice.on ? 'text-fg/90' : 'text-subtle'
-        )}
-      >
-        {label}
-      </span>
-      <InheritMark units={[unit(s.id)]} />
-      {reason ? (
-        <Chip
-          testId="mcp-reason"
-          tone="warning"
-          tip={
-            reason === 'precisa entrar'
-              ? 'Entre em Configurações → Conectores (o login fica neste aparelho).'
-              : 'Ative em Configurações → Conectores — sem isso as tools dele não vão daqui.'
-          }
-        >
-          {reason}
-        </Chip>
-      ) : (
-        choice.on &&
-        total > 0 && (
-          <Chip tip="Tools que vão (desligue algumas em “Ajustes dos conectores”)">
-            {active}/{total}
-          </Chip>
-        )
-      )}
-      {!reason && (
-        <span className="max-w-[30%] truncate font-mono text-[10.5px] text-faint">{s.name}</span>
-      )}
-      <Tip label="Abrir em Configurações → Conectores">
-        <button
-          type="button"
-          onClick={onOpen}
-          className="shrink-0 rounded p-0.5 text-faint hover:bg-hover hover:text-fg"
-          aria-label={`Abrir o conector ${label} nas Configurações`}
-        >
-          <ArrowUpRight className="size-3.5" />
-        </button>
-      </Tip>
-    </div>
+    <OptionRow
+      testId="mcp-choice"
+      data={{ server: s.name, on: choice.on ? 'true' : undefined }}
+      className="min-h-[44px]! py-[6px]!"
+      muted={!!reason || !choice.on}
+      label={
+        <>
+          <Plug
+            aria-hidden
+            className={cn(
+              'mr-2 inline size-4 -translate-y-px stroke-[1.75]',
+              choice.on && !reason ? 'text-accent-strong' : 'text-faint'
+            )}
+          />
+          {label}
+          {!reason && <span className="ml-2 font-mono text-[12px] text-subtle">{s.name}</span>}
+        </>
+      }
+      inherit={[unit(s.id)]}
+      control={
+        <>
+          {reason ? (
+            <Chip
+              testId="mcp-reason"
+              tone="warning"
+              tip={
+                reason === 'precisa entrar'
+                  ? 'Entre em Configurações → Conectores (o login fica neste aparelho).'
+                  : 'Ative em Configurações → Conectores — sem isso as tools dele não vão daqui.'
+              }
+            >
+              {reason}
+            </Chip>
+          ) : (
+            choice.on &&
+            total > 0 && (
+              <Chip tip="Tools que vão (desligue algumas em “Ajustes dos conectores”)">
+                {active}/{total}
+              </Chip>
+            )
+          )}
+          <IconButton
+            size="xs"
+            label={`Abrir o conector ${label} nas Configurações`}
+            onClick={onOpen}
+          >
+            <ArrowUpRight />
+          </IconButton>
+          <Switch
+            checked={choice.on}
+            label={`Conector ${label}`}
+            onChange={(on) => onChange({ ...choice, on })}
+          />
+        </>
+      }
+    />
   )
 }
 
@@ -276,94 +278,100 @@ function ServerDetails({
     ? mcpInstructionsBlock([s], { [s.id]: { on: true, instructions: true } })
     : null
   return (
-    <div
-      data-testid="mcp-details-server"
-      data-server={s.name}
-      className={cn('space-y-1.5', !choice.on && 'opacity-55')}
-    >
-      <div className="flex items-center gap-1.5 border-b border-border/50 pb-1 text-[11px] text-subtle">
-        <Plug className="size-3 shrink-0" />
-        <span className="truncate">{mcpLabel(s)}</span>
-        <span className="ml-auto tabular-nums text-faint">
+    // um grupo por servidor: título (sem linha) + um card agrupado com uma linha por tool e, no fim,
+    // a linha "Instruções do servidor"
+    <div data-testid="mcp-details-server" data-server={s.name} className="[&+&]:pt-3">
+      <div className="mb-2 flex items-center gap-1.5 px-0.5">
+        <h4 className="truncate text-[15px] leading-[22px] font-semibold text-fg">{mcpLabel(s)}</h4>
+        {!choice.on && <Chip>desligado</Chip>}
+        <span className="ml-auto text-[13px] text-faint tabular-nums">
           {tools.filter((t) => !off.has(t.name)).length}/{tools.length}
         </span>
       </div>
-      {tools.length > 0 && (
-        <div data-testid="mcp-tool-checklist" className="-mx-1.5 space-y-px">
-          {tools.map((t) => {
-            const on = !off.has(t.name)
-            const title = mcpToolTitle(t)
-            const wire = entries.find((e) => e.serverId === s.id && e.tool.name === t.name)?.wire
-            const hints = mcpHintChips(t).map((h) => h.label)
-            return (
-              <div
-                key={t.name}
-                data-tool={t.name}
-                className="flex min-h-7 items-center gap-2.5 rounded-lg px-1.5 hover:bg-hover/50"
-              >
-                <Switch
-                  size="sm"
-                  checked={on}
-                  label={`Tool ${t.name} (${mcpLabel(s)})`}
-                  onChange={(v) => onChange(withMcpTool(choice, t.name, v))}
-                />
-                <Tip
+      <div className="group-card">
+        {tools.length > 0 && (
+          <div data-testid="mcp-tool-checklist">
+            {tools.map((t) => {
+              const on = !off.has(t.name)
+              const title = mcpToolTitle(t)
+              const wire = entries.find((e) => e.serverId === s.id && e.tool.name === t.name)?.wire
+              const hints = mcpHintChips(t).map((h) => h.label)
+              return (
+                <OptionRow
+                  key={t.name}
+                  data={{ tool: t.name }}
+                  className="min-h-[40px]! py-[6px]!"
                   label={
-                    <span className="block max-w-[300px] leading-snug">
-                      <span className="block font-mono text-[11px]">{t.name}</span>
-                      {t.description && (
-                        <span className="mt-0.5 block text-subtle">{t.description}</span>
-                      )}
-                      {hints.length > 0 && (
-                        <span className="mt-0.5 block text-subtle">
-                          {hints.join(' · ')} (declarado pelo servidor)
+                    <Tip
+                      label={
+                        <span className="block max-w-[300px] leading-snug">
+                          <span className="block font-mono text-[12px]">{t.name}</span>
+                          {t.description && (
+                            <span className="mt-0.5 block text-subtle">{t.description}</span>
+                          )}
+                          {hints.length > 0 && (
+                            <span className="mt-0.5 block text-subtle">
+                              {hints.join(' · ')} (declarado pelo servidor)
+                            </span>
+                          )}
                         </span>
-                      )}
-                    </span>
+                      }
+                    >
+                      <span
+                        tabIndex={0}
+                        className={cn(
+                          'outline-none',
+                          title === t.name && 'font-mono text-[13px]',
+                          on && choice.on ? 'text-fg' : 'text-subtle'
+                        )}
+                      >
+                        {title}
+                      </span>
+                    </Tip>
                   }
-                >
-                  <span
-                    tabIndex={0}
-                    className={cn(
-                      'min-w-0 flex-1 truncate text-[12px] outline-none',
-                      title === t.name && 'font-mono text-[11.5px]',
-                      on ? 'text-fg/85' : 'text-subtle'
-                    )}
-                  >
-                    {title}
-                  </span>
-                </Tip>
-                {compact && on && choice.on && wire && (
-                  <ToolFullChip name={wire} cfg={cfg} patch={patch} mode={mode} />
-                )}
-              </div>
-            )
-          })}
-        </div>
-      )}
-      {block && (
-        <ToggleRow
-          label="Instruções do servidor"
-          help={
-            'Desligado (padrão): o texto que o servidor manda para orientar o modelo não vai.\nLigado: vai no fim do system prompt, como está no (</>).'
-          }
-          checked={!!choice.instructions}
-          onChange={(instructions) => onChange({ ...choice, instructions })}
-          info={
-            <ApiInfo
-              title={`Instruções de ${mcpLabel(s)}`}
-              code={block}
-              codeLabel="Texto exato (anexado ao fim do system prompt, separado por \n\n):"
-              side="left"
-            >
-              <p>
-                Declaradas pelo servidor (não confiáveis). Só vão com o conector e esta opção
-                ligados.
-              </p>
-            </ApiInfo>
-          }
-        />
-      )}
+                  control={
+                    <>
+                      {compact && on && choice.on && wire && (
+                        <ToolFullChip name={wire} cfg={cfg} patch={patch} mode={mode} />
+                      )}
+                      <Switch
+                        checked={on}
+                        label={`Tool ${t.name} (${mcpLabel(s)})`}
+                        onChange={(v) => onChange(withMcpTool(choice, t.name, v))}
+                      />
+                    </>
+                  }
+                />
+              )
+            })}
+          </div>
+        )}
+        {/* divisor recuado (16 px) entre a lista de tools e a linha das instruções */}
+        {block && tools.length > 0 && <div aria-hidden className="mx-4 h-px bg-border" />}
+        {block && (
+          <ToggleRow
+            label="Instruções do servidor"
+            help={
+              'Desligado (padrão): o texto que o servidor manda para orientar o modelo não vai.\nLigado: vai no fim do system prompt, como está no (</>).'
+            }
+            checked={!!choice.instructions}
+            onChange={(instructions) => onChange({ ...choice, instructions })}
+            info={
+              <ApiInfo
+                title={`Instruções de ${mcpLabel(s)}`}
+                code={block}
+                codeLabel="Texto exato (anexado ao fim do system prompt, separado por \n\n):"
+                side="left"
+              >
+                <p>
+                  Declaradas pelo servidor (não confiáveis). Só vão com o conector e esta opção
+                  ligados.
+                </p>
+              </ApiInfo>
+            }
+          />
+        )}
+      </div>
     </div>
   )
 }
@@ -442,10 +450,10 @@ function McpSendInfo({
           <p>Subagentes: {cfg.mcpSubagents ? 'recebem as mesmas tools' : 'não recebem'}.</p>
           {instructions ? (
             <div>
-              <div className="mb-1 text-[11px] text-subtle">
+              <div className="mb-1.5 text-[13px] text-subtle">
                 Instruções dos servidores (fim do system prompt):
               </div>
-              <pre className="max-h-48 overflow-auto rounded-lg border border-border bg-bg/80 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/90">
+              <pre className="max-h-48 overflow-auto rounded-lg bg-control p-2.5 font-mono text-[12.5px] leading-relaxed whitespace-pre-wrap text-fg">
                 {instructions}
               </pre>
             </div>

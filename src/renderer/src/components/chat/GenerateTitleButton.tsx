@@ -30,11 +30,11 @@ export function GenerateTitleButton({ chat }: { chat: Chat }): React.JSX.Element
           void generateTitle(chat.id).finally(() => setBusy(false))
         }}
         className={cn(
-          'no-drag grid size-6 shrink-0 place-items-center rounded-md text-faint transition-opacity hover:bg-hover hover:text-fg focus-visible:opacity-100',
+          'no-drag grid size-7 shrink-0 place-items-center rounded-lg text-subtle hover:bg-hover hover:text-fg focus-visible:opacity-100',
           busy ? 'opacity-100' : 'opacity-0 group-hover/title:opacity-100'
         )}
       >
-        {busy ? <Spinner className="size-3" /> : <WandSparkles className="size-3.5" />}
+        {busy ? <Spinner className="size-4" /> : <WandSparkles className="size-4 stroke-[1.75]" />}
       </button>
     </Tip>
   )

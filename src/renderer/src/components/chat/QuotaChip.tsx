@@ -32,7 +32,7 @@ function QuotaDetails({ info, hint }: { info: EngineQuotaInfo; hint?: string }):
           : ''
       : ''
   return (
-    <div className="max-w-[300px] space-y-1 py-0.5 text-[11.5px] leading-relaxed">
+    <div className="max-w-[300px] space-y-1 py-0.5 text-[12px] leading-relaxed">
       <div className="font-medium text-fg">Cota da assinatura ({info.name})</div>
       {info.quota.windows.map((w) => (
         <div key={w.id} className={TEXT_CLASS[quotaLevel(w.usedPercent)]}>
@@ -76,7 +76,7 @@ export function QuotaChip({ providerId }: { providerId: string | null }): React.
           refreshEngineQuota(info.engine)
         }}
         className={cn(
-          'no-drag flex h-7 shrink-0 items-center justify-center rounded-lg px-1 transition-colors hover:bg-hover',
+          'no-drag flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full px-1 hover:bg-hover',
           TEXT_CLASS[quotaLevel(worst)]
         )}
       >

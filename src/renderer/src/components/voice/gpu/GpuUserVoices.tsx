@@ -98,13 +98,10 @@ export function GpuUserVoices({
   }
 
   return (
-    <div
-      ref={root}
-      className="rounded-xl border border-border bg-elevated/40 px-3.5 py-3"
-      data-testid="gpu-user-voices"
-    >
+    // bloco = card agrupado (linha de cabeçalho + o formulário/lista dentro, sem 2ª moldura)
+    <div ref={root} className="group-card settings-row" data-testid="gpu-user-voices">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[13px] font-medium text-fg/90">Minhas vozes</span>
+        <span className="text-[14px] leading-5 text-fg">Minhas vozes</span>
         <HelpTip label="Minhas vozes" wide>
           <p>
             Clone uma voz para os motores que clonam (OmniVoice, XTTS-v2, Qwen3-TTS): 6–10 s de fala
@@ -138,7 +135,7 @@ export function GpuUserVoices({
           {voices.map((v) => (
             <li
               key={v.id}
-              className="flex items-center gap-2 rounded-md border border-border/60 px-2 py-1 text-[12px]"
+              className="flex items-center gap-2 rounded-md bg-hover px-2 py-1 text-[12px]"
               data-testid={`gpu-user-voice-${v.id}`}
             >
               <span className="min-w-0 flex-1 truncate">{v.label}</span>
@@ -156,7 +153,7 @@ export function GpuUserVoices({
         </ul>
       ) : (
         !adding && (
-          <p className="mt-1 text-[11.5px] text-subtle">
+          <p className="mt-1 text-[12px] text-subtle">
             Nenhuma voz sua ainda — grave ou envie 6–10 s de fala para clonar.
           </p>
         )
@@ -355,12 +352,9 @@ function CloneForm({
   const meter = rec ? Math.min(1, Math.sqrt(rec.level) * 2.2) : 0
 
   return (
-    <div
-      className="mt-2 space-y-3 rounded-lg border border-border/70 px-2.5 py-2.5"
-      data-testid="gpu-clone-form"
-    >
+    <div className="mt-3 space-y-3 border-t border-border pt-3" data-testid="gpu-clone-form">
       <div className="flex items-center gap-2">
-        <span className="text-[12px] font-medium text-fg/90">Nova voz</span>
+        <span className="text-[13px] leading-[18px] font-medium text-muted">Nova voz</span>
         <IconButton size="xs" label="Fechar nova voz" className="ml-auto" onClick={onClose}>
           <X />
         </IconButton>
@@ -373,7 +367,7 @@ function CloneForm({
           Texto sugerido para ler
         </Label>
         <p
-          className="rounded-md bg-white/[0.03] px-2 py-1.5 text-[12px] leading-relaxed text-fg/85"
+          className="rounded-lg bg-hover px-3 py-2 text-[13px] leading-relaxed text-fg"
           data-testid="gpu-clone-suggested"
         >
           {CLONE_SUGGESTED_TEXT}
@@ -403,7 +397,7 @@ function CloneForm({
             {sample?.source === 'record' ? 'Gravar de novo' : 'Gravar'}
           </Button>
         )}
-        <span className="text-[11.5px] text-faint">ou</span>
+        <span className="text-[12px] text-faint">ou</span>
         <Button
           size="sm"
           variant="secondary"
@@ -427,17 +421,17 @@ function CloneForm({
             e.target.value = ''
           }}
         />
-        <span className="text-[10.5px] text-subtle">wav, mp3, ogg ou webm</span>
+        <span className="text-[12px] text-subtle">wav, mp3, ogg ou webm</span>
       </div>
 
       {rec && (
         <div className="flex items-center gap-2" data-testid="gpu-clone-recording" role="status">
           <span className="size-2 animate-pulse rounded-full bg-danger" aria-hidden />
-          <span className="text-[11.5px] text-fg/85 tabular-nums" data-testid="gpu-clone-countdown">
+          <span className="text-[13px] text-muted tabular-nums" data-testid="gpu-clone-countdown">
             Gravando… {rec.elapsed.toFixed(1).replace('.', ',')} s · faltam {remaining} s
           </span>
           <div
-            className="h-1.5 w-40 overflow-hidden rounded-full bg-elevated"
+            className="h-1.5 w-40 overflow-hidden rounded-full bg-hover"
             role="meter"
             aria-label="Nível do microfone"
             aria-valuemin={0}
@@ -455,7 +449,7 @@ function CloneForm({
           </div>
         </div>
       )}
-      {notice && <p className="text-[11.5px] text-warning">{notice}</p>}
+      {notice && <p className="text-[12px] text-warning">{notice}</p>}
 
       {sample && !rec && (
         <div className="flex flex-wrap items-center gap-2" data-testid="gpu-clone-sample">
@@ -475,7 +469,7 @@ function CloneForm({
           >
             {playing ? 'Parar' : 'Ouvir amostra'}
           </Button>
-          <span className="text-[11.5px] text-subtle tabular-nums" data-testid="gpu-clone-duration">
+          <span className="text-[12px] text-subtle tabular-nums" data-testid="gpu-clone-duration">
             {sample.source === 'upload' ? `${sample.fileName} · ` : 'gravação · '}
             {sample.seconds.toFixed(1).replace('.', ',')} s
           </span>
@@ -526,7 +520,7 @@ function CloneForm({
                     data-testid="gpu-clone-transcribe"
                     disabled={!sample || !!busy}
                     onClick={transcribe}
-                    className="text-accent-strong underline-offset-2 hover:underline disabled:opacity-40"
+                    className="text-accent-strong underline-offset-2 hover:underline disabled:opacity-[.42]"
                   >
                     {busy === 'transcribe' ? 'transcrevendo…' : 'transcrever automaticamente'}
                   </button>
@@ -571,7 +565,7 @@ function CloneForm({
         <Button size="sm" variant="ghost" onClick={onClose}>
           Cancelar
         </Button>
-        {!sample && <span className="text-[11.5px] text-subtle">grave ou envie uma amostra</span>}
+        {!sample && <span className="text-[12px] text-subtle">grave ou envie uma amostra</span>}
       </div>
     </div>
   )

@@ -30,7 +30,7 @@ export function ModelLabel({
           <span
             className={cn(
               'max-w-[45%] shrink-0 truncate',
-              name === undefined ? 'text-warning/80' : 'text-subtle'
+              name === undefined ? 'text-warning' : 'text-subtle'
             )}
           >
             {name ?? 'provedor removido'}

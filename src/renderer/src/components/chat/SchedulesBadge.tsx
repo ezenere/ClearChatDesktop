@@ -15,6 +15,7 @@ import {
 } from '@shared/schedule'
 import { cn } from '../../lib/format'
 import { selectSchedules, useStore } from '../../store'
+import { Button } from '../ui/controls'
 import { Popover } from '../ui/layers'
 import { Tip } from '../ui/Tooltip'
 import { barAttrs, useBarLevel } from '../../lib/useBarCollapse'
@@ -42,15 +43,15 @@ function What({ s }: { s: ScheduleInfo }): React.JSX.Element {
     <div className="mt-1 space-y-0.5 pl-3.5">
       {s.tool && (
         <Tip label={`${s.tool.name} ${JSON.stringify(s.tool.args, null, 2)}`}>
-          <p className="flex min-w-0 items-center gap-1.5 font-mono text-[11px] text-muted">
-            <Wrench className="size-3 shrink-0 text-faint" />
+          <p className="flex min-w-0 items-center gap-1.5 font-mono text-[12px] text-muted">
+            <Wrench className="size-3.5 shrink-0 text-faint" />
             <span className="truncate">{scheduleToolSummary(s.tool, 90)}</span>
           </p>
         </Tip>
       )}
       {s.message && s.message !== s.title && (
-        <p className="flex min-w-0 items-start gap-1.5 text-[11.5px] leading-snug text-muted">
-          <Bell className="mt-0.5 size-3 shrink-0 text-faint" />
+        <p className="flex min-w-0 items-start gap-1.5 text-[12px] leading-snug text-muted">
+          <Bell className="mt-px size-3.5 shrink-0 text-faint" />
           <span className="line-clamp-2">{s.message}</span>
         </p>
       )}
@@ -71,10 +72,8 @@ function ActiveRow({
   const [stopping, setStopping] = useState(false)
   const last = s.history.at(-1)
   return (
-    <div
-      data-testid="schedule-item"
-      className="border-b border-border/60 px-3 py-2 last:border-b-0"
-    >
+    // linha do popover: raio 8, hover bg-hover; separação por espaço (sem divisor por item)
+    <div data-testid="schedule-item" className="rounded-lg px-2.5 py-2 hover:bg-hover">
       <div className="flex items-center gap-2">
         <span
           className={cn(
@@ -82,14 +81,12 @@ function ActiveRow({
             s.firing ? 'animate-pulse-soft bg-accent' : 'bg-success'
           )}
         />
-        <span className="font-mono text-[11px] text-faint">{s.id}</span>
-        <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-fg/90">
-          {s.title}
-        </span>
+        <span className="font-mono text-[12px] text-faint">{s.id}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-fg">{s.title}</span>
         <Tip label={s.nextAt ? fmtLocalDateTime(s.nextAt) : ''}>
           <span
             data-testid="schedule-next"
-            className="shrink-0 text-[11px] tabular-nums text-subtle"
+            className="shrink-0 text-[12px] text-subtle tabular-nums"
           >
             {s.firing
               ? 'disparando…'
@@ -100,33 +97,38 @@ function ActiveRow({
         </Tip>
       </div>
       <What s={s} />
-      <div className="mt-1.5 flex items-center gap-2 pl-3.5 text-[11px] text-faint">
-        <span>{fmtRepeat(s)}</span>
-        {s.runs > 0 && (
-          <span>
-            · {s.runs}
-            {s.times ? ` de ${s.times}` : ''} {s.runs === 1 ? 'execução' : 'execuções'}
-            {last && (
-              <span className={cn(last.status !== 'ok' && 'text-danger/80')}>
-                {' '}
-                (última: {RUN_LABEL[last.status]})
-              </span>
-            )}
-          </span>
-        )}
-        <button
-          type="button"
+      <div className="mt-1 -mb-1 flex items-center gap-2 pl-3.5 text-[12px] text-faint">
+        {/* uma frase só (quebra como texto), não colunas lado a lado */}
+        <span className="min-w-0 flex-1 leading-snug">
+          {fmtRepeat(s)}
+          {s.runs > 0 && (
+            <>
+              {' · '}
+              {s.runs}
+              {s.times ? ` de ${s.times}` : ''} {s.runs === 1 ? 'execução' : 'execuções'}
+              {last && (
+                <span className={cn(last.status !== 'ok' && 'text-danger')}>
+                  {' '}
+                  (última: {RUN_LABEL[last.status]})
+                </span>
+              )}
+            </>
+          )}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
           data-testid="schedule-stop"
           disabled={stopping}
+          className="shrink-0 !text-danger"
+          icon={<AlarmClockOff className="size-3.5" />}
           onClick={() => {
             setStopping(true)
             void stopSchedule(chatId, s.id).finally(() => setStopping(false))
           }}
-          className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11.5px] text-danger/85 hover:bg-danger/10 hover:text-danger disabled:opacity-50"
         >
-          <AlarmClockOff className="size-3" />
           {stopping ? 'Parando…' : 'Parar'}
-        </button>
+        </Button>
       </div>
     </div>
   )
@@ -134,23 +136,23 @@ function ActiveRow({
 
 function EndedRow({ s, now }: { s: ScheduleInfo; now: number }): React.JSX.Element {
   return (
-    <div data-testid="schedule-ended" className="px-3 py-1.5">
+    <div data-testid="schedule-ended" className="rounded-lg px-2.5 py-1.5 hover:bg-hover">
       <div className="flex items-center gap-2">
         <span
           className={cn(
             'size-1.5 shrink-0 rounded-full',
-            s.status === 'canceled' ? 'bg-warning/80' : 'bg-faint'
+            s.status === 'canceled' ? 'bg-warning' : 'bg-faint'
           )}
         />
-        <span className="font-mono text-[11px] text-faint">{s.id}</span>
-        <span className="min-w-0 flex-1 truncate text-[12px] text-fg/75">{s.title}</span>
+        <span className="font-mono text-[12px] text-faint">{s.id}</span>
+        <span className="min-w-0 flex-1 truncate text-[13px] text-fg">{s.title}</span>
         <Tip label={s.endedAt ? fmtLocalDateTime(s.endedAt) : ''}>
-          <span className="shrink-0 text-[11px] tabular-nums text-faint">
+          <span className="shrink-0 text-[12px] text-faint tabular-nums">
             {s.endedAt ? fmtRelative(s.endedAt, now) : ''}
           </span>
         </Tip>
       </div>
-      <p className="mt-0.5 pl-3.5 text-[11px] text-subtle">
+      <p className="mt-0.5 pl-3.5 text-[12px] text-subtle">
         {END_REASON_TEXT[s.endReason ?? 'completed']}
         {s.runs ? ` · ${s.runs} ${s.runs === 1 ? 'execução' : 'execuções'}` : ''}
       </p>
@@ -198,10 +200,10 @@ export function SchedulesBadge({ chatId }: { chatId: string }): React.JSX.Elemen
           aria-expanded={open}
           aria-label={isActive ? `${n} agendamento${s} ativo${s}` : tip}
           className={cn(
-            'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-lg border px-2 text-xs whitespace-nowrap transition-colors',
+            'no-drag flex h-7 shrink-0 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium whitespace-nowrap',
             isActive
-              ? 'border-accent/25 bg-accent/[0.06] text-accent-strong/90 hover:bg-accent/[0.12]'
-              : 'border-border text-muted hover:border-border-strong hover:text-fg'
+              ? 'bg-accent-soft text-accent-strong hover:bg-accent/25'
+              : 'bg-hover text-muted hover:bg-active hover:text-fg'
           )}
         >
           <span className="relative flex">
@@ -224,50 +226,54 @@ export function SchedulesBadge({ chatId }: { chatId: string }): React.JSX.Elemen
         maxHeight={760}
       >
         <div data-testid="schedules-popover" className="flex min-h-0 flex-1 flex-col py-1">
-          <div className="shrink-0 px-3 pt-1 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-subtle uppercase">
+          <div className="shrink-0 px-3 pt-1 pb-1.5 text-[13px] font-medium text-subtle">
             Agendamentos
             {active.length > 0 && (
-              <span className="ml-1.5 font-normal tracking-normal normal-case text-faint">
+              <span className="ml-1.5 font-normal text-faint">
                 · {active.length} ativo{active.length === 1 ? '' : 's'}
               </span>
             )}
           </div>
           <div
             data-testid="schedules-list"
-            className="max-h-[60vh] min-h-0 flex-1 overflow-y-auto overscroll-contain border-y border-border/40"
+            className="max-h-[60vh] min-h-0 flex-1 space-y-0.5 overflow-y-auto overscroll-contain border-y border-border p-1.5"
           >
             {active.length === 0 ? (
-              <p className="px-3 py-2 text-[12px] text-subtle">Nenhum agendamento ativo.</p>
+              <p className="px-2.5 py-2 text-[13px] text-subtle">Nenhum agendamento ativo.</p>
             ) : (
               active.map((x) => <ActiveRow key={x.id} chatId={chatId} s={x} now={now} />)
             )}
             {ended.length > 0 && (
-              <div className="border-t border-border/40">
-                <div className="flex items-center px-3 py-1.5">
-                  <button
-                    type="button"
+              // grupo dos encerrados: rótulo de grupo + ações (sem divisor; separação por espaço)
+              <div className="pt-1">
+                <div className="flex items-center gap-1">
+                  <Button
+                    size="sm"
+                    variant="ghost"
                     data-testid="schedules-ended-toggle"
+                    icon={
+                      <ChevronRight
+                        className={cn('size-3.5 transition-transform', showEnded && 'rotate-90')}
+                      />
+                    }
                     onClick={() => setShowEnded((v) => !v)}
-                    className="flex items-center gap-1 text-[11.5px] text-muted hover:text-fg"
                   >
-                    <ChevronRight
-                      className={cn('size-3 transition-transform', showEnded && 'rotate-90')}
-                    />
                     Encerrados · {ended.length}
-                  </button>
+                  </Button>
                   <Tip label="Tira os encerrados da tela (o agente ainda os consulta pelo id)">
-                    <button
-                      type="button"
+                    <Button
+                      size="sm"
+                      variant="ghost"
                       data-testid="schedules-clear"
+                      className="ml-auto"
                       onClick={() => {
                         const at = Date.now()
                         writeCleared(chatId, at)
                         setCleared(at)
                       }}
-                      className="ml-auto rounded-md px-1.5 py-0.5 text-[11.5px] text-muted hover:bg-hover hover:text-fg"
                     >
                       Limpar
-                    </button>
+                    </Button>
                   </Tip>
                 </div>
                 {(showEnded || active.length === 0) &&
@@ -275,7 +281,7 @@ export function SchedulesBadge({ chatId }: { chatId: string }): React.JSX.Elemen
               </div>
             )}
           </div>
-          <p className="shrink-0 px-3 pt-1.5 text-[11px] leading-snug text-faint">
+          <p className="shrink-0 px-3 pt-2 pb-1 text-[12px] leading-snug text-faint">
             Rodam só com o ClearChat aberto, no aparelho que executa o chat. Fechar o app cancela
             todos — o agente recebe um aviso com os ids.
           </p>

@@ -41,6 +41,7 @@ import { useStore } from '../../store'
 import { useVoiceCall } from '../../lib/voice/useVoiceCall'
 import { useVoiceCallRuntime } from '../../lib/voice/voiceCallRuntime'
 import { Tip } from '../ui/Tooltip'
+import { Button, IconButton } from '../ui/controls'
 import { Waveform } from './Waveform'
 import { VoiceCallPanel } from './VoiceCallPanel'
 import { useVoiceCallConfig } from '../../lib/voice/useVoiceCallConfig'
@@ -90,9 +91,9 @@ export function VoiceCallElsewhere(): React.JSX.Element | null {
         type="button"
         data-testid="voice-call-elsewhere"
         onClick={() => void openChat(call.chatId!, call.sessionId ?? undefined)}
-        className="flex max-w-full min-w-0 items-center gap-1.5 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-1 text-[11.5px] text-accent-strong transition-colors hover:bg-accent/20"
+        className="press flex h-7 max-w-full min-w-0 items-center gap-1.5 rounded-full bg-accent-soft px-3 text-[12px] text-accent-strong hover:bg-active"
       >
-        <Phone className="size-3 shrink-0" />
+        <Phone className="size-3.5 shrink-0" />
         <span className="min-w-0 truncate">
           Chamada ativa em <strong className="font-medium">{title ?? 'outro chat'}</strong>
         </span>
@@ -153,19 +154,14 @@ export function VoiceCallDock(): React.JSX.Element | null {
         <div
           role="alert"
           data-testid="voice-call-error"
-          className="flex items-center gap-2 rounded-xl border border-danger/30 bg-danger/[0.08] px-3 py-2 text-[12px] text-danger"
+          className="alert alert-danger items-center py-2 pr-2"
         >
-          <TriangleAlert className="size-3.5 shrink-0" />
+          <TriangleAlert />
           <span className="min-w-0 flex-1 break-words">{error}</span>
           {!call.error && (
-            <button
-              type="button"
-              aria-label="Dispensar erro da chamada"
-              onClick={clearError}
-              className="shrink-0 rounded-md p-1 transition-colors hover:bg-danger/15"
-            >
-              <X className="size-3.5" />
-            </button>
+            <IconButton size="xs" label="Dispensar erro da chamada" onClick={clearError}>
+              <X />
+            </IconButton>
           )}
         </div>
       )}
@@ -173,7 +169,7 @@ export function VoiceCallDock(): React.JSX.Element | null {
         data-testid="voice-call-dock"
         role="region"
         aria-label="Chamada de voz"
-        className="rounded-2xl border border-accent/25 bg-surface shadow-[0_8px_30px_-12px_rgb(0_0_0/0.7)]"
+        className="rounded-card border border-border-strong bg-surface"
       >
         {/* linha 1 (lugar do texto): waveform + fase da chamada + fala pendente */}
         <div className="flex min-w-0 items-center gap-3 px-4 pt-3 pb-1.5">
@@ -190,7 +186,7 @@ export function VoiceCallDock(): React.JSX.Element | null {
             data-testid="voice-call-status"
             aria-live="polite"
             className={cn(
-              'shrink-0 text-[14px] whitespace-nowrap text-fg/90',
+              'shrink-0 text-[14px] whitespace-nowrap text-fg',
               call.muted && 'text-subtle'
             )}
           >
@@ -216,7 +212,7 @@ export function VoiceCallDock(): React.JSX.Element | null {
               <span
                 data-testid="voice-call-pending"
                 title={call.pendingText}
-                className="truncate text-[11.5px] text-subtle"
+                className="truncate text-[12px] text-subtle"
               >
                 Próximo: {call.pendingText}
               </span>
@@ -224,7 +220,7 @@ export function VoiceCallDock(): React.JSX.Element | null {
           </span>
         </div>
         {/* linha 2 (lugar do toolbar): controles + Encerrar no lugar do Enviar */}
-        <div className="flex min-w-0 items-center gap-2 px-2.5 pb-2.5">
+        <div className="flex min-w-0 items-center gap-1.5 px-2.5 pb-2.5">
           <Tip label={panelOpen ? 'Fechar timeline' : 'Timeline e atos de fala curta'}>
             <button
               type="button"
@@ -233,7 +229,7 @@ export function VoiceCallDock(): React.JSX.Element | null {
               aria-pressed={panelOpen}
               onClick={() => setPanelOpen((v) => !v)}
               className={cn(
-                'flex size-7 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-hover hover:text-fg',
+                'press flex size-7 shrink-0 items-center justify-center rounded-full bg-hover text-subtle hover:bg-active hover:text-fg',
                 panelOpen && 'bg-active text-fg'
               )}
             >
@@ -248,7 +244,7 @@ export function VoiceCallDock(): React.JSX.Element | null {
               aria-pressed={call.muted}
               onClick={() => void toggleMute()}
               className={cn(
-                'flex size-7 shrink-0 items-center justify-center rounded-lg text-subtle transition-colors hover:bg-hover hover:text-fg',
+                'press flex size-7 shrink-0 items-center justify-center rounded-full bg-hover text-subtle hover:bg-active hover:text-fg',
                 call.muted && 'bg-danger/15 text-danger hover:bg-danger/25 hover:text-danger'
               )}
             >
@@ -256,7 +252,7 @@ export function VoiceCallDock(): React.JSX.Element | null {
             </button>
           </Tip>
           <Tip label={`Volume da fala: ${Math.round(volume * 100)}%`}>
-            <label className="flex shrink-0 items-center gap-1.5 text-subtle">
+            <label className="ml-1 flex shrink-0 items-center gap-1.5 text-subtle">
               <Volume2 className="size-4" />
               <input
                 type="range"
@@ -270,20 +266,20 @@ export function VoiceCallDock(): React.JSX.Element | null {
               />
             </label>
           </Tip>
-          <span className="min-w-0 flex-1 truncate text-[11px] text-faint">
+          <span className="min-w-0 flex-1 truncate text-[12px] text-faint">
             Texto desativado durante a chamada
           </span>
           <Tip label="Encerrar chamada">
-            <button
-              type="button"
+            <Button
+              size="sm"
+              variant="danger"
               data-testid="voice-call-end"
               aria-label="Encerrar chamada"
               onClick={() => void stopVoiceCall()}
-              className="flex h-8 shrink-0 items-center gap-1.5 rounded-xl bg-danger px-3 text-[12.5px] font-medium text-white transition-colors hover:bg-danger/85"
+              icon={<PhoneOff className="size-4" />}
             >
-              <PhoneOff className="size-4" />
               Encerrar
-            </button>
+            </Button>
           </Tip>
         </div>
       </div>
@@ -326,11 +322,8 @@ function ClipsHint(): React.JSX.Element | null {
   const total =
     DEFAULT_FILLER_POOL.length + DEFAULT_TOOL_PHRASE_POOL.length + DEFAULT_THANKS_POOL.length
   return (
-    <div
-      data-testid="voice-call-clips-hint"
-      className="flex items-center gap-2 rounded-xl border border-warning/25 bg-warning/[0.06] px-3 py-1.5 text-[11.5px] text-warning"
-    >
-      <Sparkles className="size-3.5 shrink-0" />
+    <div data-testid="voice-call-clips-hint" className="alert alert-warning items-center py-2 pr-2">
+      <Sparkles />
       <span className="min-w-0 flex-1">
         {clips === 'generating'
           ? `Gerando clipes de voz… ${progress?.done ?? 0}/${progress?.total || total}`
@@ -339,14 +332,14 @@ function ClipsHint(): React.JSX.Element | null {
             : 'Ainda não há clipes para a voz atual — as frases de ferramenta vão ser sintetizadas na hora (mais lentas) até gerar.'}
       </span>
       {clips === 'missing' && (
-        <button
-          type="button"
+        <Button
+          size="sm"
+          variant="warning"
           data-testid="voice-call-clips-generate"
           onClick={() => void generate()}
-          className="shrink-0 rounded-md border border-warning/30 px-2 py-0.5 text-[11.5px] font-medium transition-colors hover:bg-warning/15"
         >
           Gerar clipes
-        </button>
+        </Button>
       )}
     </div>
   )
@@ -366,7 +359,7 @@ function LiveTranscript(): React.JSX.Element | null {
       title={live.text}
       className={cn(
         'truncate text-[12.5px] leading-5 [direction:rtl] text-left',
-        live.state === 'final' ? 'text-fg/80' : 'text-subtle italic'
+        live.state === 'final' ? 'text-muted' : 'text-subtle italic'
       )}
     >
       {/* rtl + bdi: com texto longo, o FIM (o que acabou de ser dito) fica visível */}
@@ -393,38 +386,37 @@ function GpuCallNotice({ preparing }: { preparing: boolean }): React.JSX.Element
         <div
           data-testid="voice-call-gpu-notice"
           role="status"
-          className="flex items-center gap-2 rounded-xl border border-accent/25 bg-accent/[0.06] px-3 py-1.5 text-[11.5px] text-fg/85"
+          className="alert alert-accent items-center py-2 pr-2"
         >
-          <Cpu className="size-3.5 shrink-0 text-accent-strong" />
+          <Cpu />
           <span className="min-w-0 flex-1">
             {notice}. O servidor local liga agora e desliga sozinho depois de um tempo sem uso.
           </span>
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="secondary"
             data-testid="voice-call-gpu-notice-ok"
             onClick={() => useVoiceCallRuntime.setState({ gpuNoticeSeen: true })}
-            className="shrink-0 rounded-md border border-border px-2 py-0.5 text-[11.5px] transition-colors hover:bg-hover"
           >
             Entendi
-          </button>
+          </Button>
         </div>
       )}
       {warning && (
         <div
           data-testid="voice-call-gpu-warning"
           role="alert"
-          className="flex items-center gap-2 rounded-xl border border-warning/30 bg-warning/[0.07] px-3 py-1.5 text-[11.5px] text-warning"
+          className="alert alert-warning items-center py-2 pr-2"
         >
-          <TriangleAlert className="size-3.5 shrink-0" />
+          <TriangleAlert />
           <span className="min-w-0 flex-1">{warning}.</span>
-          <button
-            type="button"
-            aria-label="Fechar aviso de VRAM"
+          <IconButton
+            size="xs"
+            label="Fechar aviso de VRAM"
             onClick={() => useVoiceCallRuntime.setState({ gpuWarningClosed: true })}
-            className="shrink-0 rounded-md p-1 transition-colors hover:bg-warning/15"
           >
-            <X className="size-3.5" />
-          </button>
+            <X />
+          </IconButton>
         </div>
       )}
     </div>

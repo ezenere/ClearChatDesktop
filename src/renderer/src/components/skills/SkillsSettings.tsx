@@ -26,14 +26,15 @@ import { cn } from '../../lib/format'
 import { settingsTabShape } from '../../lib/settingsNav'
 import { currentChat, useStore } from '../../store'
 import { SkillsLocationsInfo } from '../apiDocs'
-import { ToggleRow } from '../panel/fields'
 import { SettingsPages } from '../SettingsPages'
 import { CloudSkillsSection, SkillSyncProvider, SkillSyncToggle } from '../sync/CloudSkills'
 import { useSkillSync } from '../sync/skillSync'
 import { Button, IconButton, Spinner, Switch } from '../ui/controls'
 import { buildPages, usePageNav, type PageNode } from '../ui/pageNodes'
 import { PageLinkRow } from '../ui/pages'
-import { Tip } from '../ui/Tooltip'
+import { Chip } from '../ui/Chip'
+import { SettingsRow } from '../ui/settingsRows'
+import { HelpTip, Tip } from '../ui/Tooltip'
 import { useSkillsDiscovery, useSkillsSettings } from './hooks'
 
 /** Configurações → Skills (a árvore inteira dentro do sync, que a nuvem e os "Sincronizar" leem). */
@@ -162,7 +163,7 @@ function SkillsTree(): React.JSX.Element {
           <SkillsLocationsInfo />
           <Button
             size="sm"
-            variant="secondary"
+            variant="ghost"
             className="ml-auto"
             loading={loading}
             icon={<RefreshCw className="size-3.5" />}
@@ -170,15 +171,25 @@ function SkillsTree(): React.JSX.Element {
           >
             Reescanear
           </Button>
+          {settings && (
+            <Button
+              size="sm"
+              variant="secondary"
+              icon={<FolderPlus className="size-3.5" />}
+              onClick={() => void add()}
+            >
+              Adicionar pasta…
+            </Button>
+          )}
         </>
       ),
       render: () =>
         settings ? (
-          <div data-testid="skills-settings" className="space-y-4">
-            {error && <p className="text-[12px] text-danger">{error}</p>}
-            <div className="space-y-2.5">
+          <div data-testid="skills-settings" className="space-y-6">
+            {error && <p className="text-[13px] text-danger">{error}</p>}
+            <div className="space-y-2">
               {locs.length ? (
-                <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-elevated/40">
+                <div className="group-card">
                   {locs.map((l, i) => (
                     <LocationRow
                       key={l.id}
@@ -196,30 +207,24 @@ function SkillsTree(): React.JSX.Element {
                   ))}
                 </div>
               ) : (
-                <p className="rounded-xl border border-dashed border-border px-3 py-3 text-[12.5px] text-subtle">
-                  Nenhuma pasta configurada.
-                </p>
+                <div className="group-card">
+                  <p className="settings-row text-[13px] text-subtle">Nenhuma pasta configurada.</p>
+                </div>
               )}
-              <button
-                type="button"
-                onClick={() => void add()}
-                className="flex h-10 w-full items-center justify-center gap-2 rounded-xl border border-dashed border-border-strong text-[13px] text-subtle transition-colors hover:border-accent/50 hover:bg-accent-soft/30 hover:text-fg"
-              >
-                <FolderPlus className="size-4" /> Adicionar pasta…
-              </button>
               {!locs.some((l) => l.path === DEFAULT_SKILLS_DIR) && (
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="-ml-1 text-accent-strong"
                   onClick={() =>
                     void setLocs([
                       ...locs,
                       { id: 'default', path: DEFAULT_SKILLS_DIR, enabled: true }
                     ])
                   }
-                  className="text-[11.5px] text-accent-strong hover:underline"
                 >
                   Restaurar a pasta padrão ({DEFAULT_SKILLS_DIR})
-                </button>
+                </Button>
               )}
             </div>
             <ProjectCard
@@ -256,17 +261,26 @@ function ProjectCard({
 }): React.JSX.Element {
   const { open } = usePageNav()
   return (
-    <div className="overflow-hidden rounded-xl border border-border bg-surface/50">
-      <div className="px-3.5 py-3">
-        <ToggleRow
-          label="Incluir .claude/skills do diretório raiz do chat"
-          help="Skills de projeto, resolvidas por chat (depois das pastas acima na precedência)."
-          checked={on}
-          onChange={onChange}
-        />
-      </div>
+    <div className="group-card">
+      <SettingsRow
+        title={
+          <span className="inline-flex items-center gap-1.5">
+            Incluir .claude/skills do diretório raiz do chat
+            <HelpTip label="Incluir .claude/skills do diretório raiz do chat">
+              Skills de projeto, resolvidas por chat (depois das pastas acima na precedência).
+            </HelpTip>
+          </span>
+        }
+        control={
+          <Switch
+            label="Incluir .claude/skills do diretório raiz do chat"
+            checked={on}
+            onChange={onChange}
+          />
+        }
+      />
       {project && (
-        <div className="border-t border-border/70">
+        <>
           <PageLinkRow
             node={{
               id: project.id,
@@ -280,7 +294,7 @@ function ProjectCard({
             }}
             onOpen={() => open(project.id)}
           />
-        </div>
+        </>
       )}
     </div>
   )
@@ -311,34 +325,30 @@ function LocationRow({
     <div
       data-testid="skills-location"
       data-path={loc.path}
-      className="group relative flex items-center gap-2.5 px-3 py-2.5 transition-colors hover:bg-hover"
+      className="settings-row group flex-row! items-center gap-3 hover:bg-hover"
     >
-      <span className="w-4 shrink-0 text-center text-[11px] text-faint tabular-nums">
+      <span className="w-4 shrink-0 text-center text-[13px] text-faint tabular-nums">
         {index + 1}
       </span>
       <button
         type="button"
         data-testid="skills-location-open"
         onClick={() => open(loc.id)}
-        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-accent/40 focus-visible:after:ring-inset"
+        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset"
       >
         <span className="flex items-center gap-1.5">
           <span
             className={cn(
-              'truncate font-mono text-[12.5px]',
-              loc.enabled ? 'text-fg/90' : 'text-subtle'
+              'truncate font-mono text-[13px] leading-5',
+              loc.enabled ? 'text-fg' : 'text-subtle'
             )}
             title={scan?.resolved}
           >
             {scan?.label ?? loc.path}
           </span>
-          {isDefault && (
-            <span className="shrink-0 rounded bg-hover px-1 py-px text-[10px] text-subtle">
-              padrão
-            </span>
-          )}
+          {isDefault && <Chip>padrão</Chip>}
         </span>
-        <span className="block text-[11px] text-subtle">
+        <span className="mt-0.5 block text-[13px] leading-[18px] text-subtle">
           {loc.enabled ? locationStatus(scan) : `desligada · ${locationStatus(scan)}`}
         </span>
       </button>
@@ -358,7 +368,7 @@ function LocationRow({
       <span className="relative z-10 flex">
         <Switch checked={loc.enabled} onChange={onToggle} label={`Pasta ${loc.path}`} size="sm" />
       </span>
-      <ChevronRight aria-hidden className="size-4 shrink-0 text-faint group-hover:text-muted" />
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-faint" />
     </div>
   )
 }
@@ -377,13 +387,16 @@ function FolderPage({
   const { open } = usePageNav()
   const path = loc?.path ?? scan?.path ?? ''
   return (
-    <div data-testid="skills-folder" className="space-y-4">
+    <div data-testid="skills-folder" className="space-y-5">
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
-          <p className="truncate font-mono text-[12px] text-muted" title={scan?.resolved ?? path}>
+          <p
+            className="truncate font-mono text-[13px] leading-5 text-fg"
+            title={scan?.resolved ?? path}
+          >
             {scan?.resolved ?? path}
           </p>
-          <p className="text-[11.5px] text-subtle">
+          <p className="mt-0.5 text-[13px] leading-[18px] text-subtle">
             {locationStatus(scan)}
             {loc && !loc.enabled && ' · desligada (o modelo não vê estas skills)'}
           </p>
@@ -412,11 +425,11 @@ function FolderPage({
       {!scan ? (
         <Spinner />
       ) : !scan.skills.length ? (
-        <p className="rounded-xl border border-dashed border-border px-3 py-3 text-[12.5px] text-subtle">
-          Nenhuma skill nesta pasta.
-        </p>
+        <div className="group-card">
+          <p className="settings-row text-[13px] text-subtle">Nenhuma skill nesta pasta.</p>
+        </div>
       ) : (
-        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-elevated/40">
+        <div className="group-card">
           {scan.skills.map((s) => (
             <SkillRow key={s.file} skill={s} onOpen={() => open(s.name)} />
           ))}
@@ -437,61 +450,59 @@ function SkillRow({
     <div
       data-testid="skill-row"
       data-skill={s.name}
-      className="group relative flex items-start gap-2.5 px-3 py-2.5 transition-colors hover:bg-hover"
+      className="settings-row group flex-row! items-start gap-3 hover:bg-hover"
     >
-      <Lightbulb
-        className={cn(
-          'mt-0.5 size-3.5 shrink-0',
-          s.error ? 'text-danger/70' : s.shadowedBy ? 'text-faint' : 'text-accent-strong/80'
-        )}
-      />
+      <span className="icon-tile">
+        <Lightbulb
+          className={cn(
+            s.error ? 'text-danger' : s.shadowedBy ? 'text-faint' : 'text-accent-strong'
+          )}
+        />
+      </span>
       <button
         type="button"
         onClick={onOpen}
-        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-accent/40 focus-visible:after:ring-inset"
+        className="min-w-0 flex-1 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset"
       >
         <span className="flex items-center gap-1.5">
           <span
             className={cn(
-              'truncate font-mono text-[12px]',
-              s.error || s.shadowedBy ? 'text-subtle' : 'text-fg/90'
+              'truncate text-[14px] leading-5',
+              s.error || s.shadowedBy ? 'text-subtle' : 'text-fg'
             )}
           >
             {s.name}
           </span>
           {s.files != null && !s.error && (
-            <span className="shrink-0 text-[10.5px] text-faint tabular-nums">
+            <span className="shrink-0 text-[12px] text-faint tabular-nums">
               {s.files} arquivo{s.files === 1 ? '' : 's'}
             </span>
           )}
           {s.warnings.length > 0 && !s.error && (
             <Tip label={s.warnings.join(' · ')}>
-              <TriangleAlert className="relative z-10 size-3 shrink-0 text-warning/70" />
+              <TriangleAlert className="relative z-10 size-3.5 shrink-0 text-warning" />
             </Tip>
           )}
           {s.shadowedBy && (
-            <span
-              data-testid="skill-shadowed"
-              className="ml-auto shrink-0 rounded bg-warning/10 px-1.5 py-px text-[10.5px] text-warning/90"
-            >
+            <Chip testId="skill-shadowed" tone="warning" className="ml-auto">
               sobrescrita por {s.shadowedBy}
-            </span>
+            </Chip>
           )}
           {s.error && (
-            <span className="ml-auto shrink-0 rounded bg-danger/10 px-1.5 py-px text-[10.5px] text-danger/90">
+            <Chip tone="danger" className="ml-auto">
               inválida
-            </span>
+            </Chip>
           )}
         </span>
         {s.error ? (
           <span
             data-testid="skill-error"
-            className="block text-[11.5px] leading-snug text-danger/85"
+            className="mt-0.5 block text-[13px] leading-[18px] text-danger"
           >
             {s.error}
           </span>
         ) : (
-          <span className="line-clamp-2 text-[11.5px] leading-snug text-subtle">
+          <span className="mt-0.5 line-clamp-2 text-[13px] leading-[18px] text-subtle">
             {s.description}
           </span>
         )}
@@ -501,10 +512,7 @@ function SkillRow({
           <SkillSyncToggle skill={s} />
         </span>
       )}
-      <ChevronRight
-        aria-hidden
-        className="mt-0.5 size-4 shrink-0 text-faint group-hover:text-muted"
-      />
+      <ChevronRight aria-hidden className="mt-2 size-4 shrink-0 text-faint" />
     </div>
   )
 }
@@ -536,52 +544,63 @@ function SkillPage({ skill: s }: { skill: SkillInfo }): React.JSX.Element {
       ]
     : []
   return (
-    <div data-testid="skill-preview" className="space-y-3">
+    <div data-testid="skill-preview" className="space-y-4">
       {s.error ? (
-        <p className="text-[12.5px] leading-snug text-danger/85">
-          Inválida — o modelo não a vê: {s.error}
+        <p className="alert alert-danger">
+          <TriangleAlert />
+          <span>Inválida — o modelo não a vê: {s.error}</span>
         </p>
       ) : s.shadowedBy ? (
-        <p className="text-[12.5px] leading-snug text-warning/90">
-          Sobrescrita por {s.shadowedBy}: uma skill com o mesmo nome numa pasta anterior vence.
+        <p className="alert alert-warning">
+          <TriangleAlert />
+          <span>
+            Sobrescrita por {s.shadowedBy}: uma skill com o mesmo nome numa pasta anterior vence.
+          </span>
         </p>
       ) : (
         <div className="flex items-start gap-3">
-          <p className="min-w-0 flex-1 text-[12.5px] leading-snug text-muted">{s.description}</p>
+          <p className="min-w-0 flex-1 text-[14px] leading-5 text-muted">{s.description}</p>
           <SkillSyncToggle skill={s} />
         </div>
       )}
-      <div className="overflow-hidden rounded-xl border border-border bg-bg/60">
-        <div className="flex items-center gap-2 border-b border-border/70 px-2.5 py-1.5">
+      {/* metadados como linhas do card agrupado; o SKILL.md num bloco de um tom só, sem borda */}
+      <div className="group-card">
+        <div className="settings-row min-h-10! flex-row! items-center gap-2">
           <span
-            className="min-w-0 flex-1 truncate font-mono text-[11px] text-subtle"
+            className="min-w-0 flex-1 truncate font-mono text-[12px] text-subtle"
             title={s.file}
           >
             {s.file}
           </span>
-          <span className="text-[10.5px] text-faint">somente leitura</span>
+          <span className="text-[12px] text-faint">somente leitura</span>
         </div>
         {(fields.length > 0 || s.warnings.length > 0) && (
-          <div className="space-y-0.5 border-b border-border/70 px-2.5 py-1.5 text-[11px]">
+          <div className="settings-row min-h-10! gap-1 text-[13px]">
             {fields.map(([k, v]) => (
-              <div key={k} className="flex gap-2">
-                <span className="w-28 shrink-0 font-mono text-faint">{k}</span>
-                <span className="min-w-0 flex-1 break-words text-muted">{v}</span>
+              <div key={k} className="flex gap-3">
+                <span className="w-32 shrink-0 font-mono text-[12px] leading-5 text-subtle">
+                  {k}
+                </span>
+                <span className="min-w-0 flex-1 break-words text-fg">{v}</span>
               </div>
             ))}
             {s.warnings.map((w) => (
-              <div key={w} className="flex items-center gap-1.5 text-warning/85">
-                <TriangleAlert className="size-3 shrink-0" /> {w}
+              <div key={w} className="flex items-center gap-1.5 text-warning">
+                <TriangleAlert className="size-3.5 shrink-0" /> {w}
               </div>
             ))}
             {m?.other && (
-              <p className="text-faint">Campos desconhecidos são mostrados aqui e ignorados.</p>
+              <p className="text-[12px] text-subtle">
+                Campos desconhecidos são mostrados aqui e ignorados.
+              </p>
             )}
           </div>
         )}
-        <pre className="overflow-auto px-2.5 py-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/85">
-          {err ? <span className="text-danger">{err}</span> : (text ?? 'carregando…')}
-        </pre>
+        <div className="settings-row">
+          <pre className="overflow-auto rounded-lg bg-control p-3 font-mono text-[12px] leading-[18px] whitespace-pre-wrap text-fg">
+            {err ? <span className="text-danger">{err}</span> : (text ?? 'carregando…')}
+          </pre>
+        </div>
       </div>
     </div>
   )

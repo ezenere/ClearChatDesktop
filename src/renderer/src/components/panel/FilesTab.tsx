@@ -78,12 +78,17 @@ export function NewFolderForm({
     setBusy(false)
     if (p) onCreated(p)
   }
+  // linha de entrada na própria lista (como o Renomear): uma caixa só, sem card em volta;
+  // Enter cria, Esc cancela; os botões ficam na linha de baixo, à direita
   return (
-    <div className="animate-fade-in rounded-lg border border-border bg-bg/50 p-2.5">
-      <div className="mb-1.5 truncate text-[11px] text-subtle" title={parent}>
-        Nova pasta em <span className="font-mono">{compactPath(parent, homeDir, 40)}</span>
-      </div>
-      <div className="flex gap-2">
+    <div className="animate-fade-in px-2 pb-2">
+      <div
+        className={cn(
+          'flex h-8 items-center gap-2 rounded-lg bg-surface px-2 ring-1 ring-inset',
+          name && !valid ? 'ring-danger' : 'ring-border-strong focus-within:ring-subtle'
+        )}
+      >
+        <FolderPlus className="size-4 shrink-0 text-subtle stroke-[1.75]" />
         <input
           autoFocus
           value={name}
@@ -100,8 +105,16 @@ export function NewFolderForm({
               onCancel()
             }
           }}
-          className="field h-7 min-w-0 flex-1 px-2 py-0 font-mono text-[12px]"
+          className="h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-fg outline-none placeholder:text-faint"
         />
+      </div>
+      <div className="mt-1.5 flex items-center gap-1.5 pl-2">
+        <span className="min-w-0 flex-1 truncate text-[12px] text-subtle" title={parent}>
+          em <span className="font-mono">{compactPath(parent, homeDir, 40)}</span>
+        </span>
+        <Button size="sm" variant="ghost" onClick={onCancel}>
+          Cancelar
+        </Button>
         <Button
           size="sm"
           variant="primary"
@@ -110,9 +123,6 @@ export function NewFolderForm({
           onClick={() => void create()}
         >
           Criar
-        </Button>
-        <Button size="sm" variant="ghost" onClick={onCancel}>
-          Cancelar
         </Button>
       </div>
     </div>
@@ -159,10 +169,8 @@ function RenameField({
           onDone(null)
         }
       }}
-      className={cn(
-        'h-6 min-w-0 flex-1 rounded-md bg-bg px-1.5 font-mono text-[12px] outline-none ring-1',
-        validName(name) ? 'ring-accent/50' : 'ring-danger/60'
-      )}
+      data-invalid={!validName(name) || undefined}
+      className="peer h-full min-w-0 flex-1 bg-transparent font-mono text-[12px] text-fg outline-none"
     />
   )
 }
@@ -316,50 +324,66 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
 
   return (
     <div className="flex h-full flex-col">
-      <div className="shrink-0 space-y-3 border-b border-border/70 px-4 py-3.5">
-        <div className="flex items-center gap-2">
-          <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold tracking-wide whitespace-nowrap text-accent-strong">
-            RAIZ
+      {/* raiz do chat: ícone de raiz + caminho (sem pílula "RAIZ"); sem divisor — hierarquia por espaço */}
+      <div className="flex h-8 shrink-0 items-center gap-2 pr-2 pl-4">
+        <FolderRoot aria-hidden className="size-4 shrink-0 text-accent-strong stroke-[1.75]" />
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted" title={root}>
+          {compactPath(root, homeDir, 34)}
+        </span>
+        <RootInfo side="left" />
+        <IconButton label="Recarregar" size="sm" onClick={() => setReload((n) => n + 1)}>
+          <RefreshCw />
+        </IconButton>
+      </div>
+      {remoteMode && (
+        <div
+          data-testid="files-remote"
+          className="flex shrink-0 items-center gap-1.5 px-4 pb-1 text-[12px] text-subtle"
+        >
+          <MonitorSmartphone className="size-3.5 shrink-0" />
+          <span className="min-w-0 truncate">
+            Arquivos do {host?.host?.name ?? 'host'} — clique para visualizar (baixa pelo sync)
           </span>
-          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg/90" title={root}>
-            {compactPath(root, homeDir, 34)}
-          </span>
-          <RootInfo side="left" />
-          <IconButton label="Recarregar" size="xs" onClick={() => setReload((n) => n + 1)}>
-            <RefreshCw />
-          </IconButton>
         </div>
-        {remoteMode ? (
-          <div
-            data-testid="files-remote"
-            className="flex items-center gap-1.5 text-[11.5px] text-subtle"
-          >
-            <MonitorSmartphone className="size-3.5 shrink-0" />
-            <span className="min-w-0 truncate">
-              Arquivos do {host?.host?.name ?? 'host'} — clique para visualizar (baixa pelo sync)
+      )}
+
+      {/* caminho atual + ações de pasta (ícones de 28 px com tooltip, DESIGN §4 "Painéis") */}
+      <div className="flex shrink-0 items-start gap-1 pr-2 pl-3">
+        <nav className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-0.5 py-1 text-[12px]">
+          {parts.map((p, i) => (
+            <span key={p.path} className="flex min-w-0 items-center gap-0.5">
+              {i > 0 && <ChevronRight className="size-3 shrink-0 text-faint" />}
+              <button
+                type="button"
+                onClick={() => setDir(p.path)}
+                title={p.path}
+                className={cn(
+                  'flex h-6 min-w-0 items-center gap-1 rounded-md px-1 hover:bg-hover',
+                  i === parts.length - 1 ? 'font-medium text-fg' : 'text-subtle hover:text-fg'
+                )}
+              >
+                {p.label === '~' ? (
+                  <House className="size-3.5" />
+                ) : (
+                  <span className="truncate">{p.label}</span>
+                )}
+              </button>
             </span>
-          </div>
-        ) : (
-          <div className="flex flex-wrap gap-2">
-            <Button
+          ))}
+        </nav>
+        {!remoteMode && (
+          <div className="flex shrink-0 items-center gap-0.5 py-0.5">
+            <IconButton
+              label="Usar como raiz"
               size="sm"
-              variant="secondary"
-              className="flex-1"
               disabled={shownDir === root}
-              icon={<FolderInput className="size-3.5" />}
               onClick={() => patchConfig(chat.id, { cwd: shownDir })}
             >
-              Usar como raiz
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="flex-1"
-              icon={<FolderOpen className="size-3.5" />}
-              onClick={() => void pick()}
-            >
-              Escolher pasta…
-            </Button>
+              <FolderInput />
+            </IconButton>
+            <IconButton label="Escolher pasta…" size="sm" onClick={() => void pick()}>
+              <FolderOpen />
+            </IconButton>
             <IconButton
               label="Nova pasta…"
               size="sm"
@@ -370,66 +394,38 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
             </IconButton>
           </div>
         )}
-        {creating && !remoteMode && (
-          <NewFolderForm
-            parent={shownDir}
-            onCancel={() => setCreating(false)}
-            onCreated={(p) => {
-              setCreating(false)
-              setDir(p)
-              setReload((n) => n + 1)
-            }}
-          />
-        )}
       </div>
+      {creating && !remoteMode && (
+        <NewFolderForm
+          parent={shownDir}
+          onCancel={() => setCreating(false)}
+          onCreated={(p) => {
+            setCreating(false)
+            setDir(p)
+            setReload((n) => n + 1)
+          }}
+        />
+      )}
 
-      <nav className="flex shrink-0 flex-wrap items-center gap-0.5 px-3 py-2 text-[12px]">
-        {parts.map((p, i) => (
-          <span key={p.path} className="flex items-center gap-0.5">
-            {i > 0 && <ChevronRight className="size-3 text-faint" />}
-            <button
-              type="button"
-              onClick={() => setDir(p.path)}
-              title={p.path}
-              className={cn(
-                'flex items-center gap-1 rounded px-1 py-0.5 hover:bg-hover',
-                i === parts.length - 1 ? 'font-medium text-fg' : 'text-subtle hover:text-fg'
-              )}
-            >
-              {confine && i === 0 ? (
-                <>
-                  <FolderRoot className="size-3 text-accent-strong/80" />
-                  {p.label}
-                </>
-              ) : p.label === '~' ? (
-                <House className="size-3" />
-              ) : (
-                p.label
-              )}
-            </button>
-          </span>
-        ))}
-      </nav>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-3">
+      <div className="scroll-fade-top min-h-0 flex-1 overflow-y-auto px-2 pb-3">
         {!entries && !error && (
-          <div className="flex items-center gap-2 px-2 py-2 text-xs text-subtle">
+          <div className="flex items-center gap-2 px-2 py-2 text-[13px] text-subtle">
             <Spinner /> Carregando…
           </div>
         )}
         {error &&
           (offline ? (
-            <div className="flex items-center gap-2 px-2 py-2 text-xs text-subtle">
-              <WifiOff className="size-3.5" /> Host offline — {error}
+            <div className="flex items-center gap-2 px-2 py-2 text-[13px] text-subtle">
+              <WifiOff className="size-4 shrink-0" /> Host offline — {error}
             </div>
           ) : (
-            <div className="px-2 py-2 text-xs text-danger">{error}</div>
+            <div className="px-2 py-2 text-[13px] text-danger">{error}</div>
           ))}
         {entries && sorted.length === 0 && (
-          <div className="px-2 py-6 text-center text-xs text-subtle">Pasta vazia</div>
+          <div className="px-2.5 py-6 text-center text-[13px] text-subtle">Pasta vazia</div>
         )}
         {current?.truncated && (
-          <div className="px-2 py-1.5 text-[11px] text-subtle">
+          <div className="px-2 py-1.5 text-[12px] text-subtle">
             Pasta grande: mostrando só as primeiras {sorted.length} entradas.
           </div>
         )}
@@ -439,12 +435,14 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
           const { icon: FIcon } = fileIcon(e.name)
           const icon = e.isDir ? (
             <Folder
-              className="size-3.5 shrink-0 text-accent-strong/70"
+              className="size-4 shrink-0 text-accent-strong stroke-[1.75]"
               fill="currentColor"
               fillOpacity={0.15}
             />
           ) : (
-            <FIcon className={cn('size-3.5 shrink-0', isActive ? 'text-fg/80' : 'text-subtle')} />
+            <FIcon
+              className={cn('size-4 shrink-0 stroke-[1.75]', isActive ? 'text-fg' : 'text-subtle')}
+            />
           )
           if (renaming === path)
             return (
@@ -452,7 +450,8 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
                 key={path}
                 data-testid="files-entry"
                 data-renaming="true"
-                className="flex h-7 w-full items-center gap-2 rounded-md bg-active px-2"
+                // o campo É a linha: uma caixa só; nome inválido → anel danger
+                className="flex h-8 w-full items-center gap-2 rounded-lg bg-surface px-2 ring-1 ring-border-strong ring-inset focus-within:ring-subtle has-[[data-invalid]]:ring-danger"
               >
                 {icon}
                 <RenameField entry={e} onDone={(name) => void rename(e, path, name)} />
@@ -489,22 +488,26 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
                 })
               }
               className={cn(
-                'group flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-[12.5px]',
-                isActive ? 'bg-active text-fg' : 'hover:bg-hover'
+                'group flex h-8 w-full items-center gap-2 rounded-lg px-2 text-left text-[13px]',
+                isActive ? 'bg-surface text-fg' : 'hover:bg-hover'
               )}
             >
               {icon}
               <span
                 className={cn(
                   'min-w-0 flex-1 truncate',
-                  isActive ? 'text-fg' : e.isDir ? 'text-fg/90' : 'text-fg/75',
-                  e.name.startsWith('.') && 'opacity-60'
+                  // ponto-arquivo: texto apagado (token), não opacidade
+                  e.name.startsWith('.')
+                    ? 'text-subtle'
+                    : isActive || e.isDir
+                      ? 'text-fg'
+                      : 'text-muted'
                 )}
               >
                 {e.name}
               </span>
               {!e.isDir && (
-                <span className="shrink-0 text-[10.5px] text-faint tabular-nums">
+                <span className="shrink-0 text-[12px] text-faint tabular-nums">
                   {formatBytes(e.size)}
                 </span>
               )}
@@ -539,7 +542,7 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
             {deleting.isDir ? ' e tudo o que está dentro dela' : ''} vai para a lixeira do sistema
             (dá para restaurar por lá).
           </p>
-          <p className="mt-1 truncate font-mono text-[11px] text-faint" title={deleting.path}>
+          <p className="mt-1 truncate font-mono text-[12px] text-faint" title={deleting.path}>
             {deleting.path}
           </p>
         </Modal>

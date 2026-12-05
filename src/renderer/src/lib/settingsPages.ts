@@ -276,6 +276,7 @@ const ACCOUNT: Pages = [
 /** Subpáginas fixas de cada aba (a raiz da árvore é a própria aba). */
 export const SETTINGS_PAGES: Record<SettingsTab, Pages> = {
   defaults: DEFAULTS,
+  appearance: [],
   presets: [],
   audio: AUDIO,
   approvals: APPROVALS,

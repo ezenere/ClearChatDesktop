@@ -71,11 +71,11 @@ export function ToolFullChip({
           aria-label={`${label}: vai ${text}`}
           onClick={() => patch({ toolsFull: withFullTool(cfg.toolsFull, name, !full) })}
           className={cn(
-            'inline-flex h-[18px] shrink-0 items-center rounded-md border px-1.5 text-[10.5px] transition-colors',
+            'inline-flex h-[18px] shrink-0 items-center rounded-full px-1.5 text-[10.5px] leading-4 font-medium',
             full
-              ? 'border-accent/40 bg-accent-soft/70 text-accent-strong hover:border-accent/60'
-              : 'border-border text-subtle hover:border-border-strong hover:text-muted',
-            dim && 'opacity-60'
+              ? 'bg-accent-soft text-accent-strong hover:bg-active'
+              : 'bg-hover text-subtle hover:bg-active hover:text-fg',
+            dim && !full && 'text-faint'
           )}
         >
           {text}

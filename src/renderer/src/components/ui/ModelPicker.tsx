@@ -53,8 +53,12 @@ import {
 import { useStore } from '../../store'
 import { ProviderQuota } from '../chat/QuotaChip'
 import { Popover } from './layers'
-import { Spinner } from './controls'
+import { Button, IconButton, Spinner } from './controls'
 import { Tip } from './Tooltip'
+
+/** Capacidade do modelo: ícone numa pílula suave. */
+const CAP_PILL =
+  'inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-hover px-1 text-subtle'
 
 const COLLAPSED_KEY = 'clearchat.modelPicker.collapsed'
 
@@ -328,9 +332,10 @@ export function ModelPicker({
             onClick={() => toggle(r.providerId)}
             title={searching ? undefined : r.collapsed ? 'Expandir' : 'Recolher'}
             className={cn(
+              // grupos separados só pelo espaço (sem divisor); o grudado é opaco e ganha a linha
+              // de baixo para não se misturar com as linhas que rolam por baixo
               'group/h flex h-full w-full items-center gap-1.5 bg-elevated px-3 text-left',
-              !floating && i > 0 && 'border-t border-border/60',
-              floating && 'border-b border-border/60 shadow-[0_6px_10px_-8px_rgb(0_0_0/0.7)]',
+              floating && 'border-b border-border',
               // opaco: o cabeçalho fixo (floating) fica por cima das linhas que rolam por baixo
               !searching &&
                 'hover:bg-[color-mix(in_srgb,var(--color-hover)_50%,var(--color-elevated))]'
@@ -338,15 +343,15 @@ export function ModelPicker({
           >
             <ChevronRight
               className={cn(
-                'size-3 shrink-0 text-subtle transition-transform',
+                'size-3.5 shrink-0 text-subtle transition-transform',
                 !r.collapsed && 'rotate-90',
-                searching && 'opacity-30'
+                searching && 'opacity-[.42]'
               )}
             />
-            <span className="min-w-0 truncate text-[11.5px] font-semibold tracking-[0.02em] text-muted group-hover/h:text-fg">
+            <span className="min-w-0 truncate text-[12.5px] font-medium text-subtle group-hover/h:text-fg">
               {r.name}
             </span>
-            <span className="shrink-0 text-[10.5px] text-faint tabular-nums">
+            <span className="shrink-0 text-[11px] text-faint tabular-nums">
               {r.status === 'ok' || r.total > 0
                 ? searching
                   ? `${r.shown} de ${r.total}`
@@ -359,7 +364,7 @@ export function ModelPicker({
               {r.status === 'loading' || r.status === 'idle' ? (
                 <Spinner className="size-3" />
               ) : r.status === 'error' ? (
-                <AlertTriangle className="size-3 text-warning/80" />
+                <AlertTriangle className="size-3.5 text-warning" />
               ) : null}
             </span>
           </button>
@@ -389,51 +394,52 @@ export function ModelPicker({
               off && 'cursor-not-allowed'
             )}
           >
-            <span className={cn('min-w-0 flex-1', off && 'opacity-45')}>
+            <span className={cn('min-w-0 flex-1', off && 'opacity-[.42]')}>
               <span className="flex items-center gap-1.5">
-                <span
-                  className={cn(
-                    'truncate text-[13px]',
-                    r.selected ? 'text-accent-strong' : 'text-fg'
-                  )}
-                >
+                <span className={cn('truncate text-[13px] text-fg', r.selected && 'font-medium')}>
                   {m.name ?? m.id}
                 </span>
                 {badges ? badges(r.providerId, m) : null}
                 {!badges && m.supportsTools && (
-                  <Wrench
-                    aria-label="tools"
-                    className="size-2.5 shrink-0 text-subtle"
-                    strokeWidth={2.25}
-                  />
+                  <span className={CAP_PILL}>
+                    <Wrench aria-label="tools" className="size-2.5" strokeWidth={2.25} />
+                  </span>
                 )}
                 {!badges && vision && (
-                  <Eye aria-label="visão" className="size-3 shrink-0 text-subtle" />
+                  <span className={CAP_PILL}>
+                    <Eye aria-label="visão" className="size-3" />
+                  </span>
                 )}
                 {!badges && pdf && (
-                  <FileText aria-label="PDF" className="size-3 shrink-0 text-subtle" />
+                  <span className={CAP_PILL}>
+                    <FileText aria-label="PDF" className="size-3" />
+                  </span>
                 )}
                 {!badges && audio && (
-                  <AudioLines aria-label="áudio" className="size-3 shrink-0 text-subtle" />
+                  <span className={CAP_PILL}>
+                    <AudioLines aria-label="áudio" className="size-3" />
+                  </span>
                 )}
               </span>
-              <span className="block truncate font-mono text-[10.5px] text-subtle">{m.id}</span>
+              <span className="block truncate font-mono text-[11.5px] leading-4 text-subtle">
+                {m.id}
+              </span>
             </span>
             {off ? (
               <span
                 data-testid="model-incompatible"
-                className="flex max-w-[45%] shrink-0 items-center gap-1 text-[10.5px] text-warning/85"
+                className="flex max-w-[45%] shrink-0 items-center gap-1 text-[11px] text-warning"
               >
                 <TriangleAlert className="size-3 shrink-0" />
                 <span className="truncate">{off.label}</span>
               </span>
             ) : meta ? (
-              <span className="flex shrink-0 items-center gap-1 text-right text-[10.5px] leading-tight text-subtle tabular-nums">
+              <span className="flex shrink-0 items-center gap-1 text-right text-[11px] leading-tight text-subtle tabular-nums">
                 {meta(r.providerId, m)}
               </span>
             ) : (
               (m.contextLength || price) && (
-                <span className="shrink-0 text-right text-[10.5px] leading-tight text-subtle tabular-nums">
+                <span className="shrink-0 text-right text-[11px] leading-tight text-subtle tabular-nums">
                   {m.contextLength ? (
                     <span className="block">{formatTokens(m.contextLength)} ctx</span>
                   ) : null}
@@ -446,7 +452,7 @@ export function ModelPicker({
               )
             )}
             <span className="flex w-3.5 shrink-0 justify-center">
-              {r.selected && <Check className="size-3.5 text-accent-strong" />}
+              {r.selected && <Check className="size-3.5 text-fg" />}
             </span>
           </button>
         )
@@ -460,24 +466,24 @@ export function ModelPicker({
       }
       case 'status':
         return (
-          <div className="flex h-full w-full min-w-0 items-center gap-2 pr-2 pl-[30px] text-[11.5px] text-subtle">
+          <div className="flex h-full w-full min-w-0 items-center gap-2 pr-2 pl-[30px] text-[13px] text-subtle">
             {r.status === 'loading' ? (
               <>
                 <Spinner className="size-3" /> Carregando modelos…
               </>
             ) : r.status === 'error' ? (
               <>
-                <span className="min-w-0 flex-1 truncate text-warning/85" title={r.error}>
+                <span className="min-w-0 flex-1 truncate text-warning" title={r.error}>
                   Não foi possível listar ({r.error ?? 'erro'})
                 </span>
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="ghost"
                   tabIndex={-1}
                   onClick={() => void loadModels(r.providerId, true)}
-                  className="shrink-0 rounded-md px-1.5 py-0.5 text-accent-strong hover:bg-accent-soft"
                 >
                   tentar de novo
-                </button>
+                </Button>
               </>
             ) : (
               'Nenhum modelo informado em /models — digite o ID acima.'
@@ -486,7 +492,7 @@ export function ModelPicker({
         )
       case 'free-header':
         return (
-          <div className="flex h-full w-full items-end border-t border-border/60 px-3 pb-1 text-[10.5px] font-semibold tracking-[0.06em] text-faint uppercase">
+          <div className="flex h-full w-full items-end px-3 pb-1 text-[12.5px] font-medium text-subtle">
             ID livre
           </div>
         )
@@ -502,17 +508,17 @@ export function ModelPicker({
             onMouseMove={() => hiKey !== r.key && setHiKey(r.key)}
             onClick={() => commit(r)}
             className={cn(
-              'mx-1 flex h-[32px] w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2.5 text-left text-[12.5px]',
+              'mx-1 flex h-[32px] w-[calc(100%-8px)] items-center gap-2 rounded-lg px-2.5 text-left text-[13px]',
               i === hi && 'bg-hover'
             )}
           >
             <CornerDownLeft className="size-3.5 shrink-0 text-subtle" />
             <span className="shrink-0 text-muted">Usar</span>
-            <span className="min-w-0 truncate font-mono text-[11.5px] text-fg">
+            <span className="min-w-0 truncate font-mono text-[12px] text-fg">
               &ldquo;{r.text}&rdquo;
             </span>
             <span className="shrink-0 text-muted">em</span>
-            <span className="max-w-[40%] shrink-0 truncate text-fg/90">{r.providerName}</span>
+            <span className="max-w-[40%] shrink-0 truncate text-fg">{r.providerName}</span>
           </button>
         )
     }
@@ -540,7 +546,7 @@ export function ModelPicker({
         }}
         className={cn(
           'field no-drag flex cursor-default items-center gap-2',
-          open && 'border-border-strong',
+          open && 'border-subtle',
           className
         )}
       >
@@ -551,7 +557,7 @@ export function ModelPicker({
                 data-testid="model-picker-provider"
                 className={cn(
                   'max-w-[35%] shrink-0 truncate text-[12px]',
-                  provider ? 'text-subtle' : 'text-warning/85'
+                  provider ? 'text-subtle' : 'text-warning'
                 )}
               >
                 {provider?.name ?? 'provedor removido'}
@@ -559,7 +565,7 @@ export function ModelPicker({
               <span className="shrink-0 text-faint">·</span>
               <span className="min-w-0 truncate text-fg">{selInfo?.name ?? selected.model}</span>
               {selInfo?.name && selInfo.name !== selected.model && (
-                <span className="min-w-0 shrink-[4] truncate font-mono text-[11px] text-subtle @max-[360px]:hidden">
+                <span className="min-w-0 shrink-[4] truncate font-mono text-[12px] text-subtle @max-[360px]:hidden">
                   {selected.model}
                 </span>
               )}
@@ -572,10 +578,7 @@ export function ModelPicker({
           <Spinner />
         ) : (
           <ChevronDown
-            className={cn(
-              'size-3.5 shrink-0 text-subtle transition-transform',
-              open && 'rotate-180'
-            )}
+            className={cn('size-4 shrink-0 text-subtle transition-transform', open && 'rotate-180')}
           />
         )}
       </div>
@@ -586,7 +589,7 @@ export function ModelPicker({
         maxHeight={440}
         minWidth={400}
       >
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3">
+        <div className="mx-1.5 mt-1.5 mb-1 flex h-8 shrink-0 items-center gap-2 rounded-lg bg-hover pr-1 pl-2.5">
           <Search className="size-3.5 shrink-0 text-subtle" />
           <input
             ref={input}
@@ -611,20 +614,18 @@ export function ModelPicker({
                 commit(rows[hi])
               }
             }}
-            className="h-10 min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle"
+            className="h-full min-w-0 flex-1 bg-transparent text-[13px] outline-none placeholder:text-subtle"
           />
           {providers.length > 0 && (
-            <button
-              type="button"
-              title="Recarregar as listas de modelos"
-              aria-label="Recarregar as listas de modelos"
+            <IconButton
+              size="xs"
+              label="Recarregar as listas de modelos"
               onClick={() => {
                 for (const p of providers) void loadModels(p.id, true)
               }}
-              className="rounded p-1 text-subtle hover:bg-hover hover:text-fg"
             >
-              <RefreshCw className={cn('size-3.5', anyLoading && 'animate-spin')} />
-            </button>
+              <RefreshCw className={cn(anyLoading && 'animate-spin')} />
+            </IconButton>
           )}
         </div>
         <div className="relative flex min-h-0 flex-1 flex-col">
@@ -636,7 +637,7 @@ export function ModelPicker({
             className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto overscroll-contain"
           >
             {providers.length === 0 ? (
-              <div className="flex items-center gap-2 px-3 py-3 text-xs text-subtle">
+              <div className="flex items-center gap-2 px-3 py-3 text-[13px] text-subtle">
                 {emptyText}
                 <button
                   type="button"
@@ -650,7 +651,7 @@ export function ModelPicker({
                 </button>
               </div>
             ) : rows.length === 0 ? (
-              <div className="px-3 py-3 text-xs text-subtle">Nenhum modelo encontrado.</div>
+              <div className="px-3 py-3 text-[13px] text-subtle">Nenhum modelo encontrado.</div>
             ) : (
               <div className="relative" style={{ height: total + 4 }}>
                 {rows.slice(start, end).map((r, k) => {

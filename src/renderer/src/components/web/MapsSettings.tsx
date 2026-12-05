@@ -20,6 +20,7 @@ import { api } from '../../lib/api'
 import { cn } from '../../lib/format'
 import { useStore } from '../../store'
 import { Button, IconButton, Label } from '../ui/controls'
+import { Chip } from '../ui/Chip'
 import { HelpTip, Tip } from '../ui/Tooltip'
 import { SettingsPages } from '../SettingsPages'
 import { buildPages } from '../ui/pageNodes'
@@ -50,8 +51,9 @@ function ProviderChoice<T extends string>({
   hasKey: boolean
   onChoose: (id: T) => void
 }): React.JSX.Element {
+  // escolha única = linhas do card agrupado com rádio (DESIGN §7; nunca card com borda colorida)
   return (
-    <div role="radiogroup" aria-label={ariaLabel} className="space-y-2">
+    <div role="radiogroup" aria-label={ariaLabel} className="group-card">
       {options.map((meta) => {
         const id = meta.id
         const on = value === id
@@ -65,43 +67,24 @@ function ProviderChoice<T extends string>({
               disabled={!can}
               data-testid={`${testId}-${id}`}
               onClick={() => onChoose(id)}
-              className={cn(
-                'flex w-full items-center gap-3 rounded-xl border bg-elevated/40 px-3 py-2.5 text-left transition-colors',
-                on
-                  ? 'border-accent/60 bg-accent/[0.06]'
-                  : 'border-border hover:border-border-strong',
-                !can && 'cursor-not-allowed opacity-60'
-              )}
+              className="settings-row w-full flex-row! items-center gap-3 text-left outline-none hover:bg-hover focus-visible:bg-hover disabled:cursor-not-allowed disabled:hover:bg-transparent"
             >
               <span
-                className={cn(
-                  'flex size-4 shrink-0 items-center justify-center rounded-full border',
-                  on ? 'border-accent' : 'border-border-strong'
-                )}
-              >
-                {on && <span className="size-2 rounded-full bg-accent" />}
-              </span>
+                className={cn('radio-dot', !can && 'opacity-[.42]')}
+                data-checked={on || undefined}
+              />
               <span className="min-w-0 flex-1">
-                <span className="flex flex-wrap items-center gap-x-1.5">
-                  <span className="text-[13px] font-medium text-fg/90">{meta.label}</span>
-                  {id === defaultId && (
-                    <span className="text-[10.5px] font-medium text-subtle">padrão</span>
-                  )}
-                  <span
-                    className={cn(
-                      'rounded-full border px-1.5 py-px text-[10px] leading-4',
-                      !meta.needsKey
-                        ? 'border-border text-subtle'
-                        : hasKey
-                          ? 'border-success/30 text-success'
-                          : 'border-warning/30 text-warning'
-                    )}
-                  >
-                    {!meta.needsKey ? 'sem chave' : hasKey ? 'chave salva' : 'requer chave'}
+                <span className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span className={cn('text-[14px] leading-5', can ? 'text-fg' : 'text-subtle')}>
+                    {meta.label}
                   </span>
+                  {id === defaultId && <Chip>padrão</Chip>}
+                  <Chip tone={!meta.needsKey ? 'neutral' : hasKey ? 'success' : 'warning'}>
+                    {!meta.needsKey ? 'sem chave' : hasKey ? 'chave salva' : 'requer chave'}
+                  </Chip>
                 </span>
                 <span
-                  className="mt-0.5 block truncate text-[11.5px] text-subtle"
+                  className="mt-0.5 block truncate text-[13px] leading-[18px] text-subtle"
                   title={meta.description}
                 >
                   {meta.description}
@@ -150,17 +133,17 @@ export function MapsPages(): React.JSX.Element {
   const mainPage = (
     <div className="space-y-6" data-testid="maps-settings">
       <section>
-        <div className="mb-3 flex items-baseline gap-2">
-          <span className="text-[13px] font-medium text-fg/90">Previsão do tempo</span>
-          <HelpTip label="Previsão do tempo" className="self-center">
-            Fonte da tool <strong className="text-fg/80">weather</strong>. O Google responde agora,
-            até 10 dias e até 24 horas por vez; o que ele não cobre (dias anteriores, mais de 10
-            dias) e qualquer falha dele (chave, cota, rede) vão ao Open-Meteo naquela chamada, com o
-            motivo no resultado.
+        <div className="mb-2 flex items-center gap-1.5 px-0.5">
+          <h3 className="text-[15px] leading-[22px] font-semibold text-fg">Previsão do tempo</h3>
+          <HelpTip label="Previsão do tempo">
+            Fonte da tool <strong className="text-fg">weather</strong>. O Google responde agora, até
+            10 dias e até 24 horas por vez; o que ele não cobre (dias anteriores, mais de 10 dias) e
+            qualquer falha dele (chave, cota, rede) vão ao Open-Meteo naquela chamada, com o motivo
+            no resultado.
           </HelpTip>
         </div>
         {!st ? (
-          <div className="h-28 animate-pulse rounded-xl border border-border bg-elevated/30" />
+          <div className="h-28 animate-pulse rounded-card bg-hover" />
         ) : (
           <ProviderChoice
             ariaLabel="Provedor da previsão do tempo"
@@ -175,10 +158,10 @@ export function MapsPages(): React.JSX.Element {
       </section>
 
       <section>
-        <div className="mb-3 flex items-baseline gap-2">
-          <span className="text-[13px] font-medium text-fg/90">Lugares próximos</span>
-          <HelpTip label="Lugares próximos" className="self-center">
-            Fonte da tool <strong className="text-fg/80">nearby_places</strong> (roda no celular). O
+        <div className="mb-2 flex items-center gap-1.5 px-0.5">
+          <h3 className="text-[15px] leading-[22px] font-semibold text-fg">Lugares próximos</h3>
+          <HelpTip label="Lugares próximos">
+            Fonte da tool <strong className="text-fg">nearby_places</strong> (roda no celular). O
             Google Maps traz nota, avaliações e um resumo de cada lugar, com o link do Maps para o
             agente citar; o OpenStreetMap traz endereço, horário e telefone, sem notas. Se o Google
             falhar (chave, cota, rede), a busca vai ao OpenStreetMap, com o motivo no resultado.
@@ -208,7 +191,7 @@ export function MapsPages(): React.JSX.Element {
       help: (
         <>
           Uma chave do Google Cloud com o{' '}
-          <strong className="text-fg/80">Maps Experience agent tools</strong>{' '}
+          <strong className="text-fg">Maps Experience agent tools</strong>{' '}
           (mapstools.googleapis.com) ativado no projeto e na chave. Cobrança por chamada: 10 mil
           grátis por mês no básico; a previsão usa uma chamada por momento (agora + 1 por dia + 1
           por hora) e cada busca de lugares, uma (até 5 lugares; de 6 a 10 é a faixa Pro). Os termos
@@ -224,9 +207,9 @@ export function MapsPages(): React.JSX.Element {
             target="_blank"
             rel="noreferrer"
             aria-label="Documentação do Maps Experience agent tools"
-            className="inline-flex size-4 items-center justify-center rounded text-faint hover:text-accent-strong"
+            className="inline-flex size-7 items-center justify-center rounded-lg text-subtle hover:bg-hover hover:text-fg"
           >
-            <ExternalLink className="size-3" />
+            <ExternalLink className="size-4" />
           </a>
         </Tip>
       ),
@@ -236,14 +219,14 @@ export function MapsPages(): React.JSX.Element {
             <Label>Chave de API</Label>
             <GoogleKeyField state={st} onState={setSt} />
             {!st.google.hasKey && (
-              <p className="mt-1.5 flex items-center gap-1 text-[11px] text-warning">
-                <KeyRound className="size-3" /> Sem a chave, o Google fica travado na previsão e nos
-                lugares.
+              <p className="mt-2 flex items-center gap-1.5 text-[13px] text-warning">
+                <KeyRound className="size-3.5 shrink-0" /> Sem a chave, o Google fica travado na
+                previsão e nos lugares.
               </p>
             )}
           </div>
         ) : (
-          <div className="h-10 animate-pulse rounded-lg border border-border bg-elevated/30" />
+          <div className="h-10 animate-pulse rounded-lg bg-hover" />
         )
     }
   })!
@@ -302,8 +285,8 @@ function GoogleKeyField({
   }
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-center gap-1.5">
+    <div className="space-y-3">
+      <div className="flex items-center gap-2">
         <div className="relative min-w-0 flex-1">
           <input
             type={show ? 'text' : 'password'}
@@ -325,25 +308,25 @@ function GoogleKeyField({
                 setShow(false)
               }
             }}
-            className="field h-8 py-0 pr-9 font-mono text-[12px] placeholder:font-mono"
+            className="field h-9 py-0 pr-9 font-mono text-[12.5px] placeholder:font-mono"
           />
-          <button
-            type="button"
+          <IconButton
+            size="xs"
+            label={show ? 'Ocultar chave' : 'Mostrar chave'}
             onClick={() => void toggleShow()}
             disabled={!hasKey && !value}
-            aria-label={show ? 'Ocultar chave' : 'Mostrar chave'}
-            className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md p-1.5 text-subtle hover:bg-hover hover:text-fg disabled:opacity-40"
+            className="absolute top-1/2 right-1.5 -translate-y-1/2"
           >
-            {show ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-          </button>
+            {show ? <EyeOff /> : <Eye />}
+          </IconButton>
         </div>
         {dirty && (
-          <Button size="sm" variant="primary" onClick={() => void saveKey(value)}>
+          <Button size="lg" variant="primary" onClick={() => void saveKey(value)}>
             Salvar
           </Button>
         )}
         <Button
-          size="sm"
+          size="lg"
           variant="secondary"
           loading={testing}
           disabled={!hasKey && !dirty}
@@ -354,7 +337,7 @@ function GoogleKeyField({
         </Button>
         {hasKey && !dirty && (
           <IconButton
-            size="sm"
+            size="md"
             label="Remover chave"
             aria-label="Remover a chave do Google Maps"
             onClick={() => void saveKey(null)}
@@ -366,18 +349,9 @@ function GoogleKeyField({
       {test && (
         <p
           data-testid="google-maps-test"
-          className={cn(
-            'flex items-start gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11.5px]',
-            test.ok
-              ? 'border-success/20 bg-success/[0.06] text-success'
-              : 'border-danger/25 bg-danger/[0.06] text-danger'
-          )}
+          className={cn('alert animate-slide-up', test.ok ? 'alert-success' : 'alert-danger')}
         >
-          {test.ok ? (
-            <CircleCheck className="mt-px size-3.5 shrink-0" />
-          ) : (
-            <CircleAlert className="mt-px size-3.5 shrink-0" />
-          )}
+          {test.ok ? <CircleCheck /> : <CircleAlert />}
           <span>{test.text}</span>
         </p>
       )}

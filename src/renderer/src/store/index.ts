@@ -73,6 +73,8 @@ export interface AppSettings {
   updateDismissedVersion: string | null
   /** Título automático (valor cru; ler com normalizeAutoTitleSettings). Sincroniza (protocolo 1.4.0). */
   autoTitle: unknown
+  /** Aparência (valor cru; ler com normalizeAppearance — @shared/appearance). Local: não sincroniza. */
+  appearance: unknown
 }
 
 export interface ToolRun {
@@ -99,6 +101,7 @@ export interface Toast {
 export type { SubFailure }
 
 export type SettingsTab =
+  | 'appearance'
   | 'account'
   | 'providers'
   | 'presets'
@@ -517,7 +520,8 @@ const SETTINGS_KEYS: (keyof AppSettings)[] = [
   'defaultCwd',
   'defaultPresetId',
   'updateDismissedVersion',
-  'autoTitle'
+  'autoTitle',
+  'appearance'
 ]
 
 function sortChats(chats: Chat[]): Chat[] {
@@ -578,7 +582,8 @@ export const useStore = create<Store>()((set, get) => ({
     defaultCwd: null,
     defaultPresetId: null,
     updateDismissedVersion: null,
-    autoTitle: null
+    autoTitle: null,
+    appearance: null
   },
   homeDir: null,
   view: { kind: 'new' },

@@ -281,7 +281,7 @@ function TtsChoiceSection(p: ChoiceProps<VoiceTtsChoice, TtsSettings>): React.JS
     >
       <div className="space-y-2.5" data-testid={`tts-choice-${p.scope}`}>
         {current && (
-          <p className="text-[12.5px] text-fg/90" data-testid="tts-choice-current">
+          <p className="text-[13px] text-muted" data-testid="tts-choice-current">
             {current}
           </p>
         )}
@@ -379,7 +379,7 @@ function SttChoiceSection(
     >
       <div className="space-y-2.5" data-testid={`stt-choice-${p.scope}`}>
         {current && (
-          <p className="text-[12.5px] text-fg/90" data-testid="stt-choice-current">
+          <p className="text-[13px] text-muted" data-testid="stt-choice-current">
             {current}
           </p>
         )}

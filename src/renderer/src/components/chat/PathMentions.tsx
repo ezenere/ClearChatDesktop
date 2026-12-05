@@ -29,7 +29,7 @@ export function OpenFileLine({
       <div
         data-testid="msg-open-file"
         data-path={path}
-        className="flex max-w-[85%] min-w-0 items-center gap-1 pr-1 text-[11px] text-subtle"
+        className="flex max-w-[85%] min-w-0 items-center gap-1 pr-1 text-[12px] text-subtle"
       >
         <FileText className="size-3 shrink-0" />
         <span className="shrink-0">Arquivo selecionado:</span>
@@ -66,7 +66,7 @@ export function MentionText({ chatId, text }: { chatId: string; text: string }):
                 e.stopPropagation()
                 void openChatPath(chatId, p.mention.path)
               }}
-              className="rounded-[4px] bg-accent/12 px-0.5 font-mono text-[0.9em] text-accent-strong transition-colors hover:bg-accent/20 hover:underline"
+              className="rounded bg-accent-soft px-0.5 font-mono text-[0.9em] text-accent-strong hover:underline"
             >
               {p.text}
             </button>

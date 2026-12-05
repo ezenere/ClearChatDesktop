@@ -7,6 +7,7 @@ import { cn, formatCost, formatDuration, formatTokens } from '../../lib/format'
 import { useStore } from '../../store'
 import { api } from '../../lib/api'
 import { Button } from '../ui/controls'
+import { Chip } from '../ui/Chip'
 import { ModelLabel } from '../ui/ModelLabel'
 import { ApiInfo, C } from '../ui/Tooltip'
 
@@ -48,18 +49,16 @@ export function SmartApproveInfo({ rec }: { rec: SmartApproveRecord }): React.JS
         </p>
       )}
       {!!(rec.usage?.cachedTokens || rec.usage?.cacheWriteTokens) && (
-        <p data-testid="smart-cache-usage" className="text-[11px] text-subtle tabular-nums">
+        <p data-testid="smart-cache-usage" className="text-[12px] text-subtle tabular-nums">
           cache: {formatTokens(rec.usage.cachedTokens ?? 0)} lidos ·{' '}
           {formatTokens(rec.usage.cacheWriteTokens ?? 0)} escritos
         </p>
       )}
-      {rec.error && <p className="text-warning/90">{rec.error}</p>}
+      {rec.error && <p className="text-warning">{rec.error}</p>}
       {rec.response != null && (
         <div>
-          <div className="mb-1 text-[11px] text-subtle">Resposta do juiz:</div>
-          <pre className="max-h-40 overflow-auto rounded-lg border border-border bg-bg/80 p-2 font-mono text-[11px] whitespace-pre-wrap text-fg/90">
-            {rec.response || '(vazia)'}
-          </pre>
+          <div className="mb-1 text-[12px] text-subtle">Resposta do juiz:</div>
+          <pre className="step-block max-h-40">{rec.response || '(vazia)'}</pre>
         </div>
       )}
     </ApiInfo>
@@ -78,28 +77,31 @@ function costText(rec: SmartApproveRecord): string {
 export function SmartApproveLine({
   rec,
   messageId,
-  pending
+  pending,
+  bare
 }: {
   rec: SmartApproveRecord
   messageId?: string
   pending?: boolean
+  /** Dentro de um passo/aprovação: sem padding nem fundo próprios (o contêiner já espaça). */
+  bare?: boolean
 }): React.JSX.Element {
   const run = useStore((s) => s.run)
   const head =
     rec.decision === 'approve'
-      ? { icon: ShieldCheck, text: 'Liberado pelo Smart-Approve', cls: 'text-success/90' }
+      ? { icon: ShieldCheck, text: 'Liberado pelo Smart-Approve', cls: 'text-success' }
       : rec.decision === 'reject'
-        ? { icon: ShieldX, text: 'Negado pelo Smart-Approve', cls: 'text-danger/90' }
+        ? { icon: ShieldX, text: 'Negado pelo Smart-Approve', cls: 'text-danger' }
         : rec.fallback
           ? {
               icon: ShieldAlert,
               text: `Smart-Approve não decidiu (${FALLBACK_LABEL[rec.fallback]})`,
-              cls: 'text-warning/90'
+              cls: 'text-warning'
             }
           : {
               icon: ShieldQuestion,
               text: 'Smart-Approve sugeriu perguntar',
-              cls: 'text-warning/90'
+              cls: 'text-warning'
             }
   const Icon = head.icon
   const reason = (rec.fallback ? rec.error : rec.reason) ?? ''
@@ -107,7 +109,7 @@ export function SmartApproveLine({
   const action =
     rec.decision === 'reject' && messageId ? (
       rec.overridden ? (
-        <span data-testid="smart-overridden" className="shrink-0 pt-px text-[11.5px] text-subtle">
+        <span data-testid="smart-overridden" className="shrink-0 pt-px text-[12px] text-subtle">
           Liberado · o agente pode repetir esta chamada uma vez
         </span>
       ) : (
@@ -125,12 +127,7 @@ export function SmartApproveLine({
     <div
       data-testid="smart-approve-line"
       data-decision={rec.decision}
-      className={cn(
-        'px-3.5 py-2',
-        !pending && 'border-t border-border/70',
-        rec.decision === 'approve' && 'bg-success/[0.035]',
-        rec.decision === 'reject' && 'bg-danger/[0.04]'
-      )}
+      className={cn(!bare && 'px-3.5 py-2', !pending && !bare && 'border-t border-border')}
     >
       <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[12px]">
         <Icon className={cn('size-3.5 shrink-0', head.cls)} />
@@ -140,38 +137,36 @@ export function SmartApproveLine({
           providerId={rec.providerId}
           model={rec.model}
           short
-          className="max-w-full shrink-0 text-[11.5px]"
-          modelClassName="font-mono text-muted"
+          className="max-w-full shrink-0 text-[12px] text-muted"
         />
         {meta && (
-          <span className="shrink-0 text-[11px] whitespace-nowrap text-faint tabular-nums">
+          <span className="shrink-0 text-[12px] whitespace-nowrap text-faint tabular-nums">
             · {meta}
           </span>
         )}
         <SmartApproveInfo rec={rec} />
         {rec.category && (
-          <span
-            data-testid="smart-category"
-            data-category={rec.category}
-            title="Categoria dada pelo juiz"
-            className="shrink-0 rounded bg-hover px-1.5 py-px text-[10.5px] text-muted"
+          <Chip
+            testId="smart-category"
+            data={{ category: rec.category }}
+            tip="Categoria dada pelo juiz"
           >
             {categoryLabel(rec.category)}
-          </span>
+          </Chip>
         )}
         {rec.wouldReject && (
-          <span
-            data-testid="smart-would-reject"
-            title="O juiz respondeu negar, mas “O juiz pode negar” está desligado (configurações do chat → Tools → Smart-Approve → Avançado): a decisão fica com você."
-            className="shrink-0 rounded bg-warning/10 px-1.5 py-px text-[10.5px] text-warning/90"
+          <Chip
+            tone="warning"
+            testId="smart-would-reject"
+            tip="O juiz respondeu negar, mas “O juiz pode negar” está desligado (configurações do chat → Tools → Smart-Approve → Avançado): a decisão fica com você."
           >
             teria negado
-          </span>
+          </Chip>
         )}
       </div>
       {rec.judged && rec.judged.length > 0 && rec.decision !== 'approve' && (
         <p
-          className="mt-0.5 truncate pl-5 font-mono text-[11px] text-subtle"
+          className="mt-0.5 truncate pl-5 font-mono text-[12px] text-subtle"
           title={rec.judged.join('\n')}
         >
           avaliou: {rec.judged.join(' · ')}

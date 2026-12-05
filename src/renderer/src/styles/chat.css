@@ -1,0 +1,319 @@
+/* Estilos da área "chat" do design system (ver DESIGN.md §6). Só tokens — nunca cor crua. */
+
+/* Na camada `components`: utilitários do Tailwind no mesmo elemento ainda podem ajustar. */
+@layer components {
+  /* ---------- Balões ---------- */
+
+  /* Usuário: à direita, cor do balão (Sólido / Suave / Clássico). Dentro dele os tokens de texto,
+     borda, estado e destaque viram derivados da cor do texto do balão — links, menções `@caminho`,
+     código e metadados continuam legíveis no Sólido amarelo/azul e no Suave/Clássico. */
+  .user-bubble {
+    --color-fg: var(--color-on-bubble);
+    --color-muted: color-mix(in srgb, var(--color-on-bubble) 86%, transparent);
+    --color-subtle: color-mix(in srgb, var(--color-on-bubble) 72%, transparent);
+    --color-faint: color-mix(in srgb, var(--color-on-bubble) 58%, transparent);
+    --color-accent: var(--color-on-bubble);
+    --color-accent-strong: var(--color-on-bubble);
+    --color-accent-soft: color-mix(in srgb, var(--color-on-bubble) 14%, transparent);
+    --color-on-accent: var(--color-bubble);
+    --color-success: var(--color-on-bubble);
+    --color-warning: var(--color-on-bubble);
+    --color-danger: var(--color-on-bubble);
+    --color-border: color-mix(in srgb, var(--color-on-bubble) 22%, transparent);
+    --color-border-strong: color-mix(in srgb, var(--color-on-bubble) 32%, transparent);
+    --color-hover: color-mix(in srgb, var(--color-on-bubble) 10%, transparent);
+    --color-active: color-mix(in srgb, var(--color-on-bubble) 16%, transparent);
+    --color-control: color-mix(in srgb, var(--color-on-bubble) 10%, transparent);
+    background: var(--color-bubble);
+    color: var(--color-on-bubble);
+  }
+  .user-bubble ::selection {
+    background: color-mix(in srgb, var(--color-on-bubble) 30%, transparent);
+  }
+  /* Mensagem do lado do usuário que não foi digitada aqui (outro chat, agente pai, irmão): mesmo
+     formato, em tom suave da cor do tema sobre a superfície (como os membros de canal do OpenBot). */
+  .origin-bubble {
+    background: color-mix(in srgb, var(--color-accent) 16%, var(--color-surface));
+    color: var(--color-fg);
+  }
+  .user-bubble,
+  .origin-bubble {
+    --bubble-px: 12px;
+    --bubble-py: 8px;
+    max-width: min(92%, max(420px, 50%), 800px);
+    padding: var(--bubble-py) var(--bubble-px);
+    border-radius: var(--radius-bubble);
+    font-size: 14px;
+    line-height: 1.65;
+    letter-spacing: -0.15px;
+    overflow-wrap: anywhere;
+  }
+
+  /* Assistente: SEM balão — o texto da resposta vai direto na folha, na largura toda da coluna
+     (pedido do usuário, 2026-12-05: "do jeito antigo, direto no chat em full width, era melhor"). A
+     classe fica (marca o texto da resposta: voz, conversa remota) mas não desenha nada. */
+  .assistant-bubble {
+    min-width: 0;
+  }
+
+  /* Passos fora dos balões (ferramentas, raciocínio, subagentes, memória, skills, agendamentos,
+     extração — DESIGN §6): SEM caixa. Cabeçalho = linha de 28 px (`.step-head`); corpo expandido
+     recuado com uma linha de 1 px à esquerda (`.step-body`); argumentos/saída em bloco de um tom só
+     (`.step-block`). `.chat-step` fica como marcador do contexto (campos e Markdown sem moldura). */
+  .chat-step {
+    min-width: 0;
+  }
+  /* Passo que PEDE algo do usuário (aprovação): a única moldura — fundo de aviso 8% + anel 30%.
+     Dentro dela nada repete bordas (o corpo perde a linha lateral; separação por espaçamento). */
+  .chat-step-warning {
+    border-radius: 12px;
+    padding: 2px;
+    background: color-mix(in srgb, var(--color-warning) 8%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 30%, transparent);
+  }
+
+  /* Cabeçalho do passo: chevron 12 (gira 90° quando aberto), ícone 14 `subtle`, nome 13/500 `fg`,
+     resumo 13 `subtle`, estado à direita 12 px; hover `bg-hover` raio 8. */
+  .step-head {
+    display: flex;
+    min-width: 0;
+    height: 28px;
+    align-items: center;
+    gap: 8px;
+    padding-inline: 8px;
+    border-radius: 8px;
+    font-size: 13px;
+    line-height: 18px;
+    cursor: default;
+    user-select: none;
+  }
+  .step-head:hover {
+    background: var(--color-hover);
+  }
+  .step-head:focus-visible {
+    outline: none;
+    background: var(--color-hover);
+  }
+  .step-chevron {
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+    color: var(--color-faint);
+    transition: transform 150ms var(--ease-out-strong);
+  }
+  .step-chevron[data-open='true'] {
+    transform: rotate(90deg);
+  }
+  .step-icon {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+    color: var(--color-subtle);
+  }
+  .step-name {
+    flex-shrink: 0;
+    font-weight: 500;
+    color: var(--color-fg);
+  }
+  .step-sum {
+    min-width: 0;
+    flex: 1 1 0%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    color: var(--color-subtle);
+  }
+  /* metadados à direita do cabeçalho (cwd, tokens, id, hora): 12 px `faint` tabular */
+  .step-meta {
+    flex-shrink: 0;
+    font-size: 12px;
+    color: var(--color-faint);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+  }
+
+  /* Corpo do passo: recuado sob o chevron, linha de 1 px à esquerda, sem divisores internos. */
+  .step-body {
+    display: flex;
+    min-width: 0;
+    flex-direction: column;
+    gap: 8px;
+    margin: 2px 0 6px 13px;
+    padding: 4px 0 4px 12px;
+    border-left: 1px solid var(--color-border);
+    font-size: 13px;
+    line-height: 1.55;
+    color: var(--color-muted);
+  }
+  .chat-step-warning .step-body {
+    margin: 0;
+    padding: 4px 10px 8px;
+    border-left: 0;
+  }
+  /* rótulo de seção dentro do corpo ("Argumentos", "Resultado") */
+  .step-label {
+    display: flex;
+    min-height: 24px;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--color-subtle);
+  }
+  /* Argumentos / saída / log: bloco de um tom só, sem borda (mono 12/18, até 220 px, rola). */
+  .step-block {
+    max-height: 220px;
+    overflow: auto;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--color-control);
+    font-family: var(--font-mono);
+    font-size: 12px;
+    line-height: 18px;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--color-muted);
+  }
+  /* aviso/estado de uma linha dentro do passo (subagente aguardando, falhou): ícone + 13 px, sem faixa */
+  .step-note {
+    display: flex;
+    min-width: 0;
+    align-items: center;
+    gap: 8px;
+    font-size: 13px;
+    color: var(--color-muted);
+  }
+  .step-note > svg:first-child {
+    width: 14px;
+    height: 14px;
+    flex-shrink: 0;
+  }
+
+  /* Marcador de sistema (chamada, compactação, agendamento): centralizado, 13 px `subtle`, sem
+     linhas laterais nem degradê; a pílula `bg-hover` é opcional. */
+  .chat-marker {
+    display: flex;
+    min-height: 24px;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin: 8px auto 16px;
+    max-width: min(680px, 100%);
+    font-size: 13px;
+    line-height: 18px;
+    color: var(--color-subtle);
+    text-align: center;
+  }
+
+  /* Cards acima do campo de mensagem (fila, pendências, avisos): superfície opaca, raio 14 — o texto
+     deles não se mistura com as mensagens que passam por trás. */
+  .stack-card {
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+    box-shadow: inset 0 0 0 1px var(--color-border);
+  }
+  /* idem, pedindo algo do usuário (aprovação na fila): tom de aviso sobre a superfície */
+  .stack-card-warning {
+    background: color-mix(in srgb, var(--color-warning) 8%, var(--color-surface));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-warning) 30%, transparent);
+  }
+  .stack-card-danger {
+    background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-danger) 28%, transparent);
+  }
+
+  /* ---------- Código (Markdown) ----------
+     Na folha (resposta do assistente): um bloco de um tom só — superfície, raio 12, SEM borda. */
+  .md .code-block {
+    margin: 12px 0;
+    overflow: hidden;
+    border-radius: 12px;
+    background: var(--color-surface);
+  }
+  .md .code-block pre {
+    margin: 0;
+    padding: 6px 14px 12px;
+    overflow-x: auto;
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 19px;
+  }
+}
+
+/* ---------- Código e tabela dentro dos balões do usuário (fora da camada: vencem as margens do `.md`) ---
+   Sem moldura própria (nada de borda dentro de borda). Filho direto do texto, o bloco vira uma faixa
+   de ponta a ponta do balão, um tom mais fundo que ele; o primeiro/último encosta no topo/fundo e
+   herda os cantos. Mensagem que é só código: o próprio balão é o bloco (sem segundo tom). */
+:is(.user-bubble, .origin-bubble) .md .code-block {
+  border: 0;
+  background: color-mix(in srgb, var(--color-bg) 60%, var(--color-surface));
+}
+.user-bubble .md .code-block {
+  background: color-mix(in srgb, var(--color-on-bubble) 9%, transparent);
+}
+:is(.user-bubble, .origin-bubble) > .md > .code-block {
+  margin-inline: calc(-1 * var(--bubble-px));
+  border-radius: 0;
+}
+:is(.user-bubble, .origin-bubble) > .md > .code-block:first-child {
+  margin-top: calc(-1 * var(--bubble-py));
+  border-start-start-radius: var(--radius-bubble);
+  border-start-end-radius: var(--radius-bubble);
+}
+:is(.user-bubble, .origin-bubble) > .md > .code-block:last-child {
+  margin-bottom: calc(-1 * var(--bubble-py));
+  border-end-start-radius: var(--radius-bubble);
+  border-end-end-radius: var(--radius-bubble);
+}
+:is(.user-bubble, .origin-bubble) > .md > .code-block:only-child {
+  background: transparent;
+}
+/* o cabeçalho (linguagem · Copiar) e o código alinham com o texto do balão */
+:is(.user-bubble, .origin-bubble) > .md > .code-block > .code-head {
+  padding-inline: var(--bubble-px) 8px;
+}
+:is(.user-bubble, .origin-bubble) > .md > .code-block pre {
+  padding-inline: var(--bubble-px);
+}
+/* tabela no balão: sem o anel externo (as linhas internas bastam) */
+:is(.user-bubble, .origin-bubble) .md .md-table {
+  box-shadow: none;
+}
+
+/* Campos dentro do composer (questionário "Outro", formulário do conector): o composer já é a
+   moldura — o campo fica só no tom (`hover`), a borda volta no foco. Mesma regra dos cards. */
+:is(.composer-card, .inline-form) .field:not(:focus, :focus-within) {
+  border-color: transparent;
+}
+:is(.composer-card, .inline-form) .field {
+  background: var(--color-hover);
+}
+
+/* Markdown dentro de um passo ou card da pilha (resumo da compactação, callback de subagente…):
+   a mesma regra — nada de moldura dentro de moldura. O bloco de código vira um bloco de um tom só
+   (`control`, raio 8, como os argumentos do passo) e a tabela perde o anel externo. */
+:is(.chat-step, .stack-card) .md .code-block {
+  border: 0;
+  background: var(--color-control);
+}
+:is(.chat-step, .stack-card) .md .md-table {
+  box-shadow: none;
+}
+
+/* Hover do botão de ação neutra (enviar, parar, concluir): um tom em direção ao texto dele, por
+   token (sem opacidade improvisada `bg-action/85`). Fora de camada: vence o `bg-action`. */
+.action-hover:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--color-action) 86%, var(--color-on-action));
+}
+
+/* Metadados das mensagens e dos passos (modelo · tokens · custo · tempo · hora; tamanho do resultado
+   e diretório do shell no cabeçalho do passo): só aparecem com o mouse em cima da mensagem/passo ou
+   com o foco dentro dela (pedido do usuário, 2026-12-05). O espaço fica reservado — nada pula. */
+.group\/msg .meta-reveal,
+.chat-step .step-meta {
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.group\/msg:is(:hover, :focus-within) .meta-reveal,
+.chat-step:is(:hover, :focus-within) .step-meta {
+  opacity: 1;
+}

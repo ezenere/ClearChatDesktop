@@ -1,11 +1,13 @@
 import hljs from 'highlight.js/lib/core'
 import json from 'highlight.js/lib/languages/json'
+import { CircleAlert, Info } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 import type { RequestPreview as Preview } from '@shared/ipc'
 import { api, errorMessage } from '../../lib/api'
 import { useStore } from '../../store'
 import { CopyButton } from '../chat/Markdown'
 import { Modal } from '../ui/layers'
+import { Chip } from '../ui/Chip'
 import { Spinner } from '../ui/controls'
 
 hljs.registerLanguage('json', json)
@@ -17,7 +19,7 @@ function Json({ value }: { value: unknown }): React.JSX.Element {
   )
   return (
     <pre
-      className="hljs overflow-auto rounded-xl border border-border !bg-[#0d0d12] px-4 py-3 font-mono text-[11.5px] leading-[1.6] break-words whitespace-pre-wrap"
+      className="hljs overflow-auto rounded-lg border border-border !bg-control px-4 py-3 font-mono text-[12px] leading-[1.6] break-words whitespace-pre-wrap"
       dangerouslySetInnerHTML={{ __html: html }}
     />
   )
@@ -51,25 +53,25 @@ function PreviewBody({ sessionId }: { sessionId: string }): React.JSX.Element {
 
   if (!res) {
     return (
-      <div className="flex items-center gap-2 py-8 text-xs text-subtle">
+      <div className="flex items-center gap-2 py-8 text-[13px] text-subtle">
         <Spinner /> Montando request…
       </div>
     )
   }
   if (!data) {
     return (
-      <div className="rounded-xl border border-danger/25 bg-danger/[0.06] px-3.5 py-3 text-xs text-danger">
-        {res.error}
+      <div className="alert alert-danger text-danger">
+        <CircleAlert />
+        <span className="min-w-0 break-words">{res.error}</span>
       </div>
     )
   }
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-2 rounded-xl border border-border bg-bg/50 px-3.5 py-2.5 font-mono text-[12px]">
-        <span className="rounded bg-success/10 px-1.5 py-0.5 text-[10.5px] font-semibold text-success">
-          POST
-        </span>
-        <span data-testid="preview-url" className="min-w-0 flex-1 truncate text-fg/90">
+      {/* URL numa linha de um tom só (o JSON abaixo é que é o bloco de código) */}
+      <div className="flex h-9 items-center gap-2 rounded-lg bg-control pr-1 pl-3 font-mono text-[12px]">
+        <Chip tone="success">POST</Chip>
+        <span data-testid="preview-url" className="min-w-0 flex-1 truncate text-fg">
           {data.url}
         </span>
         <span className="flex items-center font-sans">
@@ -78,21 +80,15 @@ function PreviewBody({ sessionId }: { sessionId: string }): React.JSX.Element {
         </span>
       </div>
       <div>
-        <div className="mb-1.5 text-[11px] font-semibold tracking-[0.06em] text-subtle uppercase">
-          Headers
-        </div>
+        <div className="mb-1.5 text-[13px] font-medium text-subtle">Headers</div>
         <Json value={data.headers} />
       </div>
       <div>
-        <div className="mb-1.5 text-[11px] font-semibold tracking-[0.06em] text-subtle uppercase">
-          Body
-        </div>
+        <div className="mb-1.5 text-[13px] font-medium text-subtle">Body</div>
         {data.notes?.map((n) => (
-          <div
-            key={n}
-            className="mb-2 rounded-lg border border-accent/20 bg-accent-soft/40 px-3 py-2 text-[11.5px] text-muted"
-          >
-            {n}
+          <div key={n} className="alert alert-accent mb-2">
+            <Info />
+            <span className="min-w-0">{n}</span>
           </div>
         ))}
         <Json value={data.body} />

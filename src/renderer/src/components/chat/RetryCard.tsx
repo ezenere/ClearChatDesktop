@@ -5,7 +5,7 @@ import { RotateCw, WifiOff, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { RetryRequest } from '@shared/types'
 import { useStore } from '../../store'
-import { Button, Kbd } from '../ui/controls'
+import { Button } from '../ui/controls'
 
 export function RetryForm({ request }: { request: RetryRequest }): React.JSX.Element {
   const retryConnection = useStore((s) => s.retryConnection)
@@ -53,15 +53,15 @@ export function RetryForm({ request }: { request: RetryRequest }): React.JSX.Ele
       <div className="flex items-start gap-2.5">
         <WifiOff className="mt-0.5 size-4 shrink-0 text-warning" />
         <div className="min-w-0 flex-1">
-          <p className="text-[13.5px] font-medium text-fg">Falha de conexão com o provedor</p>
+          <p className="text-[14px] font-medium text-fg">Falha de conexão com o provedor</p>
           <p
             data-testid="retry-error"
-            className="mt-0.5 line-clamp-3 font-mono text-[11.5px] break-words text-muted"
+            className="mt-1 line-clamp-3 font-mono text-[12px] break-words text-muted"
             title={request.error}
           >
             {request.error}
           </p>
-          <p className="mt-1 text-[11.5px] text-subtle">
+          <p className="mt-1 text-[12px] text-subtle">
             {request.providerName ? `${request.providerName} · ` : ''}
             {request.model} · a resposta parcial foi descartada; tentar de novo repete a mesma
             chamada do zero.
@@ -76,7 +76,7 @@ export function RetryForm({ request }: { request: RetryRequest }): React.JSX.Ele
               onClick={retry}
               icon={<RotateCw className="size-3.5" />}
             >
-              Tentar de novo <Kbd>Enter</Kbd>
+              Tentar de novo <span className="font-normal">Enter</span>
             </Button>
             <Button
               variant="secondary"
@@ -86,7 +86,7 @@ export function RetryForm({ request }: { request: RetryRequest }): React.JSX.Ele
               onClick={cancel}
               icon={<X className="size-3.5" />}
             >
-              Cancelar <Kbd>Esc</Kbd>
+              Cancelar <span className="font-normal text-subtle">Esc</span>
             </Button>
           </div>
         </div>

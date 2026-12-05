@@ -58,6 +58,7 @@ import { useStore, type ToolRun } from '../../store'
 import { MessageInfo, TaskInfo } from '../apiDocs'
 import { ApiInfo, C, Tip } from '../ui/Tooltip'
 import { Button, Spinner } from '../ui/controls'
+import { Chip } from '../ui/Chip'
 import { CopyButton } from './Markdown'
 import { StatusDot } from './SessionSwitcher'
 import { ModelLabel } from '../ui/ModelLabel'
@@ -359,7 +360,7 @@ function StatusChip({
     },
     ok: { label: 'ok', cls: 'text-success', icon: <Check className="size-3.5" />, iconOnly: true },
     error: { label: 'erro', cls: 'text-danger', icon: <X className="size-3.5" />, iconOnly: true },
-    denied: { label: 'negada', cls: 'text-danger/90', icon: <Ban className="size-3" /> },
+    denied: { label: 'negada', cls: 'text-danger', icon: <Ban className="size-3" /> },
     cancelled: { label: 'interrompida', cls: 'text-subtle', icon: <Ban className="size-3" /> },
     pending: { label: 'pendente', cls: 'text-faint', icon: null }
   }
@@ -378,7 +379,7 @@ function StatusChip({
   ) : (
     <span
       data-status={status}
-      className={cn('inline-flex shrink-0 items-center gap-1 text-[11px]', s.cls)}
+      className={cn('inline-flex shrink-0 items-center gap-1 text-[12px]', s.cls)}
     >
       {s.icon}
       {s.label}
@@ -405,19 +406,35 @@ function Section({
   live?: boolean
 }): React.JSX.Element {
   return (
-    <div className="px-3.5 py-2.5">
-      <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="text-[11px] font-medium text-subtle">{label}</span>
+    <div className="min-w-0">
+      <div className="step-label mb-1">
+        <span>{label}</span>
         {info}
         {live && <span className="size-1.5 animate-pulse-soft rounded-full bg-accent-strong" />}
-        <CopyButton text={text} className="-my-1 ml-auto" />
+        <CopyButton text={text} className="ml-auto" />
       </div>
-      <pre className="max-h-80 overflow-auto rounded-lg bg-bg/70 px-3 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap text-fg/85">
-        {text || <span className="text-faint italic">(vazio)</span>}
-      </pre>
+      <pre className="step-block">{text || <span className="text-faint italic">(vazio)</span>}</pre>
     </div>
   )
 }
+
+/** Resumo do cabeçalho em mono só quando é o que se copia (comando, caminho, padrão, URL, id). */
+const MONO_SUMMARY = new Set([
+  'shell',
+  'bash',
+  'process_start',
+  'process_logs',
+  'process_stop',
+  'read_file',
+  'write_file',
+  'edit_file',
+  'list_dir',
+  'search_files',
+  'find_files',
+  'present_file',
+  'browse_url',
+  'cancel_subagent'
+])
 
 export function ToolCard({
   call,
@@ -547,60 +564,204 @@ export function ToolCard({
   const outcome = result ? approvalOutcome(result.meta) : null
   const subFailed = isDelegate && liveSub?.status === 'error'
   const subError = useStore((s) => (subFailed && subId ? s.errors[subId] : undefined))
+  const asking = !!approval || hosted.length > 0
+  const monoSum = !mcp && MONO_SUMMARY.has(name)
+  // corpo do passo (recuado, com a linha à esquerda): o que fica sempre à vista (tarefa do
+  // subagente, mensagem entre chats, memória, skill, conector, processo, mídia, pergunta) + os
+  // argumentos/resultado quando aberto + avisos de estado
+  const body: ReactNode[] = []
+  // negada/bloqueada: a linha do porquê (expande os detalhes) abre o corpo do passo
+  if (result && outcome?.kind === 'denied')
+    body.push(
+      <DeniedStrip key="denied" outcome={outcome} meta={result.meta} messageId={result.id} />
+    )
+  if (isDelegate && !streaming)
+    body.push(
+      <div key="delegate" className="flex min-w-0 items-center gap-2.5">
+        {background && (
+          <Chip tone="accent" testId="bg-badge">
+            em segundo plano
+            {liveSub && <StatusDot status={liveSub.status} />}
+          </Chip>
+        )}
+        <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-relaxed text-muted">
+          {typeof args?.task === 'string' ? args.task : ''}
+        </p>
+        {liveSub && (
+          <ModelLabel
+            providerId={liveSub.providerId ?? chatProviderId}
+            model={liveSub.model}
+            short
+            className="max-w-[200px] shrink-0 text-[12px] text-faint"
+          />
+        )}
+        <TaskInfo task={typeof args?.task === 'string' ? args.task : null} side="left" />
+        {subId && <OpenSubButton onClick={() => void openChat(chatId, subId)} />}
+      </div>
+    )
+  if (name === 'send_to_chat' && !streaming)
+    body.push(
+      <div key="send" className="min-w-0">
+        <div className="flex items-center gap-2.5">
+          <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-relaxed text-muted">
+            {typeof args?.message === 'string' ? args.message : ''}
+          </p>
+          {targetChat && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => void openChat(targetChat.id)}
+              icon={<ArrowUpRight className="size-3.5" />}
+            >
+              Abrir chat
+            </Button>
+          )}
+        </div>
+        {args?.wait_for_reply === true && result?.meta.toolStatus === 'ok' && (
+          <p
+            data-testid="inter-chat-reply"
+            className="mt-2 line-clamp-4 rounded-lg bg-control px-3 py-2 text-[13px] leading-relaxed whitespace-pre-wrap text-fg"
+          >
+            {resultText.replace(/^Resposta do chat [^\n]*:\n\n/, '')}
+          </p>
+        )}
+      </div>
+    )
+  if (resultMedia.length > 0 && !streaming)
+    body.push(<ToolResultMedia key="media" parts={resultMedia} />)
+  if (name === 'ask_user' && !streaming)
+    body.push(
+      <AskUserCardBody key="ask" args={args} result={result} pending={!!question && !result} />
+    )
+  if (isMemoryTool(call.name) && !streaming)
+    body.push(
+      <MemoryToolBody
+        key="memory"
+        name={call.name}
+        args={args}
+        result={result}
+        resultText={resultText}
+      />
+    )
+  if (isSkillTool(call.name) && !streaming)
+    body.push(
+      <SkillToolBody
+        key="skill"
+        name={call.name}
+        args={args}
+        result={result}
+        resultText={resultText}
+      />
+    )
+  if (mcp && !streaming)
+    body.push(
+      <McpToolBody
+        key="mcp"
+        result={result}
+        resultText={resultText}
+        pending={elicitPending && !result}
+      />
+    )
+  if (name === 'process_start' && !streaming)
+    body.push(<ProcessStartInfo key="proc" chatId={chatId} args={args} result={resultText} />)
+  if (targetSub && !streaming)
+    body.push(
+      <div key="target" className="flex min-w-0 items-center gap-2.5">
+        <StatusDot status={targetSub.status} />
+        <p className="line-clamp-2 min-w-0 flex-1 text-[13px] leading-relaxed text-muted">
+          {name === 'message_subagent' && typeof args?.message === 'string'
+            ? args.message
+            : targetSub.title}
+        </p>
+        <OpenSubButton onClick={() => void openChat(chatId, targetSub.id)} />
+      </div>
+    )
+  if (expanded)
+    body.push(
+      <div key="detail" className="flex animate-fade-in flex-col gap-2.5">
+        <Section
+          label="Argumentos"
+          text={prettyJson(call.arguments)}
+          info={
+            <ApiInfo title="Argumentos da chamada">
+              <p>
+                Gerados pelo modelo e mantidos no histórico dentro de{' '}
+                <C>tool_calls[].function.arguments</C> (string JSON) da mensagem{' '}
+                <C>{'role: "assistant"'}</C>, id <C>{call.id}</C>.
+              </p>
+            </ApiInfo>
+          }
+        />
+        {run?.running && run.output != null && !result && (
+          <Section label="Saída (ao vivo)" text={run.output} live />
+        )}
+        {result && (
+          <Section
+            label={`Resultado · ${resultText.length.toLocaleString('pt-BR')} caracteres ≈ ${approxTokens(resultText.length).toLocaleString('pt-BR')} tokens`}
+            text={resultText}
+            info={<MessageInfo msg={result} side="left" />}
+          />
+        )}
+      </div>
+    )
+  if (subRetry && subId)
+    body.push(
+      <div key="retry" data-testid="sub-retry" className="step-note text-fg">
+        <WifiOff className="text-warning" />
+        <span className="min-w-0 flex-1">
+          Subagente aguardando sua decisão (falha de conexão)
+          <span className="block truncate text-[12px] text-subtle">{subRetry.error}</span>
+        </span>
+        <OpenSubButton onClick={() => void openChat(chatId, subId)} />
+      </div>
+    )
+  if (subFailed)
+    body.push(
+      <div key="failed" data-testid="sub-failed" className="step-note text-fg">
+        <CircleX className="text-danger" />
+        <span className="min-w-0 flex-1 truncate">
+          Subagente falhou
+          {subError && <span className="text-muted">: {shortFailure(subError)}</span>}
+        </span>
+      </div>
+    )
+  if (!onScreen && asking)
+    body.push(
+      <div key="queued" className="step-note text-warning">
+        <Hand />
+        Aguardando aprovação — na fila acima do campo de mensagem
+      </div>
+    )
   return (
     <div
       ref={anchorRef}
       data-anchor={anchor}
       data-testid={isDelegate ? 'delegate-card' : mcp ? 'mcp-tool-card' : undefined}
       data-mcp-tool={mcp ? mcp.toolName : undefined}
-      className={cn(
-        'my-2 overflow-hidden rounded-xl border bg-surface/70 transition-colors',
-        approval || hosted.length
-          ? 'border-warning/35 shadow-[0_0_0_3px_rgb(245_181_68/0.06)]'
-          : subFailed
-            ? 'border-danger/30'
-            : 'border-border'
-      )}
+      className={cn('chat-step my-2 rounded-xl', asking && 'chat-step-warning')}
     >
       <div
         role="button"
         tabIndex={0}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => e.key === 'Enter' && setOpen((o) => !o)}
-        className="group flex h-9 items-center gap-2.5 px-3 hover:bg-white/[0.015]"
+        className="step-head group"
       >
-        <ChevronRight
-          className={cn(
-            'size-3.5 shrink-0 text-faint transition-transform duration-150',
-            expanded && 'rotate-90'
-          )}
-        />
-        <Icon
-          className={cn(
-            'size-3.5 shrink-0',
-            isDelegate || mcp ? 'text-accent-strong' : 'text-muted'
-          )}
-        />
-        <span className="shrink-0 text-[12.5px] font-medium text-fg/90">{label}</span>
-        {sum && (
-          <span
-            className={cn(
-              'min-w-0 flex-1 truncate text-[11.5px] text-subtle',
-              // título de tool de conector em texto; nomes/comandos em mono
-              !(mcp && mcp.toolTitle !== mcp.toolName) && 'font-mono'
-            )}
-          >
-            {sum}
-          </span>
+        <ChevronRight className="step-chevron" data-open={expanded} />
+        <Icon className="step-icon" />
+        <span className="step-name">{label}</span>
+        {sum ? (
+          <span className={cn('step-sum', monoSum && 'font-mono text-[12px]')}>{sum}</span>
+        ) : (
+          <span className="flex-1" />
         )}
-        {!sum && <span className="flex-1" />}
         {shellRel && (
           <Tip
             label={`Diretório do shell após o comando: ${shellCwd} — a próxima chamada começa aqui`}
           >
             <span
               data-testid="shell-cwd"
-              className="flex max-w-[160px] shrink-0 items-center gap-1 truncate font-mono text-[10.5px] text-faint"
+              className="step-meta flex max-w-[160px] items-center gap-1 truncate font-mono"
             >
               <FolderOpen className="size-3 shrink-0" />
               <span className="truncate">{shellRel}</span>
@@ -611,10 +772,7 @@ export function ToolCard({
           <Tip
             label={`Enviado ao modelo: ${resultText.length.toLocaleString('pt-BR')} caracteres ≈ ${approxTokens(resultText.length).toLocaleString('pt-BR')} tokens (caracteres ÷ 4)${resultMedia.length ? ` + ${resultMedia.length} ${resultMedia.every((p) => p._attachment?.kind === 'image') ? 'imagem(ns)' : 'arquivo(s)'} (tokens de imagem/PDF contados pelo provider no uso da resposta)` : ''}`}
           >
-            <span
-              data-testid="tool-size"
-              className="shrink-0 text-[10.5px] tabular-nums text-faint"
-            >
+            <span data-testid="tool-size" className="step-meta">
               ~{formatTokens(approxTokens(resultText.length))} tok
               {resultMedia.length ? ' + mídia' : ''}
             </span>
@@ -623,190 +781,35 @@ export function ToolCard({
         <StatusChip status={status} outcome={outcome} meta={result?.meta} />
       </div>
 
-      {result && outcome?.kind === 'denied' && (
-        <DeniedStrip outcome={outcome} meta={result.meta} messageId={result.id} />
-      )}
-
-      {isDelegate && !streaming && (
-        <div className="flex items-center gap-3 border-t border-border/70 px-3.5 py-2.5">
-          {background && (
-            <span
-              data-testid="bg-badge"
-              className="flex shrink-0 items-center gap-1.5 rounded-md bg-accent-soft px-1.5 py-0.5 text-[10.5px] font-medium text-accent-strong"
-            >
-              em segundo plano
-              {liveSub && <StatusDot status={liveSub.status} />}
-            </span>
-          )}
-          <p className="line-clamp-2 min-w-0 flex-1 text-[12.5px] leading-relaxed text-muted">
-            {typeof args?.task === 'string' ? args.task : ''}
-          </p>
-          {liveSub && (
-            <ModelLabel
-              providerId={liveSub.providerId ?? chatProviderId}
-              model={liveSub.model}
-              short
-              className="max-w-[200px] shrink-0 text-[11px] text-faint"
-              modelClassName="font-mono"
-            />
-          )}
-          <TaskInfo task={typeof args?.task === 'string' ? args.task : null} side="left" />
-          {subId && (
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void openChat(chatId, subId)}
-              icon={<ArrowUpRight className="size-3.5" />}
-            >
-              Abrir subsessão
-            </Button>
-          )}
-        </div>
-      )}
-
-      {name === 'send_to_chat' && !streaming && (
-        <div className="border-t border-border/70 px-3.5 py-2.5">
-          <div className="flex items-center gap-3">
-            <p className="line-clamp-2 min-w-0 flex-1 text-[12.5px] leading-relaxed text-muted">
-              {typeof args?.message === 'string' ? args.message : ''}
-            </p>
-            {targetChat && (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => void openChat(targetChat.id)}
-                icon={<ArrowUpRight className="size-3.5" />}
-              >
-                Abrir chat
-              </Button>
-            )}
-          </div>
-          {args?.wait_for_reply === true && result?.meta.toolStatus === 'ok' && (
-            <p
-              data-testid="inter-chat-reply"
-              className="mt-2 line-clamp-4 rounded-lg bg-bg/60 px-3 py-2 text-[12.5px] leading-relaxed whitespace-pre-wrap text-fg/85"
-            >
-              {resultText.replace(/^Resposta do chat [^\n]*:\n\n/, '')}
-            </p>
-          )}
-        </div>
-      )}
-
-      {resultMedia.length > 0 && !streaming && (
-        <div className="border-t border-border/70 px-3.5 py-2.5">
-          <ToolResultMedia parts={resultMedia} />
-        </div>
-      )}
-
-      {name === 'ask_user' && !streaming && (
-        <AskUserCardBody args={args} result={result} pending={!!question && !result} />
-      )}
-
-      {isMemoryTool(call.name) && !streaming && (
-        <MemoryToolBody name={call.name} args={args} result={result} resultText={resultText} />
-      )}
-
-      {isSkillTool(call.name) && !streaming && (
-        <SkillToolBody name={call.name} args={args} result={result} resultText={resultText} />
-      )}
-
-      {mcp && !streaming && (
-        <McpToolBody result={result} resultText={resultText} pending={elicitPending && !result} />
-      )}
-
-      {name === 'process_start' && !streaming && (
-        <ProcessStartInfo chatId={chatId} args={args} result={resultText} />
-      )}
-
-      {targetSub && !streaming && (
-        <div className="flex items-center gap-3 border-t border-border/70 px-3.5 py-2.5">
-          <StatusDot status={targetSub.status} />
-          <p className="line-clamp-2 min-w-0 flex-1 text-[12.5px] leading-relaxed text-muted">
-            {name === 'message_subagent' && typeof args?.message === 'string'
-              ? args.message
-              : targetSub.title}
-          </p>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => void openChat(chatId, targetSub.id)}
-            icon={<ArrowUpRight className="size-3.5" />}
-          >
-            Abrir subsessão
-          </Button>
-        </div>
-      )}
-
-      {expanded && (
-        <div className="animate-fade-in divide-y divide-border/70 border-t border-border/70">
-          <Section
-            label="Argumentos"
-            text={prettyJson(call.arguments)}
-            info={
-              <ApiInfo title="Argumentos da chamada">
-                <p>
-                  Gerados pelo modelo e mantidos no histórico dentro de{' '}
-                  <C>tool_calls[].function.arguments</C> (string JSON) da mensagem{' '}
-                  <C>{'role: "assistant"'}</C>, id <C>{call.id}</C>.
-                </p>
-              </ApiInfo>
-            }
-          />
-          {run?.running && run.output != null && !result && (
-            <Section label="Saída (ao vivo)" text={run.output} live />
-          )}
-          {result && (
-            <Section
-              label={`Resultado · ${resultText.length.toLocaleString('pt-BR')} caracteres ≈ ${approxTokens(resultText.length).toLocaleString('pt-BR')} tokens`}
-              text={resultText}
-              info={<MessageInfo msg={result} side="left" />}
-            />
-          )}
-        </div>
-      )}
-      {subRetry && subId && (
-        <div
-          data-testid="sub-retry"
-          className="flex items-center gap-2 border-t border-warning/20 bg-warning/[0.045] px-3.5 py-2.5 text-[12.5px] text-fg"
-        >
-          <WifiOff className="size-3.5 shrink-0 text-warning" />
-          <span className="min-w-0 flex-1">
-            Subagente aguardando sua decisão (falha de conexão)
-            <span className="block truncate text-[11.5px] text-muted">{subRetry.error}</span>
-          </span>
-          <Button
-            size="sm"
-            variant="secondary"
-            onClick={() => void openChat(chatId, subId)}
-            icon={<ArrowUpRight className="size-3.5" />}
-          >
-            Abrir subsessão
-          </Button>
-        </div>
-      )}
-      {subFailed && (
-        <div
-          data-testid="sub-failed"
-          className="flex items-center gap-2 border-t border-danger/20 bg-danger/[0.05] px-3.5 py-2 text-[12.5px] text-fg"
-        >
-          <CircleX className="size-3.5 shrink-0 text-danger" />
-          <span className="min-w-0 flex-1 truncate">
-            Subagente falhou
-            {subError && <span className="text-muted">: {shortFailure(subError)}</span>}
-          </span>
-        </div>
-      )}
+      {body.length > 0 && <div className="step-body">{body}</div>}
       {onScreen && approval && <ApprovalPrompt request={approval} />}
       {onScreen &&
         !approval &&
         hosted.map((a) => <ApprovalWithDetail key={a.id} request={a} fromSubagent />)}
-      {!onScreen && (approval || hosted.length > 0) && (
-        <div className="flex items-center gap-2 border-t border-warning/20 bg-warning/[0.045] px-3.5 py-2 text-[12px] text-warning/90">
-          <Hand className="size-3.5 shrink-0" />
-          Aguardando aprovação — na fila acima do campo de mensagem
-        </div>
-      )}
     </div>
+  )
+}
+
+/** "Abrir subsessão": um formato só (passo, callback, fila de aprovações, avisos). */
+export function OpenSubButton({
+  onClick,
+  label = 'Abrir subsessão'
+}: {
+  onClick: () => void
+  label?: string
+}): React.JSX.Element {
+  return (
+    <Button
+      size="sm"
+      variant="ghost"
+      onClick={(e) => {
+        e.stopPropagation()
+        onClick()
+      }}
+      icon={<ArrowUpRight className="size-3.5" />}
+    >
+      {label}
+    </Button>
   )
 }
 
@@ -848,8 +851,8 @@ function AskUserCardBody({
     : rawQs.map((q, i) => ({ title: typeof q?.title === 'string' ? q.title : `Pergunta ${i + 1}` }))
   if (pending)
     return (
-      <div data-testid="ask-card-pending" className="border-t border-border/70 px-3.5 py-2.5">
-        <p className="mb-1.5 text-[12px] text-warning/90">
+      <div data-testid="ask-card-pending" className="min-w-0">
+        <p className="mb-1.5 text-[12px] text-subtle">
           Aguardando sua resposta… o questionário está no lugar do campo de mensagem.
         </p>
         <AskUserQuestionsList questions={titles} />
@@ -858,16 +861,16 @@ function AskUserCardBody({
   if (!result) return null
   if (rec?.outcome === 'answered' && rec.answers)
     return (
-      <div data-testid="ask-card-answered" className="border-t border-border/70 px-3.5 py-2.5">
+      <div data-testid="ask-card-answered" className="min-w-0">
         <AskUserAnswers questions={rec.questions} answers={rec.answers} />
         {rec.notes?.length ? (
-          <p className="mt-2 text-[11px] text-faint">{rec.notes.join(' ')}</p>
+          <p className="mt-2 text-[12px] text-faint">{rec.notes.join(' ')}</p>
         ) : null}
       </div>
     )
   if (result.meta.toolStatus === 'cancelled')
     return (
-      <div data-testid="ask-card-cancelled" className="border-t border-border/70 px-3.5 py-2.5">
+      <div data-testid="ask-card-cancelled" className="min-w-0">
         <p className="mb-1.5 text-[12px] text-subtle">
           Não respondido
           {rec?.outcome === 'app-closed' || /app foi fechado/.test(resultText(result))
@@ -899,11 +902,9 @@ function ProcessStartInfo({
   const command = typeof args?.command === 'string' ? args.command : ''
   const waitFor = typeof args?.wait_for === 'string' ? args.wait_for : ''
   return (
-    <div className="border-t border-border/70 px-3.5 py-2.5">
-      <pre className="max-h-24 overflow-auto rounded-lg bg-bg/70 px-3 py-1.5 font-mono text-[11.5px] whitespace-pre-wrap text-fg/85">
-        $ {command}
-      </pre>
-      <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] text-subtle">
+    <div className="min-w-0">
+      <pre className="step-block max-h-24 text-fg">$ {command}</pre>
+      <div className="mt-1.5 flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-subtle">
         {id && <span className="font-mono text-faint">{id}</span>}
         {waitFor && (
           <span>
@@ -915,7 +916,7 @@ function ProcessStartInfo({
             data-testid="process-state"
             className={cn(
               'flex items-center gap-1',
-              proc.status === 'running' ? 'text-success/90' : 'text-faint'
+              proc.status === 'running' ? 'text-success' : 'text-faint'
             )}
           >
             <span
@@ -932,13 +933,15 @@ function ProcessStartInfo({
           </span>
         )}
         {proc?.status === 'running' && (
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="danger"
+            className="ml-auto"
+            icon={<CircleStop className="size-3.5" />}
             onClick={() => void stopProcess(chatId, proc.id)}
-            className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-danger/85 hover:bg-danger/10 hover:text-danger"
           >
-            <CircleStop className="size-3" /> Parar
-          </button>
+            Parar
+          </Button>
         )}
       </div>
     </div>
@@ -954,23 +957,36 @@ export function OrphanApproval({
 }): React.JSX.Element {
   const ref = useAnchor<HTMLDivElement>(anchor)
   const onScreen = useStore((s) => isAnchorShown(s.anchorVis, anchor))
+  // mesmo cabeçalho do passo (ícone + nome + resumo) e os argumentos em bloco de um tom só
+  const name = request.toolName as ToolName
+  const Icon = ICONS[name] ?? Wrench
+  const label = TOOL_LABELS[name] ?? toolLabel(request.toolName)
+  const args = request.args && typeof request.args === 'object' ? request.args : null
+  const sum = summary(request.toolName, args as Record<string, unknown> | null)
   return (
-    <div
-      ref={ref}
-      data-anchor={anchor}
-      className="my-2 overflow-hidden rounded-xl border border-warning/35 bg-surface/70"
-    >
-      <div className="px-3.5 pt-3 font-mono text-[11.5px] whitespace-pre-wrap text-muted">
-        {JSON.stringify(request.args, null, 2)}
+    <div ref={ref} data-anchor={anchor} className="chat-step chat-step-warning my-2 rounded-xl">
+      <div className="step-head hover:bg-transparent">
+        <Icon className="step-icon" />
+        <span className="step-name">{label}</span>
+        {sum ? (
+          <span className={cn('step-sum', MONO_SUMMARY.has(name) && 'font-mono text-[12px]')}>
+            {sum}
+          </span>
+        ) : (
+          <span className="flex-1" />
+        )}
+        <StatusChip status="approval" />
       </div>
-      {onScreen ? (
-        <ApprovalPrompt request={request} />
-      ) : (
-        <div className="mt-2 flex items-center gap-2 border-t border-warning/20 bg-warning/[0.045] px-3.5 py-2 text-[12px] text-warning/90">
-          <Hand className="size-3.5 shrink-0" />
-          Aguardando aprovação — na fila acima do campo de mensagem
-        </div>
-      )}
+      <div className="step-body">
+        <pre className="step-block">{JSON.stringify(request.args, null, 2)}</pre>
+        {!onScreen && (
+          <div className="step-note text-warning">
+            <Hand />
+            Aguardando aprovação — na fila acima do campo de mensagem
+          </div>
+        )}
+      </div>
+      {onScreen && <ApprovalPrompt request={request} />}
     </div>
   )
 }

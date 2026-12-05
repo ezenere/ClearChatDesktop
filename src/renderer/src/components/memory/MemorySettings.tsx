@@ -44,9 +44,10 @@ import {
 } from '../../lib/memory'
 import { useStore } from '../../store'
 import { IconPicker } from '../presets/PresetIcon'
-import { AutoTextarea, Button, Switch } from '../ui/controls'
+import { AutoTextarea, Button, IconButton, Switch } from '../ui/controls'
 import { Select } from '../ui/Select'
 import { Chip } from '../ui/Chip'
+import { SettingsGroup, SettingsRow } from '../ui/settingsRows'
 import { HelpTip, Tip } from '../ui/Tooltip'
 import { useMemoryCollections } from './hooks'
 import { CATEGORY_ICON, CollectionIcon } from './MemoryIcon'
@@ -168,7 +169,7 @@ export function MemoryPages(): React.JSX.Element {
       help: (
         <>
           Coleções globais, cada uma de uma categoria. Os chats e as personas escolhem quais o
-          modelo lê e em qual ele grava (seção <strong className="text-fg/85">Memória</strong> das
+          modelo lê e em qual ele grava (seção <strong className="text-fg">Memória</strong> das
           configurações do chat e da persona). Tudo o que você edita aqui vale para todos.
         </>
       ),
@@ -196,7 +197,7 @@ function SearchBox({
 }): React.JSX.Element {
   return (
     <div className={cn('relative', className)}>
-      <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-faint" />
+      <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-subtle" />
       <input
         value={value}
         onChange={(e) => onChange(e.target.value)}
@@ -208,17 +209,17 @@ function SearchBox({
         }}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="field h-8 pr-7 pl-8 text-[12.5px]"
+        className="field h-9 pr-9 pl-9 text-[13px]"
       />
       {value && (
-        <button
-          type="button"
-          aria-label="Limpar busca"
+        <IconButton
+          size="xs"
+          label="Limpar busca"
           onClick={() => onChange('')}
-          className="absolute top-1/2 right-2 -translate-y-1/2 text-faint hover:text-fg"
+          className="absolute top-1/2 right-1.5 -translate-y-1/2"
         >
-          <X className="size-3.5" />
-        </button>
+          <X />
+        </IconButton>
       )}
     </div>
   )
@@ -243,12 +244,12 @@ function Home({
   const results = query.trim() ? all.filter((m) => matchesMemory(m, query)) : null
 
   return (
-    <div data-testid="memory-settings" className="animate-fade-in space-y-5">
+    <div data-testid="memory-settings" className="animate-fade-in space-y-6">
       <SearchBox value={query} onChange={setQuery} placeholder="Buscar em todas as memórias" />
 
       {results ? (
         <div data-testid="memory-search-results">
-          <div className="mb-1.5 text-[11px] text-subtle">
+          <div className="mb-2 px-0.5 text-[13px] text-subtle">
             {results.length} {results.length === 1 ? 'resultado' : 'resultados'}
           </div>
           <MemoryRows list={results} cols={cols} all={all} onOpen={nav.memory} showCollection />
@@ -259,30 +260,28 @@ function Home({
             const Icon = CATEGORY_ICON[cat]
             const list = sharedCollections(cols, cat)
             return (
-              <section
-                key={cat}
-                data-testid={`memory-settings-cat-${cat}`}
-                className="settings-section"
-              >
-                <div className="mb-1.5 flex items-center gap-2 border-b border-border/50 pb-1.5">
-                  <Icon className="size-3.5 text-muted" strokeWidth={1.75} />
-                  <span className="text-[13px] font-medium text-fg/90">
+              // uma categoria = um card agrupado com uma linha por coleção (DESIGN §7); "Nova
+              // coleção" no cabeçalho; criar/editar abre a linha do formulário dentro do card
+              <section key={cat} data-testid={`memory-settings-cat-${cat}`} className="space-y-2">
+                <div className="flex items-center gap-2 px-0.5">
+                  <Icon className="size-4 shrink-0 text-subtle" strokeWidth={1.75} />
+                  <h3 className="shrink-0 text-[15px] leading-[22px] font-semibold text-fg">
                     {MEMORY_CATEGORY_LABELS[cat]}
-                  </span>
-                  <span className="truncate text-[11px] text-subtle">
+                  </h3>
+                  <span className="min-w-0 truncate text-[13px] text-subtle">
                     {MEMORY_CATEGORY_HINTS[cat]}
                   </span>
                   <Button
                     size="sm"
-                    variant="ghost"
-                    className="ml-auto h-6 px-2 text-[11.5px]"
+                    variant="secondary"
+                    className="ml-auto"
                     icon={<Plus className="size-3.5" />}
                     onClick={() => setCreating(cat)}
                   >
                     Nova coleção
                   </Button>
                 </div>
-                <div className="space-y-1">
+                <div className="group-card">
                   {list.map((c) =>
                     editing === c.id ? (
                       <CollectionForm
@@ -305,7 +304,7 @@ function Home({
                     )
                   )}
                   {list.length === 0 && creating !== cat && (
-                    <p className="px-1 py-1.5 text-[11.5px] text-faint">Nenhuma coleção.</p>
+                    <p className="settings-row text-[13px] text-subtle">Nenhuma coleção.</p>
                   )}
                   {creating === cat && (
                     <CollectionForm
@@ -340,66 +339,71 @@ function CollectionRow({
   const [confirm, setConfirm] = useState(false)
   const run = useStore((s) => s.run)
   const n = c.count ?? 0
+  // linha do card agrupado: o botão de abrir cobre a linha (1º botão — os e2e contam com isso);
+  // editar/apagar aparecem no hover por cima; apagar confirma no lugar
   return (
     <div
       data-testid={`memory-collection-${c.id}`}
-      className="group flex items-center gap-2.5 rounded-lg border border-transparent px-1.5 py-1.5 hover:border-border hover:bg-bg/40"
+      className="settings-row group flex-row! items-center gap-3 hover:bg-hover"
       onMouseLeave={() => setConfirm(false)}
     >
       <button
         type="button"
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+        className="flex min-w-0 flex-1 items-center gap-3 text-left outline-none after:absolute after:inset-0 focus-visible:after:ring-[1.5px] focus-visible:after:ring-subtle focus-visible:after:ring-inset"
       >
         <CollectionIcon collection={c} size="md" />
         <span className="min-w-0 flex-1">
-          <span className="block truncate text-[13px] text-fg/90">{c.name}</span>
-          <span className="block truncate text-[11.5px] text-subtle">
+          <span className="block truncate text-[14px] leading-5 text-fg">{c.name}</span>
+          <span className="mt-0.5 block truncate text-[13px] leading-[18px] text-subtle">
             {c.description || <span className="text-faint">Sem descrição</span>}
           </span>
         </span>
-        <span className="shrink-0 text-[11px] text-subtle tabular-nums">
+        <span className="shrink-0 text-[13px] text-subtle tabular-nums">
           {n} {n === 1 ? 'memória' : 'memórias'}
         </span>
       </button>
-      <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
-        <Tip label="Editar coleção">
-          <button
-            type="button"
-            aria-label={`Editar ${c.name}`}
-            onClick={onEdit}
-            className="grid size-7 place-items-center rounded-md text-subtle hover:bg-hover hover:text-fg"
-          >
-            <Pencil className="size-3.5" />
-          </button>
-        </Tip>
+      <div
+        className={cn(
+          'relative z-10 flex items-center gap-0.5 group-hover:opacity-100 focus-within:opacity-100',
+          !confirm && 'opacity-0'
+        )}
+      >
         {confirm ? (
-          <Button
-            size="sm"
-            variant="danger"
-            onClick={() =>
-              void run(async () => {
-                await api.memory.deleteCollection(c.id)
-                onDeleted()
-              }, 'Erro ao apagar a coleção')
-            }
-          >
-            {n ? `Apagar com ${n} ${n === 1 ? 'memória' : 'memórias'}?` : 'Apagar?'}
-          </Button>
-        ) : (
-          <Tip label="Apagar coleção">
-            <button
-              type="button"
-              aria-label={`Apagar ${c.name}`}
-              onClick={() => setConfirm(true)}
-              className="grid size-7 place-items-center rounded-md text-subtle hover:bg-hover hover:text-danger"
+          <span className="flex items-center gap-1.5">
+            <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+              Cancelar
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              onClick={() =>
+                void run(async () => {
+                  await api.memory.deleteCollection(c.id)
+                  onDeleted()
+                }, 'Erro ao apagar a coleção')
+              }
             >
-              <Trash2 className="size-3.5" />
-            </button>
-          </Tip>
+              {n ? `Apagar com ${n} ${n === 1 ? 'memória' : 'memórias'}?` : 'Apagar?'}
+            </Button>
+          </span>
+        ) : (
+          <>
+            <IconButton size="sm" label={`Editar ${c.name}`} onClick={onEdit}>
+              <Pencil />
+            </IconButton>
+            <IconButton
+              size="sm"
+              label={`Apagar ${c.name}`}
+              className="hover:text-danger"
+              onClick={() => setConfirm(true)}
+            >
+              <Trash2 />
+            </IconButton>
+          </>
         )}
       </div>
-      <ChevronRight className="size-3.5 shrink-0 text-faint" />
+      <ChevronRight aria-hidden className="size-4 shrink-0 text-faint" />
     </div>
   )
 }
@@ -445,7 +449,7 @@ function CollectionForm({
   return (
     <form
       data-testid="memory-collection-form"
-      className="animate-fade-in rounded-xl border border-border-strong/70 bg-bg/40 p-3"
+      className="settings-row animate-fade-in gap-2 py-3!"
       onSubmit={(e) => {
         e.preventDefault()
         void save()
@@ -457,7 +461,7 @@ function CollectionForm({
           aria-label="Escolher ícone"
           aria-expanded={iconsOpen}
           onClick={() => setIconsOpen((o) => !o)}
-          className="rounded-lg transition-opacity hover:opacity-80"
+          className="press rounded-lg outline-none hover:brightness-110 focus-visible:ring-[1.5px] focus-visible:ring-subtle"
         >
           <CollectionIcon collection={{ icon, category }} size="md" />
         </button>
@@ -478,16 +482,12 @@ function CollectionForm({
         />
       </div>
       {iconsOpen && (
-        <div className="mt-2 rounded-lg border border-border bg-bg/40 p-2">
+        <div className="space-y-1.5 py-1">
           <IconPicker value={icon ?? ''} onChange={(v) => setIcon(v || null)} />
           {icon && (
-            <button
-              type="button"
-              onClick={() => setIcon(null)}
-              className="mt-1.5 text-[11px] text-subtle hover:text-fg"
-            >
+            <Button size="sm" variant="ghost" className="-ml-2.5" onClick={() => setIcon(null)}>
               Usar o ícone da categoria
-            </button>
+            </Button>
           )}
         </div>
       )}
@@ -497,9 +497,9 @@ function CollectionForm({
         placeholder="Descrição — vai no índice para o modelo saber o que há aqui"
         aria-label="Descrição da coleção"
         maxLength={MEMORY_LIMITS.collectionDescription}
-        className="field mt-2 h-8 text-[12.5px]"
+        className="field h-8 text-[13px]"
       />
-      <div className="mt-2.5 flex justify-end gap-2">
+      <div className="flex justify-end gap-2 pt-0.5">
         <Button size="sm" variant="ghost" onClick={() => onDone(false)}>
           Cancelar
         </Button>
@@ -557,35 +557,47 @@ function CollectionView({
   return (
     <div data-testid="memory-collection-view" className="animate-fade-in">
       {editing ? (
-        <CollectionForm
-          category={c.category}
-          collection={c}
-          onDone={(saved) => {
-            setEditing(false)
-            if (saved) onChanged()
-          }}
-        />
+        <div className="group-card">
+          <CollectionForm
+            category={c.category}
+            collection={c}
+            onDone={(saved) => {
+              setEditing(false)
+              if (saved) onChanged()
+            }}
+          />
+        </div>
       ) : (
-        <div className="flex items-start gap-3" onMouseLeave={() => setConfirm(false)}>
-          <CollectionIcon collection={c} size="md" className="size-10 [&_svg]:size-5" />
-          <div className="min-w-0 flex-1 pt-0.5">
-            <p className="text-[12.5px] leading-snug text-muted">
-              {c.description || <span className="text-faint">Sem descrição</span>}
+        <div className="flex items-center gap-3" onMouseLeave={() => setConfirm(false)}>
+          <CollectionIcon
+            collection={c}
+            size="md"
+            className="size-9 rounded-xl [&_svg]:size-[18px]"
+          />
+          <div className="min-w-0 flex-1">
+            <p className="text-[14px] leading-5 text-fg">
+              {c.description || <span className="text-subtle">Sem descrição</span>}
             </p>
-            <p className="mt-0.5 text-[11.5px] text-subtle">
+            <p className="mt-0.5 text-[13px] leading-[18px] text-subtle">
               {MEMORY_CATEGORY_LABELS[c.category]} · {own.length}{' '}
               {own.length === 1 ? 'memória' : 'memórias'}
             </p>
           </div>
-          <div className="flex shrink-0 items-center gap-1">
-            <Button
-              size="sm"
-              variant="ghost"
-              icon={<Pencil className="size-3.5" />}
-              onClick={() => setEditing(true)}
-            >
-              Editar
-            </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {confirm ? (
+              <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+                Cancelar
+              </Button>
+            ) : (
+              <Button
+                size="sm"
+                variant="ghost"
+                icon={<Pencil className="size-3.5" />}
+                onClick={() => setEditing(true)}
+              >
+                Editar
+              </Button>
+            )}
             {confirm ? (
               <Button
                 size="sm"
@@ -602,20 +614,20 @@ function CollectionView({
                 {own.length ? ` e ${own.length} ${own.length === 1 ? 'memória' : 'memórias'}` : ''}?
               </Button>
             ) : (
-              <Button
+              <IconButton
                 size="sm"
-                variant="ghost"
+                label="Apagar coleção"
                 className="hover:text-danger"
-                icon={<Trash2 className="size-3.5" />}
                 onClick={() => setConfirm(true)}
-                aria-label="Apagar coleção"
-              />
+              >
+                <Trash2 />
+              </IconButton>
             )}
           </div>
         </div>
       )}
 
-      <div className="mt-4 flex items-center gap-2">
+      <div className="mt-5 flex items-center gap-2">
         <SearchBox
           value={query}
           onChange={setQuery}
@@ -623,9 +635,8 @@ function CollectionView({
           className="min-w-0 flex-1"
         />
         <Button
-          size="sm"
+          size="lg"
           variant="secondary"
-          className="h-8"
           icon={<Plus className="size-3.5" />}
           onClick={() => setCreating(true)}
         >
@@ -646,9 +657,11 @@ function CollectionView({
       )}
       <div className="mt-3">
         {list.length === 0 ? (
-          <p className="py-6 text-center text-[12.5px] text-subtle">
-            {query.trim() ? 'Nada encontrado.' : 'Nenhuma memória nesta coleção.'}
-          </p>
+          <div className="group-card">
+            <p className="settings-row text-[13px] text-subtle">
+              {query.trim() ? 'Nada encontrado.' : 'Nenhuma memória nesta coleção.'}
+            </p>
+          </div>
         ) : (
           <MemoryRows list={list} cols={cols} all={all} onOpen={nav.memory} />
         )}
@@ -671,7 +684,8 @@ function MemoryRows({
   showCollection?: boolean
 }): React.JSX.Element {
   return (
-    <div className="divide-y divide-border/60 rounded-xl border border-border">
+    // card agrupado com divisor recuado (DESIGN §7), não `divide-y` de ponta a ponta
+    <div className="group-card">
       {list.map((m) => {
         const supersededBy = all.find((x) => x.supersedesId === m.id)
         const col = showCollection ? cols.find((c) => c.id === m.collectionId) : undefined
@@ -681,32 +695,28 @@ function MemoryRows({
             type="button"
             data-testid={`memory-row-${m.id}`}
             onClick={() => onOpen(m)}
-            className="group flex w-full items-start gap-3 px-3.5 py-2.5 text-left first:rounded-t-xl last:rounded-b-xl hover:bg-hover/40"
+            className="settings-row group w-full flex-row! items-start gap-3 text-left outline-none hover:bg-hover focus-visible:bg-hover"
           >
             <span className="min-w-0 flex-1">
               <span className="flex items-center gap-1.5">
-                <span className="truncate text-[13px] font-medium text-fg/90">{m.title}</span>
+                <span className="truncate text-[14px] leading-5 text-fg">{m.title}</span>
                 {m.pinned && (
                   <Tip label="Sempre carregar (vai no índice com os tópicos)">
-                    <Pin className="size-3 shrink-0 text-accent-strong" />
+                    <Pin className="size-3.5 shrink-0 text-accent-strong" />
                   </Tip>
                 )}
-                {supersededBy && (
-                  <span className="shrink-0 rounded border border-border px-1 text-[9.5px] text-faint">
-                    substituída
-                  </span>
-                )}
+                {supersededBy && <Chip>substituída</Chip>}
               </span>
-              <span className="mt-0.5 block truncate text-[12px] text-subtle">
+              <span className="mt-0.5 block truncate text-[13px] leading-[18px] text-subtle">
                 {plainMemoryText(m.summary, all) || <span className="text-faint">Sem resumo</span>}
               </span>
               {col && (
-                <span className="mt-0.5 block truncate text-[10.5px] text-faint">
+                <span className="mt-0.5 block truncate text-[12px] text-faint">
                   {MEMORY_CATEGORY_LABELS[col.category]} · {col.name}
                 </span>
               )}
             </span>
-            <span className="shrink-0 pt-0.5 text-[11px] text-faint">
+            <span className="shrink-0 pt-0.5 text-[12px] text-faint">
               Atualizado {memoryDate(m.updatedAt)}
             </span>
           </button>
@@ -722,8 +732,8 @@ function Counter({ text, max }: { text: string; max: number }): React.JSX.Elemen
     <span
       data-testid="memory-counter"
       className={cn(
-        'shrink-0 text-[10.5px] tabular-nums',
-        c.over ? 'text-danger' : c.near ? 'text-warning/90' : 'text-faint'
+        'shrink-0 text-[12px] tabular-nums',
+        c.over ? 'text-danger' : c.near ? 'text-warning' : 'text-faint'
       )}
     >
       {c.label}
@@ -748,7 +758,7 @@ function NewMemoryForm({
   return (
     <form
       data-testid="memory-new-form"
-      className="mt-3 animate-fade-in rounded-xl border border-border-strong/70 bg-bg/40 p-3"
+      className="card mt-3 animate-fade-in p-3"
       onSubmit={(e) => {
         e.preventDefault()
         if (!valid) return
@@ -898,7 +908,7 @@ function InlineEdit({
           }
         }}
         className={cn(
-          'group/edit -mx-1.5 cursor-text rounded-md px-1.5 py-0.5 hover:bg-hover/40',
+          'group/edit -mx-1.5 cursor-text rounded-md px-1.5 py-0.5 hover:bg-hover',
           className
         )}
       >
@@ -997,10 +1007,15 @@ function MemoryDetail({
             required
             label="título"
             onSave={(title) => save({ title })}
-            className="text-[17px] font-semibold tracking-tight"
+            className="text-[15px] leading-[22px] font-semibold"
             inputClassName="h-9 text-[15px] font-semibold"
           />
         </div>
+        {confirm && (
+          <Button size="sm" variant="ghost" onClick={() => setConfirm(false)}>
+            Cancelar
+          </Button>
+        )}
         {confirm ? (
           <Button
             size="sm"
@@ -1029,7 +1044,7 @@ function MemoryDetail({
         )}
       </div>
 
-      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[11.5px] text-subtle">
+      <div className="mt-1 flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[12px] text-subtle">
         <span data-testid="memory-updated">
           Última atualização: {memoryDate(m.updatedAt)} · {UPDATED_BY_LABEL[m.updatedBy]}
         </span>
@@ -1103,8 +1118,8 @@ function MemoryDetail({
         multiline
         placeholder="Sem resumo — clique para escrever"
         onSave={(summary) => save({ summary })}
-        className="text-[13px] leading-relaxed text-fg/90"
-        inputClassName="text-[13px] leading-relaxed"
+        className="text-[14px] leading-relaxed text-fg"
+        inputClassName="text-[14px] leading-relaxed"
       >
         <MemoryText text={m.summary} all={all} onOpen={nav.memory} />
       </InlineEdit>
@@ -1114,8 +1129,8 @@ function MemoryDetail({
           <span
             data-testid="memory-facts-count"
             className={cn(
-              'text-[10.5px] tabular-nums',
-              canAddFact(m.facts) ? 'text-faint' : 'text-warning/90'
+              'text-[12px] tabular-nums',
+              canAddFact(m.facts) ? 'text-faint' : 'text-warning'
             )}
           >
             {m.facts.length}/{MEMORY_LIMITS.facts}
@@ -1127,7 +1142,7 @@ function MemoryDetail({
       <ul data-testid="memory-facts" className="space-y-0.5">
         {m.facts.map((f, i) => (
           <li key={`${i}:${f}`} className="group/fact flex items-start gap-2">
-            <span className="mt-[9px] size-1 shrink-0 rounded-full bg-muted" />
+            <span className="mt-[11px] size-1 shrink-0 rounded-full bg-subtle" />
             <div className="min-w-0 flex-1">
               {editingFact === i ? (
                 <FactEditor
@@ -1139,7 +1154,7 @@ function MemoryDetail({
                 />
               ) : (
                 <p
-                  className="cursor-text rounded-md px-1 py-0.5 text-[13px] leading-relaxed text-fg/90 hover:bg-hover/40"
+                  className="cursor-text rounded-md px-1 py-0.5 text-[14px] leading-relaxed text-fg hover:bg-hover"
                   onClick={() => setEditingFact(i)}
                 >
                   <MemoryText text={f} all={all} onOpen={nav.memory} />
@@ -1147,7 +1162,7 @@ function MemoryDetail({
               )}
             </div>
             {editingFact !== i && (
-              <div className="flex shrink-0 items-center opacity-0 transition-opacity group-hover/fact:opacity-100 focus-within:opacity-100">
+              <div className="flex shrink-0 items-center opacity-0 group-hover/fact:opacity-100 focus-within:opacity-100">
                 <FactBtn
                   label="Subir"
                   disabled={i === 0}
@@ -1177,7 +1192,7 @@ function MemoryDetail({
           </li>
         ))}
         {m.facts.length === 0 && (
-          <li className="px-1 text-[12.5px] text-faint">Nenhum detalhe ainda.</li>
+          <li className="px-1 text-[13px] text-subtle">Nenhum detalhe ainda.</li>
         )}
       </ul>
       {canAddFact(m.facts) ? (
@@ -1188,63 +1203,68 @@ function MemoryDetail({
             void addFact()
           }}
         >
-          <Plus className="size-3.5 shrink-0 text-faint" />
+          <Plus className="size-4 shrink-0 text-faint" />
           <input
             value={adding}
             onChange={(e) => setAdding(e.target.value)}
             placeholder="Adicionar detalhe — use [[slug]] para citar outra memória"
             aria-label="Novo detalhe"
-            className="field h-7 min-w-0 flex-1 px-2 py-0 text-[12.5px]"
+            className="field h-8 min-w-0 flex-1 px-2.5 py-0 text-[13px]"
           />
           {adding && <Counter text={adding} max={MEMORY_LIMITS.fact} />}
         </form>
       ) : (
-        <p className="mt-1.5 pl-3 text-[11.5px] text-subtle">
+        <p className="mt-1.5 pl-3 text-[13px] text-subtle">
           Limite de {MEMORY_LIMITS.facts} detalhes — junte ou remova algum para adicionar.
         </p>
       )}
 
-      <div className="mt-5 space-y-3 border-t border-border/70 pt-4">
-        <div className="flex items-start gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-[13px] text-fg/90">
+      {/* opções da memória num card agrupado (DESIGN §7), sem divisor de ponta a ponta */}
+      <SettingsGroup className="mt-6">
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-1.5">
               Sempre carregar
               <HelpTip label="Sempre carregar">
                 Vai no índice com os detalhes completos (não só título e resumo)
               </HelpTip>
-            </div>
-          </div>
-          <Switch
-            checked={m.pinned}
-            label="Sempre carregar"
-            onChange={(pinned) => void save({ pinned })}
-          />
-        </div>
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5 text-[13px] text-fg/90">
+            </span>
+          }
+          control={
+            <Switch
+              checked={m.pinned}
+              label="Sempre carregar"
+              onChange={(pinned) => void save({ pinned })}
+            />
+          }
+        />
+        <SettingsRow
+          title={
+            <span className="inline-flex items-center gap-1.5">
               Coleção
               <HelpTip label="Coleção">Mover só entre coleções da mesma categoria.</HelpTip>
               <Chip tip="Categoria da memória">{MEMORY_CATEGORY_LABELS[m.category]}</Chip>
-            </div>
-          </div>
-          <Select<string>
-            label="Mover para a coleção"
-            value={m.collectionId}
-            className="h-8 w-[190px] text-[12.5px]"
-            menuMinWidth={220}
-            onChange={(collectionId) =>
-              collectionId !== m.collectionId &&
-              void save({ collectionId }, 'Erro ao mover a memória')
-            }
-            options={[...(col ? [col] : []), ...targets].map((c) => ({
-              value: c.id,
-              label: c.name,
-              description: c.id === m.collectionId ? 'atual' : undefined
-            }))}
-          />
-        </div>
-      </div>
+            </span>
+          }
+          control={
+            <Select<string>
+              label="Mover para a coleção"
+              value={m.collectionId}
+              className="w-[220px]"
+              menuMinWidth={220}
+              onChange={(collectionId) =>
+                collectionId !== m.collectionId &&
+                void save({ collectionId }, 'Erro ao mover a memória')
+              }
+              options={[...(col ? [col] : []), ...targets].map((c) => ({
+                value: c.id,
+                label: c.name,
+                description: c.id === m.collectionId ? 'atual' : undefined
+              }))}
+            />
+          }
+        />
+      </SettingsGroup>
     </div>
   )
 }
@@ -1257,10 +1277,8 @@ function DetailLabel({
   aside?: ReactNode
 }): React.JSX.Element {
   return (
-    <div className="mt-5 mb-1.5 flex items-center gap-2">
-      <span className="text-[11px] font-semibold tracking-[0.06em] text-subtle uppercase">
-        {children}
-      </span>
+    <div className="mt-6 mb-2 flex items-center gap-2 px-0.5">
+      <span className="text-[13px] font-medium text-subtle">{children}</span>
       {aside && <span className="ml-auto">{aside}</span>}
     </div>
   )
@@ -1280,20 +1298,15 @@ function FactBtn({
   children: ReactNode
 }): React.JSX.Element {
   return (
-    <Tip label={label}>
-      <button
-        type="button"
-        aria-label={label}
-        disabled={disabled}
-        onClick={onClick}
-        className={cn(
-          'grid size-6 place-items-center rounded-md text-subtle hover:bg-hover disabled:opacity-30 [&_svg]:size-3',
-          danger ? 'hover:text-danger' : 'hover:text-fg'
-        )}
-      >
-        {children}
-      </button>
-    </Tip>
+    <IconButton
+      size="xs"
+      label={label}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(danger && 'hover:text-danger')}
+    >
+      {children}
+    </IconButton>
   )
 }
 
@@ -1327,26 +1340,22 @@ function FactEditor({
         }}
         minRows={1}
         maxRows={5}
-        className="field min-w-0 flex-1 py-1 text-[13px] leading-relaxed"
+        className="field min-w-0 flex-1 py-1.5 text-[14px] leading-relaxed"
       />
       <span className="flex shrink-0 flex-col items-end gap-1 pt-1.5">
         <Counter text={text} max={MEMORY_LIMITS.fact} />
         <span className="flex gap-1">
-          <button
-            type="button"
-            onClick={onCancel}
-            className="text-[11px] text-subtle hover:text-fg"
-          >
+          <Button size="sm" variant="ghost" onClick={onCancel}>
             Cancelar
-          </button>
-          <button
-            type="button"
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
             disabled={v === null}
             onClick={() => v !== null && onSave(v)}
-            className="text-[11px] text-accent-strong hover:underline disabled:opacity-40"
           >
             Salvar
-          </button>
+          </Button>
         </span>
       </span>
     </div>

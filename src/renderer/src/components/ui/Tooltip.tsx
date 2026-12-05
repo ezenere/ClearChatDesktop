@@ -28,13 +28,12 @@ export function Tip({
           side={side}
           sideOffset={6}
           collisionPadding={8}
-          className="z-[100] flex animate-fade-in items-center gap-2 rounded-md border border-border bg-elevated px-2 py-1 text-xs text-fg shadow-popover select-none"
+          className="z-[100] flex animate-pop-in items-center gap-2 rounded-md bg-elevated/90 px-2 py-1 text-[12px] leading-4 font-medium text-fg shadow-popover backdrop-blur-2xl select-none"
         >
           {label}
+          {/* atalho como texto apagado, sem caixa (DESIGN §5 "Atalho de teclado") */}
           {shortcut && (
-            <kbd className="rounded border border-border-strong px-1 font-sans text-[10px] text-muted">
-              {shortcut}
-            </kbd>
+            <kbd className="font-sans text-[12px] font-normal text-subtle">{shortcut}</kbd>
           )}
         </RT.Content>
       </RT.Portal>
@@ -45,7 +44,7 @@ export function Tip({
 /** Código inline para usar dentro dos textos de (i) e (?). */
 export function C({ children }: { children: ReactNode }): React.JSX.Element {
   return (
-    <code className="rounded bg-white/[0.06] px-1 py-px font-mono text-[11px] text-accent-strong">
+    <code className="rounded bg-hover px-1 py-px font-mono text-[12px] text-accent-strong">
       {children}
     </code>
   )
@@ -82,7 +81,7 @@ export function ApiInfo({
           aria-label="O que é enviado para a API"
           onClick={(e) => e.preventDefault()}
           className={cn(
-            'no-drag inline-flex size-4 shrink-0 items-center justify-center rounded-full text-faint transition-colors hover:text-accent-strong focus-visible:text-accent-strong',
+            'no-drag inline-flex size-4 shrink-0 items-center justify-center rounded-full text-faint hover:text-accent-strong focus-visible:text-accent-strong',
             className
           )}
         >
@@ -95,11 +94,11 @@ export function ApiInfo({
           sideOffset={6}
           collisionPadding={12}
           className={cn(
-            'z-[100] max-h-[min(70vh,520px)] animate-pop-in overflow-y-auto rounded-xl border border-border-strong/70 bg-elevated p-3 text-xs leading-relaxed text-muted shadow-popover',
+            'z-[100] max-h-[min(70vh,520px)] animate-pop-in overflow-y-auto rounded-card bg-elevated/90 p-3.5 text-[12.5px] backdrop-blur-2xl leading-relaxed text-muted shadow-popover',
             wide || code ? 'w-[min(460px,90vw)]' : 'w-[300px]'
           )}
         >
-          <div className="mb-1.5 flex items-center gap-1.5 text-[10px] font-semibold tracking-[0.08em] text-accent-strong uppercase">
+          <div className="mb-1.5 flex items-center gap-1.5 text-[12px] font-medium text-accent-strong">
             <span className="size-1.5 rounded-full bg-accent" />
             Enviado à API
           </div>
@@ -107,8 +106,11 @@ export function ApiInfo({
           {children && <div className="space-y-1.5">{children}</div>}
           {code !== undefined && (
             <div className="mt-2">
-              {codeLabel && <div className="mb-1 text-[11px] text-subtle">{codeLabel}</div>}
-              <pre className="max-h-72 overflow-auto rounded-lg border border-border bg-bg/80 p-2.5 font-mono text-[11px] leading-relaxed whitespace-pre-wrap text-fg/90">
+              {codeLabel && (
+                <div className="mb-1 text-[12px] font-medium text-subtle">{codeLabel}</div>
+              )}
+              {/* bloco dentro do card: um tom só, sem segunda borda (P1) */}
+              <pre className="max-h-72 overflow-auto rounded-lg bg-control p-2.5 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-fg">
                 {code === '' ? <span className="text-subtle italic">(vazio)</span> : code}
               </pre>
             </div>
@@ -163,7 +165,7 @@ export function HelpTip({
           data-testid="help-tip"
           onClick={(e) => e.preventDefault()}
           className={cn(
-            'no-drag inline-flex size-4 shrink-0 items-center justify-center rounded-full align-middle text-faint normal-case transition-colors hover:text-accent-strong focus-visible:text-accent-strong',
+            'no-drag inline-flex size-4 shrink-0 items-center justify-center rounded-full align-middle text-faint normal-case hover:text-accent-strong focus-visible:text-accent-strong',
             className
           )}
         >
@@ -177,7 +179,7 @@ export function HelpTip({
           collisionPadding={12}
           data-testid="help-tip-content"
           className={cn(
-            'z-[100] max-h-[min(70vh,520px)] animate-pop-in overflow-y-auto rounded-xl border border-border-strong/70 bg-elevated p-3 text-xs leading-relaxed font-normal tracking-normal text-muted normal-case shadow-popover',
+            'z-[100] max-h-[min(70vh,520px)] animate-pop-in overflow-y-auto rounded-card bg-elevated/90 p-3.5 text-[12.5px] backdrop-blur-2xl leading-relaxed font-normal tracking-normal text-muted normal-case shadow-popover',
             wide ? 'w-[min(460px,90vw)]' : 'w-[300px]'
           )}
         >

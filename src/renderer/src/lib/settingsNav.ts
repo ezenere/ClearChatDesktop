@@ -71,6 +71,20 @@ export const SETTINGS_NAV: SettingsNavGroup[] = [
         ]
       },
       {
+        id: 'appearance',
+        label: 'Aparência',
+        keywords: [
+          'tema',
+          'modo escuro',
+          'modo claro',
+          'cores',
+          'cor do tema',
+          'fundo tingido',
+          'balões',
+          'visual'
+        ]
+      },
+      {
         id: 'audio',
         label: 'Áudio',
         keywords: ['microfone', 'idioma do ditado', 'idioma', 'voz', 'áudio', 'este dispositivo']

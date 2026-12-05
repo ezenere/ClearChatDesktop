@@ -37,7 +37,7 @@ function TitleBlock({ file }: { file: PresentedFile }): React.JSX.Element {
   const t = presentTitleBlock(file)
   return (
     <span className="flex min-w-0 flex-1 flex-col">
-      <span data-testid="pf-title" className="truncate text-[13px] font-medium text-fg/95">
+      <span data-testid="pf-title" className="truncate text-[13px] font-medium text-fg">
         {t.title}
       </span>
       {t.description && (
@@ -46,7 +46,7 @@ function TitleBlock({ file }: { file: PresentedFile }): React.JSX.Element {
         </span>
       )}
       {t.fileName && (
-        <span data-testid="pf-name" className="truncate font-mono text-[10.5px] text-faint">
+        <span data-testid="pf-name" className="truncate font-mono text-[12px] text-faint">
           {t.fileName}
         </span>
       )}
@@ -97,11 +97,9 @@ function Card({
         })
       }
       className={cn(
-        'group/pf flex items-center gap-1 rounded-xl border pr-1.5 transition-colors',
-        active
-          ? 'border-border-strong bg-active'
-          : 'border-border bg-surface/70 hover:border-border-strong/80 hover:bg-hover/60',
-        disabled && 'opacity-80'
+        // uma linha do grupo (o divisor entre linhas é do contêiner); ativo = fundo, nunca borda
+        'group/pf flex items-center gap-1 pr-1.5',
+        active ? 'bg-active' : !disabled && 'hover:bg-hover'
       )}
     >
       <button
@@ -110,22 +108,17 @@ function Card({
         aria-current={active ? 'true' : undefined}
         aria-label={`Abrir ${file.name} no visualizador`}
         onClick={onOpen}
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-xl px-3 py-2.5 text-left disabled:cursor-default"
+        className="flex min-w-0 flex-1 items-center gap-3 px-3 py-2.5 text-left disabled:cursor-default"
       >
-        <span
-          className={cn(
-            'flex size-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-bg/60',
-            tone
-          )}
-        >
-          <Icon className="size-[18px]" />
+        <span className={cn('icon-tile', tone)} data-size="lg">
+          <Icon />
         </span>
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <TitleBlock file={file} />
           {note && (
             <span
               data-testid="pf-note"
-              className="flex items-center gap-1 text-[11px] text-warning/85"
+              className="flex items-center gap-1 text-[12px] text-warning"
             >
               {note}
             </span>
@@ -133,20 +126,20 @@ function Card({
           {hint && !note && (
             <span
               data-testid="pf-hint"
-              className="flex items-center gap-1 text-[11px] text-warning/85"
+              className="flex items-center gap-1 text-[12px] text-warning"
             >
               <ShieldAlert className="size-3" /> {hint}
             </span>
           )}
         </span>
         {file.size != null && !note && (
-          <span className="shrink-0 text-[10.5px] text-faint tabular-nums">
+          <span className="shrink-0 text-[12px] text-faint tabular-nums">
             {formatBytes(file.size)}
           </span>
         )}
       </button>
       {(onExternal || onRun || onFolder || onSaveAs) && (
-        <div className="flex shrink-0 gap-0.5 opacity-0 transition-opacity group-focus-within/pf:opacity-100 group-hover/pf:opacity-100">
+        <div className="flex shrink-0 gap-0.5 opacity-0 group-focus-within/pf:opacity-100 group-hover/pf:opacity-100">
           {onRun && (
             <IconButton label="Executar…" size="xs" onClick={onRun}>
               <Play />
@@ -235,7 +228,10 @@ export function PresentFileCards({
   }
 
   return (
-    <div data-testid="present-files" className="group/pfs relative my-2 space-y-1.5">
+    <div
+      data-testid="present-files"
+      className="group/pfs relative my-2 max-w-[720px] rounded-xl border border-border [&>[data-testid=present-file-card]+[data-testid=present-file-card]]:border-t [&>[data-testid=present-file-card]+[data-testid=present-file-card]]:border-border [&>[data-testid=present-file-card]:first-child]:rounded-t-xl [&>[data-testid=present-file-card]:last-of-type]:rounded-b-xl"
+    >
       {files.map((f, i) => {
         const check = checks?.[i]
         const remote =
@@ -310,7 +306,7 @@ export function PresentFileCards({
         )
       })}
       {result && (
-        <span className="absolute top-1 -right-6 opacity-0 transition-opacity group-hover/pfs:opacity-100">
+        <span className="absolute top-1 -right-7 opacity-0 group-hover/pfs:opacity-100">
           <MessageInfo msg={result} side="left" />
         </span>
       )}

@@ -8,6 +8,7 @@ import { api } from '../../lib/api'
 import { formatBytes } from '../../lib/format'
 import { useStore } from '../../store'
 import { Button, Switch } from '../ui/controls'
+import { Chip } from '../ui/Chip'
 import { Tip } from '../ui/Tooltip'
 import { SkillSyncCtx, useSkillSync } from './skillSync'
 
@@ -50,11 +51,11 @@ export function SkillSyncToggle({ skill }: { skill: SkillInfo }): React.JSX.Elem
       }
     >
       <span
-        className="flex shrink-0 items-center gap-1 text-[10.5px] text-subtle"
+        className="flex shrink-0 items-center gap-1.5 text-subtle"
         onClick={(e) => e.stopPropagation()}
         data-testid="skill-sync-toggle"
       >
-        <Cloud className="size-3" />
+        <Cloud className="size-3.5" />
         <Switch
           size="sm"
           checked={on}
@@ -95,11 +96,12 @@ export function CloudSkillsSection(): React.JSX.Element | null {
     })
   }
   return (
-    <div className="space-y-3" data-testid="cloud-skills">
+    <div className="space-y-2" data-testid="cloud-skills">
       {notHere.length > 1 && (
         <div className="flex justify-end">
           <Button
             size="sm"
+            variant="secondary"
             icon={<CloudDownload className="size-3.5" />}
             loading={busy === '*'}
             onClick={() => download()}
@@ -109,38 +111,43 @@ export function CloudSkillsSection(): React.JSX.Element | null {
         </div>
       )}
       {!cloud.length ? (
-        <p className="rounded-xl border border-dashed border-border px-3 py-3 text-[12.5px] text-subtle">
-          Nenhuma skill sincronizada. Ligue “Sincronizar” numa skill de uma das pastas para
-          enviá-la.
-        </p>
+        <div className="group-card">
+          <p className="settings-row text-[13px] text-subtle">
+            Nenhuma skill sincronizada. Ligue “Sincronizar” numa skill de uma das pastas para
+            enviá-la.
+          </p>
+        </div>
       ) : (
-        <div className="divide-y divide-border/70 overflow-hidden rounded-xl border border-border bg-elevated/40">
+        <div className="group-card">
           {cloud.map((c) => (
             <div
               key={c.recordId}
-              className="group flex items-center gap-2 px-3.5 py-2.5 hover:bg-hover/40"
+              className="settings-row group flex-row! items-center gap-2 hover:bg-hover"
               data-testid="cloud-skill"
               data-skill={c.name}
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-1.5">
-                  <span className="truncate font-mono text-[12px] text-fg/90">{c.name}</span>
-                  <span className="shrink-0 text-[10.5px] text-faint tabular-nums">
+                  <span className="truncate text-[14px] leading-5 text-fg">{c.name}</span>
+                  <span className="shrink-0 text-[12px] text-faint tabular-nums">
                     {c.files} arquivo{c.files === 1 ? '' : 's'} · {formatBytes(c.size)}
                   </span>
-                  <span className="shrink-0 rounded bg-hover px-1.5 py-px text-[10.5px] text-subtle">
+                  <Chip>
                     {c.local === 'source'
                       ? 'daqui'
                       : c.local === 'copy'
                         ? 'baixada'
                         : 'não baixada'}
-                  </span>
+                  </Chip>
                 </div>
-                <p className="line-clamp-1 text-[11.5px] text-subtle">{c.description}</p>
+                <p className="mt-0.5 line-clamp-1 text-[13px] leading-[18px] text-subtle">
+                  {c.description}
+                </p>
               </div>
               {!c.local && (
                 <Button
                   size="sm"
+                  variant="secondary"
                   icon={<CloudDownload className="size-3.5" />}
                   loading={busy === c.name}
                   onClick={() => download([c.name])}
@@ -153,7 +160,8 @@ export function CloudSkillsSection(): React.JSX.Element | null {
                   <Button
                     size="sm"
                     variant="ghost"
-                    icon={<CloudOff className="size-3.5" />}
+                    className="w-7 px-0"
+                    icon={<CloudOff className="size-4" />}
                     aria-label="Parar de sincronizar"
                     onClick={() =>
                       void run(() => api.sync.stopTrackingSkill(c.name)).then(() => reload())
@@ -165,8 +173,8 @@ export function CloudSkillsSection(): React.JSX.Element | null {
                 <Button
                   size="sm"
                   variant="ghost"
-                  className="opacity-60 group-hover:opacity-100 hover:text-danger"
-                  icon={<Trash2 className="size-3.5" />}
+                  className="w-7 px-0 opacity-0 group-hover:opacity-100 hover:text-danger focus-visible:opacity-100"
+                  icon={<Trash2 className="size-4" />}
                   aria-label="Remover da nuvem"
                   onClick={() =>
                     void run(() => api.sync.removeCloudSkill(c.name)).then(() => reload())

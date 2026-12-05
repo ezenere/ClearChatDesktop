@@ -1,6 +1,6 @@
 // Peças da página Chat das configurações do chat (eram as seções da aba Chat do painel): persona de
 // origem, uso do contexto, o diretório raiz e a janela/compactação com a janela conhecida.
-import { BookmarkPlus, FolderOpen, Layers, RotateCcw } from 'lucide-react'
+import { AlertTriangle, BookmarkPlus, FolderOpen, Layers, RotateCcw } from 'lucide-react'
 import { useState } from 'react'
 import { snapshotPreset } from '@shared/presets'
 import type { Chat, ChatConfig, Session } from '@shared/types'
@@ -78,27 +78,11 @@ export function ChatInfoSection({ chat }: { chat: Chat }): React.JSX.Element {
           : name,
         changed: own.length > 0
       }}
-    >
-      <div className="flex items-center gap-2.5 rounded-lg border border-border bg-bg/40 py-1.5 pr-1.5 pl-2">
-        <PresetIcon icon={origin?.icon} size="sm" />
-        <div className="min-w-0 flex-1">
-          <div className="text-[11px] text-subtle">Persona de origem</div>
-          <Select
-            label="Persona de origem"
-            value={confirmNone ? NO_PERSONA : (presetId ?? NO_PERSONA)}
-            options={options}
-            onChange={pick}
-            menuMinWidth={240}
-            className="-ml-1.5 h-7 border-transparent bg-transparent px-1.5 text-[12.5px] hover:border-border"
-          />
-          <span data-testid="chat-preset" className="sr-only">
-            {name}
-          </span>
-        </div>
+      aside={
         <Button
           size="sm"
           variant="ghost"
-          icon={<BookmarkPlus className="size-3.5 text-accent-strong" />}
+          icon={<BookmarkPlus className="size-3.5" />}
           onClick={() => {
             void flushConfig(chat.id)
             setSaveOpen(true)
@@ -106,38 +90,59 @@ export function ChatInfoSection({ chat }: { chat: Chat }): React.JSX.Element {
         >
           Salvar como persona
         </Button>
+      }
+    >
+      <div className="group-card">
+        <div className="settings-row flex-row! items-center gap-3">
+          <PresetIcon icon={origin?.icon} size="sm" />
+          <div className="min-w-0 flex-1 text-[14px] leading-5 text-fg">Persona de origem</div>
+          <Select
+            label="Persona de origem"
+            value={confirmNone ? NO_PERSONA : (presetId ?? NO_PERSONA)}
+            options={options}
+            onChange={pick}
+            menuMinWidth={240}
+            className="w-[220px]"
+          />
+          <span data-testid="chat-preset" className="sr-only">
+            {name}
+          </span>
+        </div>
       </div>
       {confirmNone ? (
-        <div
-          data-testid="persona-none-confirm"
-          className="space-y-2 rounded-lg border border-warning/30 bg-warning/[0.06] px-3 py-2.5 text-[11.5px] leading-snug text-muted"
-        >
-          <p>
-            Sem persona, este chat fica com os valores que usa agora
-            {origin ? <> (os herdados de “{origin.name}” são copiados para ele)</> : null} e deixa
-            de acompanhar mudanças da persona e de “Novos chats”. Os campos que você já mudou
-            continuam marcados — valem de novo se escolher uma persona depois.
-          </p>
-          <div className="flex justify-end gap-1.5">
-            <Button size="sm" variant="ghost" onClick={() => setConfirmNone(false)}>
-              Cancelar
-            </Button>
-            <Button
-              size="sm"
-              variant="secondary"
-              data-testid="persona-none-apply"
-              onClick={() => {
-                setConfirmNone(false)
-                void setChatPersona(chat.id, null)
-              }}
-            >
-              Ficar sem persona
-            </Button>
+        <div data-testid="persona-none-confirm" className="alert alert-warning text-muted">
+          <AlertTriangle aria-hidden />
+          <div className="min-w-0 flex-1 space-y-2.5">
+            <p>
+              Sem persona, este chat fica com os valores que usa agora
+              {origin ? <> (os herdados de “{origin.name}” são copiados para ele)</> : null} e deixa
+              de acompanhar mudanças da persona e de “Novos chats”. Os campos que você já mudou
+              continuam marcados — valem de novo se escolher uma persona depois.
+            </p>
+            <div className="flex justify-end gap-1.5">
+              <Button size="sm" variant="ghost" onClick={() => setConfirmNone(false)}>
+                Cancelar
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                data-testid="persona-none-apply"
+                onClick={() => {
+                  setConfirmNone(false)
+                  void setChatPersona(chat.id, null)
+                }}
+              >
+                Ficar sem persona
+              </Button>
+            </div>
           </div>
         </div>
       ) : (
         // estado da herança como chip (explicação no tooltip); à vista só o que pede ação
-        <div data-testid="persona-inherit-note" className="flex flex-wrap items-center gap-2">
+        <div
+          data-testid="persona-inherit-note"
+          className="flex min-h-7 flex-wrap items-center gap-2 px-0.5"
+        >
           <Chip
             tone={inh ? 'accent' : presetId && !origin ? 'warning' : 'neutral'}
             tip={inheritTip + (viewer ? ' A troca é feita no dispositivo que guarda o chat.' : '')}
@@ -153,18 +158,19 @@ export function ChatInfoSection({ chat }: { chat: Chat }): React.JSX.Element {
           </Chip>
           {inh && own.length > 0 && (
             <>
-              <span className="text-[11.5px] text-accent-strong">
+              <span className="text-[13px] text-accent-strong">
                 {own.length === 1 ? '1 campo é' : `${own.length} campos são`} deste chat
               </span>
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="ghost"
                 data-testid="inherit-revert-all"
+                icon={<RotateCcw aria-hidden className="size-3.5" />}
                 onClick={() => inh.revert(own)}
-                className="inline-flex items-center gap-1 text-[11.5px] text-accent-strong hover:underline"
+                className="ml-auto"
               >
-                <RotateCcw aria-hidden className="size-3" />
                 Voltar a herdar tudo
-              </button>
+              </Button>
             </>
           )}
         </div>
@@ -206,31 +212,35 @@ export function ChatRootSection({ chat }: { chat: Chat }): React.JSX.Element {
       title="Diretório raiz"
       aside={<RootInfo side="left" />}
     >
-      <div
-        data-testid="chat-root"
-        className="flex items-center gap-2 rounded-lg border border-border bg-bg/40 py-1.5 pr-1.5 pl-3"
-      >
-        <FolderOpen className="size-3.5 shrink-0 text-accent-strong/80" />
-        <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-fg/90" title={c.cwd}>
-          {compactPath(c.cwd, homeDir, 48)}
-        </span>
-        <Button
-          size="sm"
-          variant="ghost"
-          onClick={() => {
-            // o painel de arquivos é o do chat aberto (o modal pode ser de outro — "Propriedades")
-            closeChatConfig()
-            if (!isViewed) void openChat(chat.id)
-            showFolder(chat.id, c.cwd)
-          }}
-        >
-          Ver arquivos
-        </Button>
-        {!chat.liveViewer && (
-          <Button size="sm" variant="ghost" onClick={() => void pick()}>
-            Alterar…
+      <div data-testid="chat-root" className="group-card">
+        <div className="settings-row flex-row! items-center gap-3">
+          <span className="icon-tile">
+            <FolderOpen />
+          </span>
+          <span
+            className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted"
+            title={c.cwd}
+          >
+            {compactPath(c.cwd, homeDir, 48)}
+          </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              // o painel de arquivos é o do chat aberto (o modal pode ser de outro — "Propriedades")
+              closeChatConfig()
+              if (!isViewed) void openChat(chat.id)
+              showFolder(chat.id, c.cwd)
+            }}
+          >
+            Ver arquivos
           </Button>
-        )}
+          {!chat.liveViewer && (
+            <Button size="sm" variant="ghost" onClick={() => void pick()}>
+              Alterar…
+            </Button>
+          )}
+        </div>
       </div>
     </CollapsibleSection>
   )
@@ -278,37 +288,43 @@ export function ContextSection({ chat }: { chat: Chat }): React.JSX.Element {
       title="Contexto"
       section="contexto"
       summary={used ?? 'sem uso ainda'}
-      aside={<ContextWindowInfo />}
+      aside={
+        <>
+          <ContextWindowInfo />
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={isSub || !info.canCompact || !!compacting}
+            loading={compacting?.state === 'running'}
+            icon={<Layers className="size-3.5" />}
+            onClick={() => session && void compact(session.id)}
+          >
+            {isSub
+              ? 'Subagentes compactam sozinhos'
+              : compacting?.state === 'scheduled'
+                ? 'Compactação agendada'
+                : session && isBusy(session.status)
+                  ? 'Compactar no próximo passo'
+                  : 'Compactar agora'}
+          </Button>
+        </>
+      }
     >
-      <div className="rounded-lg border border-border bg-bg/40 px-3 py-2.5 text-[12px]">
-        <div className="flex items-center gap-2">
-          <span className="text-muted">Em uso</span>
-          <span className="ml-auto font-mono text-fg/90 tabular-nums">{used ?? '—'}</span>
+      {/* duas linhas de informação no card agrupado: rótulo 14 à esquerda, valor 13 à direita */}
+      <div className="group-card">
+        <div className="settings-row flex-row! items-center gap-4">
+          <span className="text-[14px] leading-5 text-fg">Em uso</span>
+          <span className="ml-auto text-[13px] text-muted tabular-nums">{used ?? '—'}</span>
         </div>
-        <div className="mt-1 flex items-center gap-2">
-          <span className="text-muted">Janela</span>
-          <span className="ml-auto text-subtle">
+        <div className="settings-row flex-row! items-center gap-4">
+          <span className="text-[14px] leading-5 text-fg">Janela</span>
+          <span className="ml-auto text-[13px] text-muted">
             {info.window
               ? `${info.window.toLocaleString('pt-BR')} tokens · ${info.source === 'override' ? 'definida aqui' : 'do modelo'}`
               : 'não informada pelo provedor'}
           </span>
         </div>
       </div>
-      <Button
-        variant="secondary"
-        disabled={isSub || !info.canCompact || !!compacting}
-        loading={compacting?.state === 'running'}
-        icon={<Layers className="size-3.5 text-accent-strong" />}
-        onClick={() => session && void compact(session.id)}
-      >
-        {isSub
-          ? 'Subagentes compactam sozinhos'
-          : compacting?.state === 'scheduled'
-            ? 'Compactação agendada'
-            : session && isBusy(session.status)
-              ? 'Compactar no próximo passo'
-              : 'Compactar agora'}
-      </Button>
     </CollapsibleSection>
   )
 }

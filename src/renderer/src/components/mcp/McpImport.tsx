@@ -86,19 +86,16 @@ export function McpImport({ onDone }: { onDone: () => void }): React.JSX.Element
   }
 
   return (
-    <div
-      data-testid="mcp-import"
-      className="animate-fade-in space-y-3 rounded-xl border border-border-strong/70 bg-bg/40 p-4"
-    >
+    <div data-testid="mcp-import" className="animate-fade-in space-y-3">
       <div className="flex flex-wrap items-center gap-1.5">
-        <span className="text-[12.5px] font-medium text-fg/90">Importar de outro app</span>
+        <span className="mr-1 text-[13px] font-medium text-muted">Importar de outro app</span>
         {known.map((k) => (
           <Button
             key={k.path}
             size="sm"
             variant="secondary"
             title={k.path}
-            icon={<FileJson className="size-3.5 text-accent-strong" />}
+            icon={<FileJson className="size-3.5" />}
             onClick={() =>
               void api.mcp
                 .readKnownConfig(k.path)
@@ -118,15 +115,15 @@ export function McpImport({ onDone }: { onDone: () => void }): React.JSX.Element
           '{\n  "mcpServers": {\n    "filesystem": { "command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "~"] },\n    "linear": { "url": "https://mcp.linear.app/mcp" }\n  }\n}'
         }
         onChange={(e) => setText(e.target.value)}
-        className="field min-h-[120px] resize-y font-mono text-[11.5px] leading-relaxed"
+        className="field min-h-[120px] resize-y font-mono text-[12.5px] leading-relaxed"
       />
       {preview && 'error' in preview && (
-        <p data-testid="mcp-import-error" className="text-[12px] text-danger">
+        <p data-testid="mcp-import-error" className="text-[13px] text-danger">
           {preview.error}
         </p>
       )}
       {items.length > 0 && (
-        <ul data-testid="mcp-import-preview" className="space-y-1.5">
+        <ul data-testid="mcp-import-preview" className="group-card">
           {items.map((it) => {
             const on = !skip.has(it.name)
             return (
@@ -134,14 +131,35 @@ export function McpImport({ onDone }: { onDone: () => void }): React.JSX.Element
                 key={it.name}
                 data-testid="mcp-import-item"
                 data-name={it.name}
-                className={cn(
-                  'flex items-start gap-2.5 rounded-lg border border-border bg-surface/60 px-2.5 py-2',
-                  !on && 'opacity-55'
-                )}
+                className="settings-row flex-row! items-center gap-4"
               >
-                <div className="pt-0.5">
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <span className={cn('font-mono text-[13px]', on ? 'text-fg' : 'text-subtle')}>
+                      {it.name}
+                    </span>
+                    <Chip>{it.transport.type === 'stdio' ? 'local (stdio)' : 'remoto (HTTP)'}</Chip>
+                    {it.transport.type === 'stdio' && (
+                      <Chip tone="warning" tip="Roda só depois de “Ativar neste computador”.">
+                        precisa ativar
+                      </Chip>
+                    )}
+                  </div>
+                  <p
+                    className="mt-0.5 truncate font-mono text-[12px] text-subtle"
+                    title={target(it.transport)}
+                  >
+                    {target(it.transport)}
+                  </p>
+                  {it.note && (
+                    <p className="mt-0.5 flex items-center gap-1.5 text-[13px] text-warning">
+                      <TriangleAlert className="size-3.5 shrink-0" />
+                      {it.note}
+                    </p>
+                  )}
+                </div>
+                <div className="shrink-0">
                   <Switch
-                    size="sm"
                     checked={on}
                     label={`Importar ${it.name}`}
                     onChange={(v) =>
@@ -154,36 +172,13 @@ export function McpImport({ onDone }: { onDone: () => void }): React.JSX.Element
                     }
                   />
                 </div>
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <span className="font-mono text-[12px] text-fg/90">{it.name}</span>
-                    <Chip>{it.transport.type === 'stdio' ? 'local (stdio)' : 'remoto (HTTP)'}</Chip>
-                    {it.transport.type === 'stdio' && (
-                      <Chip tone="warning" tip="Roda só depois de “Ativar neste computador”.">
-                        precisa ativar
-                      </Chip>
-                    )}
-                  </div>
-                  <p
-                    className="truncate font-mono text-[11px] text-subtle"
-                    title={target(it.transport)}
-                  >
-                    {target(it.transport)}
-                  </p>
-                  {it.note && (
-                    <p className="mt-0.5 flex items-center gap-1 text-[11px] text-warning/90">
-                      <TriangleAlert className="size-3 shrink-0" />
-                      {it.note}
-                    </p>
-                  )}
-                </div>
               </li>
             )
           })}
         </ul>
       )}
       {preview && 'skipped' in preview && preview.skipped.length > 0 && (
-        <p data-testid="mcp-import-skipped" className="text-[11.5px] text-subtle">
+        <p data-testid="mcp-import-skipped" className="text-[13px] text-subtle">
           Ignorados (formato desconhecido): {preview.skipped.join(', ')}
         </p>
       )}

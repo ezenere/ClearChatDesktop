@@ -26,10 +26,9 @@ import {
   type VoiceCallConfig,
   type VoiceCallPromptMode
 } from '@shared/voice'
-import { cn } from '../../lib/format'
 import { useVoiceSettings } from '../../lib/voice/voiceSettings'
 import { useStore } from '../../store'
-import { CollapsibleSection, ToggleRow } from '../panel/fields'
+import { CollapsibleSection, OptionRow, ToggleRow, ToolGroupTitle, ToolRow } from '../panel/fields'
 import { PhoneToolsGroup } from '../panel/PhoneToolsGroup'
 import { AutoTextarea, Button, Switch } from '../ui/controls'
 import { Chip } from '../ui/Chip'
@@ -135,44 +134,48 @@ export function VoiceCallConfigSection({
     >
       <div data-testid="voice-call-config" className="space-y-3">
         {show('main') && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-[13px] text-fg/90">Disponível {where}</span>
-            <InheritChoice
-              label={`Chamada de voz ${where}`}
-              testId="voice-call-enabled"
-              options={[
-                { value: true, label: 'Ligada' },
-                { value: false, label: 'Desligada' }
-              ]}
-              value={voice.enabled}
-              inherited={inheritedEnabled}
-              inheritedFrom={
-                inheritedFrom === 'global'
-                  ? 'Padrão global (Configurações → Áudio → Chamada de voz)'
-                  : `Padrão da ${inheritedFrom}`
-              }
-              onChange={(v) => set({ enabled: v })}
-            />
-            {/* o efeito (a ação é a escolha ao lado) — chip curto, o porquê no tooltip */}
-            {!enabled && (
-              <Chip
-                testId="voice-call-disabled-note"
-                tone="warning"
-                tip={
-                  source === 'persona' && scope === 'chat'
-                    ? `A persona “${persona?.name ?? ''}” desliga a chamada: o telefone fica desabilitado neste chat. Escolha “Ligada” para usar mesmo assim.`
-                    : source === 'global'
-                      ? 'Desligada em Configurações → Áudio: o telefone some dos chats sem override.'
-                      : `O telefone fica desabilitado ${scope === 'chat' ? 'neste chat' : 'nos chats desta persona (um chat pode religar)'}.`
+          <OptionRow
+            label={`Disponível ${where}`}
+            info={
+              // o efeito (a ação é a escolha ao lado) — chip curto, o porquê no tooltip
+              !enabled && (
+                <Chip
+                  testId="voice-call-disabled-note"
+                  tone="warning"
+                  tip={
+                    source === 'persona' && scope === 'chat'
+                      ? `A persona “${persona?.name ?? ''}” desliga a chamada: o telefone fica desabilitado neste chat. Escolha “Ligada” para usar mesmo assim.`
+                      : source === 'global'
+                        ? 'Desligada em Configurações → Áudio: o telefone some dos chats sem override.'
+                        : `O telefone fica desabilitado ${scope === 'chat' ? 'neste chat' : 'nos chats desta persona (um chat pode religar)'}.`
+                  }
+                >
+                  {source === 'global' ? 'desligada no global' : 'telefone desabilitado'}
+                </Chip>
+              )
+            }
+            control={
+              <InheritChoice
+                label={`Chamada de voz ${where}`}
+                testId="voice-call-enabled"
+                options={[
+                  { value: true, label: 'Ligada' },
+                  { value: false, label: 'Desligada' }
+                ]}
+                value={voice.enabled}
+                inherited={inheritedEnabled}
+                inheritedFrom={
+                  inheritedFrom === 'global'
+                    ? 'Padrão global (Configurações → Áudio → Chamada de voz)'
+                    : `Padrão da ${inheritedFrom}`
                 }
-              >
-                {source === 'global' ? 'desligada no global' : 'telefone desabilitado'}
-              </Chip>
-            )}
-          </div>
+                onChange={(v) => set({ enabled: v })}
+              />
+            }
+          />
         )}
         {!enabled && part && part !== 'main' && (
-          <p data-testid="voice-call-off-note" className="text-[12px] text-subtle">
+          <p data-testid="voice-call-off-note" className="text-[13px] text-subtle">
             A chamada de voz está desligada {where}: estes ajustes valem quando ela for ligada.
           </p>
         )}
@@ -370,9 +373,9 @@ function EndCallField({
   onChange: (v: boolean | null) => void
 }): React.JSX.Element {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="flex items-center gap-1 text-[13px] text-fg/90">
-        O agente pode encerrar a chamada
+    <OptionRow
+      label="O agente pode encerrar a chamada"
+      info={
         <ApiInfo title="Tool end_call (só nos turnos da chamada, sem aprovação)">
           <p>
             Quando você se despede ou pede para desligar, o agente diz uma despedida curta e
@@ -384,26 +387,28 @@ function EndCallField({
             instrução extra no prompt) — sempre completa, mesmo com as tools compactadas:
           </p>
           <p
-            className="font-mono text-[11px] whitespace-pre-wrap"
+            className="font-mono text-[12px] whitespace-pre-wrap"
             data-testid="end-call-description"
           >
             {TOOL_DEFINITIONS.end_call.function.description}
           </p>
         </ApiInfo>
-      </span>
-      <InheritChoice
-        label="O agente pode encerrar a chamada"
-        testId="voice-call-end-call"
-        options={[
-          { value: true, label: 'Sim' },
-          { value: false, label: 'Não' }
-        ]}
-        value={value}
-        inherited={inherited}
-        inheritedFrom={inheritedFrom}
-        onChange={onChange}
-      />
-    </div>
+      }
+      control={
+        <InheritChoice
+          label="O agente pode encerrar a chamada"
+          testId="voice-call-end-call"
+          options={[
+            { value: true, label: 'Sim' },
+            { value: false, label: 'Não' }
+          ]}
+          value={value}
+          inherited={inherited}
+          inheritedFrom={inheritedFrom}
+          onChange={onChange}
+        />
+      }
+    />
   )
 }
 
@@ -436,47 +441,45 @@ function OwnPoolBlock({
   children: React.ReactNode
 }): React.JSX.Element {
   return (
-    <div className="space-y-2" data-testid={testId}>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[13px] text-fg/90">{title}</span>
-        {own ? (
+    // linha de opção: título + o que herda; "Personalizar"/"voltar a herdar" à direita; com frases
+    // próprias, os campos ficam embaixo, na mesma linha do card
+    <OptionRow
+      testId={testId}
+      label={title}
+      status={
+        own ? (
+          'Depois de editar, gere os clipes de novo (“Gerar clipes” na chamada) — sem eles, a frase de ferramenta sai sintetizada na hora e o preâmbulo não toca.'
+        ) : (
+          <span data-testid={`${testId}-inherited`}>
+            ★ {inheritedFrom} ({inheritedCount} frases)
+          </span>
+        )
+      }
+      control={
+        own ? (
           <Button
             size="sm"
             variant="ghost"
-            className="ml-auto h-6 px-2 text-[11px]"
             data-testid={`${testId}-inherit`}
-            icon={<RotateCcw className="size-3" />}
+            icon={<RotateCcw className="size-3.5" />}
             onClick={onInherit}
           >
             voltar a herdar
           </Button>
         ) : (
-          <>
-            <span className="text-[12px] text-subtle" data-testid={`${testId}-inherited`}>
-              ★ {inheritedFrom} ({inheritedCount} frases)
-            </span>
-            <Button
-              size="sm"
-              variant="secondary"
-              className="ml-auto h-6 px-2 text-[11px]"
-              data-testid={`${testId}-customize`}
-              onClick={onCustomize}
-            >
-              Personalizar
-            </Button>
-          </>
-        )}
-      </div>
-      {own && (
-        <>
-          {children}
-          <p className="text-[11px] text-subtle">
-            Depois de editar, gere os clipes de novo (“Gerar clipes” na chamada) — sem eles, a frase
-            de ferramenta sai sintetizada na hora e o preâmbulo não toca.
-          </p>
-        </>
-      )}
-    </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            data-testid={`${testId}-customize`}
+            onClick={onCustomize}
+          >
+            Personalizar
+          </Button>
+        )
+      }
+    >
+      {own && <div className="mt-3 space-y-3">{children}</div>}
+    </OptionRow>
   )
 }
 
@@ -492,9 +495,9 @@ function ToolPhrasesField({
   onChange: (v: boolean | null) => void
 }): React.JSX.Element {
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      <span className="flex items-center gap-1 text-[13px] text-fg/90">
-        Frases de ferramenta
+    <OptionRow
+      label="Frases de ferramenta"
+      info={
         <ApiInfo title="Frase curta na 1ª tool do turno">
           <p>
             Quando o agente usa uma ferramenta na chamada, fala uma frase curta sobre ela (&quot;Vou
@@ -503,20 +506,22 @@ function ToolPhrasesField({
             Chamada de voz.
           </p>
         </ApiInfo>
-      </span>
-      <InheritChoice
-        label="Frases de ferramenta"
-        testId="voice-call-tool-phrases-toggle"
-        options={[
-          { value: true, label: 'Ligadas' },
-          { value: false, label: 'Desligadas' }
-        ]}
-        value={value}
-        inherited={inherited}
-        inheritedFrom={inheritedFrom}
-        onChange={onChange}
-      />
-    </div>
+      }
+      control={
+        <InheritChoice
+          label="Frases de ferramenta"
+          testId="voice-call-tool-phrases-toggle"
+          options={[
+            { value: true, label: 'Ligadas' },
+            { value: false, label: 'Desligadas' }
+          ]}
+          value={value}
+          inherited={inherited}
+          inheritedFrom={inheritedFrom}
+          onChange={onChange}
+        />
+      }
+    />
   )
 }
 
@@ -544,9 +549,9 @@ function VoicePromptModeField({
   onChange: (mode: VoiceCallPromptMode | null) => void
 }): React.JSX.Element {
   return (
-    <div>
-      <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="text-xs font-medium text-muted">Prompt na chamada</span>
+    <OptionRow
+      label="Prompt na chamada"
+      info={
         <ApiInfo title="Como o prompt do modo voz entra nas requests da chamada">
           <p>
             <b>Complementar</b>: system prompt normal + prompt do modo voz no fim.
@@ -563,23 +568,24 @@ function VoicePromptModeField({
             de voz, quando você as liga.
           </p>
         </ApiInfo>
-      </div>
-      {/* o que cada modo faz: no tooltip de cada opção e no </> (sem a linha que repetia a escolha) */}
-      <InheritChoice
-        label="Prompt na chamada"
-        testId="voice-call-prompt-mode"
-        stretch
-        options={VOICE_CALL_PROMPT_MODES.map((m) => ({
-          value: m,
-          label: PROMPT_MODE_LABEL[m],
-          title: PROMPT_MODE_HELP[m]
-        }))}
-        value={value}
-        inherited={inherited}
-        inheritedFrom={inheritedFrom}
-        onChange={onChange}
-      />
-    </div>
+      }
+      control={
+        // o que cada modo faz: no tooltip de cada opção e no </> (sem a linha que repetia a escolha)
+        <InheritChoice
+          label="Prompt na chamada"
+          testId="voice-call-prompt-mode"
+          options={VOICE_CALL_PROMPT_MODES.map((m) => ({
+            value: m,
+            label: PROMPT_MODE_LABEL[m],
+            title: PROMPT_MODE_HELP[m]
+          }))}
+          value={value}
+          inherited={inherited}
+          inheritedFrom={inheritedFrom}
+          onChange={onChange}
+        />
+      }
+    />
   )
 }
 
@@ -594,11 +600,9 @@ function VoiceToolsList({
   onChange: (tools: ToolName[]) => void
 }): React.JSX.Element {
   return (
-    <div
-      data-testid="voice-call-tools"
-      className="-mx-1.5 max-h-[220px] space-y-px overflow-y-auto rounded-lg border border-border/60 py-1"
-    >
-      <div className="flex justify-end px-2 pb-0.5">
+    // a lista num card agrupado (como a de Tools › Ferramentas), sem moldura de rolagem própria
+    <div data-testid="voice-call-tools" className="pt-3">
+      <ToolGroupTitle title="Tools da chamada">
         <Chip
           testId="voice-call-tools-mode"
           tip={
@@ -614,42 +618,34 @@ function VoiceToolsList({
               : ' — Vão completas como no chat (Tools → Envio e limites → “Enviar tools compactadas” desligado).'}
           </span>
         </Chip>
-      </div>
-      {TOOL_NAMES.map((t) => {
-        const on = tools.includes(t)
-        return (
-          <div
-            key={t}
-            data-tool={t}
-            className="flex h-7 items-center gap-2.5 rounded-lg px-2.5 hover:bg-hover/50"
-          >
-            <Switch
-              size="sm"
-              checked={on}
+      </ToolGroupTitle>
+      <div className="group-card">
+        {TOOL_NAMES.map((t) => {
+          const on = tools.includes(t)
+          return (
+            <ToolRow
+              key={t}
+              tool={t}
               label={TOOL_LABELS[t]}
-              onChange={(v) => onChange(withTool(tools, t, v))}
+              muted={!on}
+              info={<ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} />}
+              control={
+                <Switch
+                  checked={on}
+                  label={TOOL_LABELS[t]}
+                  onChange={(v) => onChange(withTool(tools, t, v))}
+                />
+              }
             />
-            <span
-              className={cn(
-                'min-w-0 flex-1 truncate text-[12px]',
-                on ? 'text-fg/90' : 'text-subtle'
-              )}
-            >
-              {TOOL_LABELS[t]}
-            </span>
-            <span className="truncate font-mono text-[10.5px] text-faint">{t}</span>
-            <ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} />
-          </div>
-        )
-      })}
-      {/* só no celular (§4.3.6): na lista, alternáveis, mas nunca enviadas daqui */}
-      <div className="px-1">
-        <PhoneToolsGroup
-          tools={tools}
-          marks={false}
-          onToggle={(t, v) => onChange(withTool(tools, t, v))}
-        />
+          )
+        })}
       </div>
+      {/* só no celular (§4.3.6): na lista, alternáveis, mas nunca enviadas daqui */}
+      <PhoneToolsGroup
+        tools={tools}
+        marks={false}
+        onToggle={(t, v) => onChange(withTool(tools, t, v))}
+      />
     </div>
   )
 }
@@ -671,8 +667,10 @@ function VoicePromptField({
   const [draft, setDraft] = useState<string | null>(null)
   return (
     <div>
-      <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="text-xs font-medium text-muted">Prompt do modo voz</span>
+      <div className="mb-1.5 flex min-h-7 items-center gap-1.5">
+        <span className="text-[13px] leading-[18px] font-medium text-muted">
+          Prompt do modo voz
+        </span>
         <ApiInfo
           title={
             mode === 'replace'
@@ -699,7 +697,7 @@ function VoicePromptField({
           <Button
             size="sm"
             variant="ghost"
-            className="ml-auto h-6 px-2 text-[11px]"
+            className="ml-auto"
             data-testid="voice-call-prompt-suggest"
             onClick={() => {
               setDraft(null)
@@ -726,7 +724,7 @@ function VoicePromptField({
           if (draft !== null && draft !== value) onCommit(draft)
           setDraft(null)
         }}
-        className="field w-full px-2.5 py-1.5 text-[12.5px] leading-5"
+        className="field w-full px-3 py-[7px] text-[13px] leading-5"
       />
     </div>
   )

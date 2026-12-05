@@ -50,7 +50,8 @@ export function InheritChoice<T extends string | boolean>({
       data-testid={testId}
       data-effective={valueAttr(shown)}
       data-inherit={value == null ? 'true' : undefined}
-      className="flex rounded-lg border border-border bg-bg/60 p-0.5"
+      // segmentado único do app (DESIGN §5 `.seg`): selecionado por aria-checked
+      className={cn('seg', stretch && 'seg-stretch')}
     >
       {options.map((o) => {
         const selected = shown === o.value
@@ -66,14 +67,18 @@ export function InheritChoice<T extends string | boolean>({
             data-star={star || undefined}
             title={star ? (o.title ? `${o.title}\n${starTitle}` : starTitle) : o.title}
             onClick={() => onChange(star ? null : o.value)}
-            className={cn(
-              'flex items-center justify-center gap-1 rounded-md px-2 py-0.5 text-[11.5px] transition-colors',
-              stretch && 'min-w-0 flex-1 px-1.5 text-[11px]',
-              selected ? 'bg-active text-fg shadow-sm' : 'text-subtle hover:text-fg'
-            )}
+            className={cn('seg-item gap-1', stretch && 'px-2')}
           >
-            {o.label}
-            {star && <Star aria-hidden className="size-2.5 shrink-0 fill-current opacity-70" />}
+            <span className="truncate">{o.label}</span>
+            {star && (
+              <Star
+                aria-hidden
+                className={cn(
+                  'size-2.5 shrink-0 fill-current',
+                  selected ? 'text-accent-strong' : 'text-faint'
+                )}
+              />
+            )}
           </button>
         )
       })}

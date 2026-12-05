@@ -33,7 +33,7 @@ import { api } from '../../lib/api'
 import { anchorTracker } from '../../lib/useAnchor'
 import { TaskInfo } from '../apiDocs'
 import { TopBar } from '../TopBar'
-import { IconButton } from '../ui/controls'
+import { Button, IconButton } from '../ui/controls'
 import { Popover } from '../ui/layers'
 import { ModelLabel } from '../ui/ModelLabel'
 import { Tip } from '../ui/Tooltip'
@@ -55,27 +55,23 @@ function EmptyChat({ chat }: { chat: Chat }): React.JSX.Element {
   const focusConfig = useStore((s) => s.focusConfig)
   return (
     <div className="flex animate-fade-in flex-col items-center pt-[16vh] text-center">
-      <div className="mb-5 flex size-11 items-center justify-center rounded-2xl border border-border bg-surface">
+      <div className="mb-5 flex size-11 items-center justify-center rounded-card bg-surface">
         <Sparkles className="size-5 text-accent-strong" strokeWidth={1.75} />
       </div>
-      <h2 className="text-[19px] font-semibold tracking-tight">Pronto para conversar</h2>
+      <h2 className="text-[18px] font-semibold">Pronto para conversar</h2>
       <p className="mt-1.5 text-[13px] text-muted">Escreva sua primeira mensagem abaixo.</p>
-      <div className="mt-5 flex flex-wrap items-center justify-center gap-2 text-[11.5px]">
+      <div className="mt-5 flex flex-wrap items-center justify-center gap-1.5 text-[12px]">
         <button
           type="button"
           onClick={() => focusConfig('modelo')}
-          className="flex max-w-full items-center rounded-full border border-border px-2.5 py-1 text-muted hover:border-border-strong hover:text-fg"
+          className="press flex h-7 max-w-full items-center rounded-full bg-hover px-3 text-subtle hover:bg-active hover:text-fg"
         >
-          <ModelLabel
-            providerId={chat.config.providerId}
-            model={chat.config.model}
-            modelClassName="font-mono"
-          />
+          <ModelLabel providerId={chat.config.providerId} model={chat.config.model} />
         </button>
         <button
           type="button"
           onClick={() => setPanel(true)}
-          className="flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 font-mono text-muted hover:border-border-strong hover:text-fg"
+          className="press flex h-7 items-center gap-1.5 rounded-full bg-hover px-3 font-mono text-subtle hover:bg-active hover:text-fg"
         >
           <FolderOpen className="size-3 shrink-0" />
           <span title={chat.config.cwd}>{compactPath(chat.config.cwd, homeDir, 56)}</span>
@@ -159,11 +155,11 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
           aria-label="Aprovações"
           aria-expanded={open}
           className={cn(
-            'no-drag flex h-7 max-w-[260px] shrink-0 items-center gap-1.5 rounded-lg border text-xs whitespace-nowrap transition-colors',
-            level === 0 ? 'px-2' : 'w-7 justify-center',
+            'no-drag flex h-7 max-w-[260px] shrink-0 items-center gap-1.5 rounded-full text-xs font-medium whitespace-nowrap',
+            level === 0 ? 'px-2.5' : 'w-7 justify-center',
             always.length
-              ? 'border-warning/25 bg-warning/[0.06] text-warning/90 hover:bg-warning/[0.12]'
-              : 'border-accent/25 bg-accent-soft/50 text-accent-strong hover:bg-accent-soft'
+              ? 'bg-warning/15 text-warning hover:bg-warning/25'
+              : 'bg-accent-soft text-accent-strong hover:bg-accent/25'
           )}
         >
           {always.length ? (
@@ -183,7 +179,7 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
         maxHeight={460}
       >
         <div data-testid="auto-approve-popover" className="flex flex-col py-1.5">
-          <div className="px-3 pt-1 pb-1.5 text-[11px] font-semibold tracking-[0.06em] text-subtle uppercase">
+          <div className="px-3 pt-1 pb-1.5 text-[13px] font-medium text-subtle">
             Aprovações deste chat
           </div>
           {modes.map(({ item, mode, own, persona, risky }, idx) => (
@@ -191,14 +187,12 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
               key={item}
               data-testid="auto-approve-item"
               className={cn(
-                'flex h-8 items-center gap-2 px-3 hover:bg-hover/60',
-                idx > 0 &&
-                  APPROVAL_ITEM_GROUPS.some((g) => g.items[0] === item) &&
-                  'mt-1 border-t border-border/50'
+                'mx-1.5 flex h-8 items-center gap-2 rounded-lg px-1.5 hover:bg-hover',
+                idx > 0 && APPROVAL_ITEM_GROUPS.some((g) => g.items[0] === item) && 'mt-1'
               )}
             >
               {risky ? (
-                <ShieldOff className="size-3.5 shrink-0 text-warning/80" />
+                <ShieldOff className="size-3.5 shrink-0 text-warning" />
               ) : (
                 <ShieldCheck
                   className={cn(
@@ -207,39 +201,38 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
                   )}
                 />
               )}
-              <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg/90">
+              <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
                 {ITEM_LABEL[item]}
               </span>
-              <span className={cn('text-[11.5px]', risky ? 'text-warning/90' : 'text-subtle')}>
+              <span className={cn('text-[12px]', risky ? 'text-warning' : 'text-subtle')}>
                 {modeLabel(item, mode)}
                 {!own && <span className="text-faint"> · global</span>}
                 {persona && <span className="text-faint"> · persona</span>}
-                {mode === 'smart' && !judge && (
-                  <span className="text-warning/90"> (sem modelo)</span>
-                )}
+                {mode === 'smart' && !judge && <span className="text-warning"> (sem modelo)</span>}
               </span>
               {risky && (
-                <button
-                  type="button"
+                <Button
+                  size="sm"
+                  variant="ghost"
                   onClick={() =>
                     // volta ao global; se o global também for "sempre", força Listas/Perguntar
                     setMode(item, own && global[item] !== 'always' ? null : 'lists')
                   }
                   aria-label={`Revogar ${ITEM_LABEL[item]}`}
-                  className="rounded-md px-1.5 py-0.5 text-[11.5px] text-danger/85 hover:bg-danger/10 hover:text-danger"
+                  className="-mr-1 !text-danger"
                 >
                   Revogar
-                </button>
+                </Button>
               )}
             </div>
           ))}
           {smart.length > 0 && (
-            <div className="mt-1.5 border-t border-border/70 px-3 pt-2.5 pb-1.5">
+            <div className="mt-1.5 border-t border-border px-3 pt-2.5 pb-1.5">
               <div className="flex items-center gap-2">
                 <ShieldCheck
                   className={cn('size-3.5 shrink-0', judge ? 'text-accent-strong' : 'text-faint')}
                 />
-                <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg/90">
+                <span className="min-w-0 flex-1 truncate text-[13px] text-fg">
                   Smart-Approve
                   {sa.model && (
                     <>
@@ -254,27 +247,25 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
                     </>
                   )}
                 </span>
-                {!judge && (
-                  <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-warning/90" />
-                )}
+                {!judge && <AlertTriangle aria-hidden className="size-3.5 shrink-0 text-warning" />}
               </div>
-              <p className="mt-1 pl-5.5 text-[11.5px] leading-snug text-subtle">
+              <p className="mt-1 pl-5.5 text-[12px] leading-snug text-subtle">
                 {judge
                   ? `Decide: ${smart.map((m) => ITEM_LABEL[m.item]).join(', ')}.`
                   : 'Configure o modelo do Smart-Approve (configurações do chat → Tools): sem modelo, esses itens pedem sua confirmação.'}
               </p>
             </div>
           )}
-          <div className="mt-1.5 flex flex-col border-t border-border/70 px-1.5 pt-1.5">
+          <div className="mt-1.5 flex flex-col border-t border-border px-1.5 pt-1.5">
             <button
               type="button"
               onClick={() => {
                 setOpen(false)
                 focusConfig('aprovacoes')
               }}
-              className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-[12px] text-accent-strong hover:bg-accent-soft"
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] text-fg hover:bg-hover"
             >
-              <Settings2 className="size-3.5" /> Ajustar neste chat
+              <Settings2 className="size-4 text-subtle" /> Ajustar neste chat
             </button>
             <button
               type="button"
@@ -282,9 +273,9 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
                 setOpen(false)
                 setSettingsOpen(true, 'approvals')
               }}
-              className="flex h-7 w-full items-center gap-1.5 rounded-md px-1.5 text-[12px] text-accent-strong hover:bg-accent-soft"
+              className="flex h-8 w-full items-center gap-2 rounded-lg px-2 text-[13px] text-fg hover:bg-hover"
             >
-              <Settings2 className="size-3.5" /> Configurações → Aprovações
+              <Settings2 className="size-4 text-subtle" /> Configurações → Aprovações
             </button>
           </div>
         </div>
@@ -323,7 +314,7 @@ function ChatTitle({ chat }: { chat: Chat }): React.JSX.Element {
             setEditing(false)
           }
         }}
-        className="no-drag field h-7 w-[260px] max-w-full min-w-0 px-2 py-0 text-[13px] font-medium"
+        className="no-drag field h-7 w-[260px] max-w-full min-w-0 px-2 py-0 text-[14px] font-medium"
       />
     )
   return (
@@ -337,7 +328,7 @@ function ChatTitle({ chat }: { chat: Chat }): React.JSX.Element {
             setText(chat.title)
             setEditing(true)
           }}
-          className="no-drag -mx-1.5 min-w-[64px] truncate rounded-md px-1.5 py-0.5 text-left text-[13px] font-medium whitespace-nowrap hover:bg-hover"
+          className="no-drag -mx-1.5 min-w-[64px] truncate rounded-lg px-1.5 py-1 text-left text-[14px] font-medium whitespace-nowrap hover:bg-hover"
         >
           {chat.title || 'Novo chat'}
         </button>
@@ -378,14 +369,14 @@ export function ChatHeader({
             <button
               type="button"
               onClick={() => void openSession(chat.mainSessionId)}
-              className="no-drag max-w-[220px] min-w-[48px] shrink truncate text-[13px] whitespace-nowrap text-subtle hover:text-fg"
+              className="no-drag max-w-[220px] min-w-[48px] shrink truncate text-[14px] whitespace-nowrap text-subtle hover:text-fg"
             >
               {chat.title || 'Novo chat'}
             </button>
             <ChevronRight className="size-3.5 shrink-0 text-faint" />
             <span
               data-bar-title
-              className="min-w-[64px] truncate text-[13px] font-medium whitespace-nowrap"
+              className="min-w-[64px] truncate text-[14px] font-medium whitespace-nowrap"
             >
               {sessionLabel(session)}
             </span>
@@ -410,12 +401,12 @@ function SubBanner({ chat, session }: { chat: Chat; session: Session }): React.J
   )
   const parentLabel = parent ? (parent.depth === 0 ? 'principal' : sessionLabel(parent)) : 'pai'
   return (
-    <div className="shrink-0 border-b border-border/70 bg-accent-soft/40 px-8">
-      <div className="mx-auto flex h-10 max-w-[1920px] items-center gap-2 text-[12.5px]">
-        <Bot className="size-3.5 shrink-0 text-accent-strong" />
+    <div className="shrink-0 px-8 pt-2">
+      <div className="mx-auto flex min-h-10 max-w-[1920px] items-center gap-2 rounded-xl bg-accent-soft py-1 pr-1.5 pl-3 text-[13px]">
+        <Bot className="size-4 shrink-0 text-accent-strong" />
         <span data-testid="sub-banner" className="min-w-0 truncate text-muted">
           Conversando com o subagente{' '}
-          <span className="font-medium text-fg/90">{sessionLabel(session)}</span>
+          <span className="font-medium text-fg">{sessionLabel(session)}</span>
           <span className="text-faint"> · </span>
           as respostas dele voltam ao agente {parentLabel}
         </span>
@@ -425,39 +416,36 @@ function SubBanner({ chat, session }: { chat: Chat; session: Session }): React.J
         <ModelLabel
           providerId={sessionProviderId(chat.config, session)}
           model={session.model}
-          className="max-w-[220px] min-w-0 text-[12px]"
-          modelClassName="font-mono text-[11.5px] text-muted"
+          className="max-w-[220px] min-w-0 text-[12px] text-muted"
         />
         {/* o anel do contexto logo depois do modelo, como na barra do composer */}
         <ContextMeter chat={chat} session={session} className="-ml-1" />
         <div className="ml-auto flex shrink-0 items-center gap-1">
           {isBusy(session.status) && (
             <Tip label="Parar este subagente (e os subagentes dele)">
-              <button
-                type="button"
+              <Button
+                size="sm"
+                variant="danger"
                 onClick={() => void run(() => api.agent.stop(session.id), 'Falha ao parar')}
-                className="no-drag flex items-center gap-1 rounded-md px-2 py-1 text-xs text-danger/90 hover:bg-danger/10"
+                icon={<Square className="size-3" fill="currentColor" />}
               >
-                <Square className="size-3" fill="currentColor" /> Parar
-              </button>
+                Parar
+              </Button>
             </Tip>
           )}
           {parent && parent.depth > 0 && (
-            <button
-              type="button"
-              onClick={() => void openSession(parent.id)}
-              className="no-drag rounded-md px-2 py-1 text-xs text-muted hover:bg-hover hover:text-fg"
-            >
+            <Button size="sm" variant="ghost" onClick={() => void openSession(parent.id)}>
               Sessão-pai
-            </button>
+            </Button>
           )}
-          <button
-            type="button"
+          <Button
+            size="sm"
+            variant="ghost"
             onClick={() => void openSession(chat.mainSessionId)}
-            className="no-drag flex items-center gap-1 rounded-md px-2 py-1 text-xs text-accent-strong hover:bg-accent-soft"
+            icon={<ArrowLeft className="size-3.5" />}
           >
-            <ArrowLeft className="size-3.5" /> Voltar à principal
-          </button>
+            Voltar à principal
+          </Button>
         </div>
       </div>
     </div>
@@ -518,9 +506,9 @@ export function ChatView({
       {...dropProps}
     >
       {dragging && (
-        <div className="pointer-events-none absolute inset-3 z-30 flex animate-fade-in items-center justify-center rounded-2xl border-2 border-dashed border-accent/50 bg-bg/80 backdrop-blur-[2px]">
+        <div className="pointer-events-none absolute inset-3 z-30 flex animate-fade-in items-center justify-center rounded-card border-2 border-dashed border-accent bg-overlay backdrop-blur-[4px]">
           <div className="flex flex-col items-center gap-2 text-center">
-            <span className="flex size-11 items-center justify-center rounded-2xl bg-accent-soft text-accent-strong">
+            <span className="flex size-11 items-center justify-center rounded-card bg-accent-soft text-accent-strong">
               <Paperclip className="size-5" />
             </span>
             <span className="text-[14px] font-medium">Solte para anexar</span>

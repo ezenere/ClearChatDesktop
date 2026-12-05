@@ -6,7 +6,8 @@ import { Brain } from 'lucide-react'
 import { useState } from 'react'
 import { normalizeThinkingTokens, SIDE_THINKING } from '@shared/sideReasoning'
 import { useSideReasoning } from '../../lib/sideReasoning'
-import { C, HelpTip } from '../ui/Tooltip'
+import { C } from '../ui/Tooltip'
+import { OptionRow } from './fields'
 
 export function SideThinkingField({
   providerId,
@@ -35,11 +36,11 @@ export function SideThinkingField({
     setText(value == null ? '' : String(value))
   }
   if (!r) return null
+  // linha de opção (card agrupado): no meio das outras opções da chamada lateral, nunca caixa
+  // emoldurada; o aviso do raciocínio obrigatório é o estado da linha, em `warning`
   if (r.mode !== 'minimal')
     return r.explicitOff ? (
-      <p data-testid={`${testId}-off`} className="text-[10.5px] text-faint">
-        Raciocínio desligado nesta chamada.
-      </p>
+      <OptionRow testId={`${testId}-off`} label="Raciocínio desligado nesta chamada." muted />
     ) : null
   const commit = (raw: string): void => {
     const n = parseInt(raw, 10)
@@ -49,32 +50,29 @@ export function SideThinkingField({
     onChange(v)
   }
   return (
-    <div
-      data-testid={testId}
-      className="space-y-1.5 rounded-lg border border-warning/25 bg-warning/[0.05] px-2.5 py-2"
-    >
-      <p
-        data-testid={`${testId}-note`}
-        className="flex items-start gap-1.5 text-[11.5px] leading-snug text-fg/85"
-      >
-        <Brain className="mt-px size-3.5 shrink-0 text-warning/80" />
-        <span>
-          {r.mandatory === false
-            ? 'Este modelo pode raciocinar e não dá para garantir que desligue (fora da tabela) — esforço mínimo.'
-            : 'Este modelo sempre raciocina (thinking obrigatório) — esforço mínimo.'}
+    <OptionRow
+      testId={testId}
+      label="Tokens de pensamento"
+      help={
+        <>
+          O raciocínio conta no limite de tokens: este valor é <strong>somado</strong> ao{' '}
+          <C>max_tokens</C> da chamada {call}, para o pensamento não consumir a resposta (que viria
+          vazia ou cortada). Vazio = {defaultTokens.toLocaleString('pt-BR')} (padrão);{' '}
+          {SIDE_THINKING.min}–{SIDE_THINKING.max.toLocaleString('pt-BR')}. Só vale em modelos de
+          raciocínio obrigatório.
+        </>
+      }
+      status={
+        <span data-testid={`${testId}-note`} className="flex items-start gap-1.5 text-warning">
+          <Brain aria-hidden className="mt-px size-3.5 shrink-0" />
+          <span>
+            {r.mandatory === false
+              ? 'Este modelo pode raciocinar e não dá para garantir que desligue (fora da tabela) — esforço mínimo.'
+              : 'Este modelo sempre raciocina (thinking obrigatório) — esforço mínimo.'}
+          </span>
         </span>
-      </p>
-      <div className="flex items-center gap-2.5">
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] text-fg/90">
-          Tokens de pensamento
-          <HelpTip label="Tokens de pensamento">
-            O raciocínio conta no limite de tokens: este valor é <strong>somado</strong> ao{' '}
-            <C>max_tokens</C> da chamada {call}, para o pensamento não consumir a resposta (que
-            viria vazia ou cortada). Vazio = {defaultTokens.toLocaleString('pt-BR')} (padrão);{' '}
-            {SIDE_THINKING.min}–{SIDE_THINKING.max.toLocaleString('pt-BR')}. Só vale em modelos de
-            raciocínio obrigatório.
-          </HelpTip>
-        </span>
+      }
+      control={
         <input
           type="number"
           value={text}
@@ -91,9 +89,9 @@ export function SideThinkingField({
               onChange(n)
           }}
           onBlur={(e) => commit(e.target.value)}
-          className="field h-7 w-[92px] px-2 py-0 text-right font-mono text-[12px] tabular-nums [&::-webkit-inner-spin-button]:opacity-40"
+          className="field h-8 w-24 px-2.5 py-0 text-right text-[13px] tabular-nums [&::-webkit-inner-spin-button]:opacity-0 hover:[&::-webkit-inner-spin-button]:opacity-100 focus:[&::-webkit-inner-spin-button]:opacity-100"
         />
-      </div>
-    </div>
+      }
+    />
   )
 }

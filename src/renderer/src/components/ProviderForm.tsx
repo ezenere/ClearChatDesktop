@@ -12,7 +12,7 @@ import {
 import { draftWithBaseUrl, draftWithKind, parseHeaders, type ProviderDraft } from '../lib/provider'
 import { cn } from '../lib/format'
 import { api } from '../lib/api'
-import { Button, Label, Switch } from './ui/controls'
+import { Button, IconButton, Label, Switch } from './ui/controls'
 import { Select } from './ui/Select'
 import { ApiInfo, C } from './ui/Tooltip'
 
@@ -198,14 +198,14 @@ export function SecretInput({
         onChange={(e) => onChange(e.target.value)}
         className="field pr-9 font-mono text-[12.5px]"
       />
-      <button
-        type="button"
+      <IconButton
+        size="xs"
+        label={show ? 'Ocultar chave' : 'Mostrar chave'}
         onClick={() => setShow((s) => !s)}
-        aria-label={show ? 'Ocultar chave' : 'Mostrar chave'}
-        className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-md p-1.5 text-subtle hover:bg-hover hover:text-fg"
+        className="absolute top-1/2 right-1.5 -translate-y-1/2"
       >
-        {show ? <EyeOff className="size-3.5" /> : <Eye className="size-3.5" />}
-      </button>
+        {show ? <EyeOff /> : <Eye />}
+      </IconButton>
     </div>
   )
 }
@@ -217,19 +217,8 @@ export function TestResult({
 }): React.JSX.Element | null {
   if (!result) return null
   return (
-    <div
-      className={cn(
-        'flex animate-slide-up items-start gap-2 rounded-lg border px-3 py-2 text-xs',
-        result.ok
-          ? 'border-success/20 bg-success/[0.06] text-success'
-          : 'border-danger/25 bg-danger/[0.06] text-danger'
-      )}
-    >
-      {result.ok ? (
-        <CircleCheck className="mt-px size-3.5 shrink-0" />
-      ) : (
-        <CircleAlert className="mt-px size-3.5 shrink-0" />
-      )}
+    <div className={cn('alert animate-slide-up', result.ok ? 'alert-success' : 'alert-danger')}>
+      {result.ok ? <CircleCheck /> : <CircleAlert />}
       <span className="min-w-0 break-words">
         {result.ok
           ? `${result.detail ?? 'Conexão ok'}${result.modelCount != null ? ` · ${result.modelCount} modelos disponíveis` : ''}`
@@ -256,7 +245,7 @@ function ChatgptLogin({ providerId }: { providerId?: string }): React.JSX.Elemen
   }, [providerId])
   if (!providerId)
     return (
-      <p className="text-xs text-muted" data-testid="chatgpt-login-hint">
+      <p className="text-[13px] text-subtle" data-testid="chatgpt-login-hint">
         Adicione o provedor; depois, em Editar, entre com a sua conta do ChatGPT.
       </p>
     )
@@ -285,7 +274,7 @@ function ChatgptLogin({ providerId }: { providerId?: string }): React.JSX.Elemen
     <div className="space-y-2" data-testid="chatgpt-login">
       {status?.loggedIn ? (
         <div className="flex items-center justify-between gap-3">
-          <span className="text-xs text-muted" data-testid="chatgpt-login-status">
+          <span className="text-[13px] text-muted" data-testid="chatgpt-login-status">
             Conectado
             {status.email ? (
               <>
@@ -322,15 +311,15 @@ function ChatgptLogin({ providerId }: { providerId?: string }): React.JSX.Elemen
               Cancelar
             </Button>
           ) : status?.expired ? (
-            <span className="text-xs text-warning">O login venceu — entre de novo.</span>
+            <span className="text-[13px] text-warning">O login venceu — entre de novo.</span>
           ) : null}
         </div>
       )}
       {busy === 'login' && (
-        <p className="text-xs text-muted">Conclua o login no navegador que abriu.</p>
+        <p className="text-[13px] text-subtle">Conclua o login no navegador que abriu.</p>
       )}
       {error && <TestResult result={{ ok: false, error }} />}
-      {note && <p className="text-xs text-muted">{note}</p>}
+      {note && <p className="text-[13px] text-subtle">{note}</p>}
     </div>
   )
 }
@@ -459,7 +448,7 @@ export function ProviderFields({
               <textarea
                 className={cn(
                   'field min-h-[64px] font-mono text-[12px]',
-                  headersErr && 'border-danger/50'
+                  headersErr && 'border-danger hover:border-danger'
                 )}
                 spellCheck={false}
                 placeholder='{ "X-Custom": "valor" }'
@@ -483,7 +472,7 @@ export function TestButton({
 }): React.JSX.Element {
   return (
     <Button
-      variant="secondary"
+      variant="ghost"
       loading={testing}
       icon={<PlugZap className="size-3.5" />}
       onClick={onClick}

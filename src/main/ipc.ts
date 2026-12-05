@@ -9,6 +9,7 @@ import { mcpManager } from './mcp/manager'
 import { answerElicitation, pendingElicitations } from './mcp'
 import type { McpLocalState, McpServerInput } from '@shared/mcp'
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { applyWindowTheme } from './windowTheme'
 import {
   ALL_CHANNELS,
   IPC,
@@ -1340,6 +1341,7 @@ export function registerIpc(): void {
       shell: shellInfoLite(),
       platform: process.platform
     }),
+    [IPC.app.setWindowTheme]: (colors: unknown) => applyWindowTheme(colors),
 
     // ---- atualizações (só aviso; nada é baixado) ----
     [IPC.updates.status]: (): UpdateStatus =>

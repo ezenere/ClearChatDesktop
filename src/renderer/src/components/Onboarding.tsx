@@ -46,18 +46,17 @@ export function Onboarding(): React.JSX.Element {
     }
   }
 
-  const card =
-    'rounded-2xl border border-border bg-surface/80 p-5 shadow-[0_1px_0_rgb(255_255_255/0.03)_inset]'
-
   return (
-    <div className="flex h-full flex-col">
+    // mesma moldura + folha do app (styles/shell.css)
+    <div className="app-shell flex-col">
       <div className="drag h-titlebar shrink-0" />
       {/* my-auto (e não items-center): centraliza sem cortar o topo quando o conteúdo é mais alto */}
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-6 pb-16">
+        {/* campos soltos na folha (sem card que só embrulha o formulário — DESIGN §5 "card") */}
         <div className="mx-auto my-auto w-full max-w-[400px] animate-slide-up pt-4">
           <div className="mb-8 flex flex-col items-center text-center">
             <Logo className="mb-5 size-11" />
-            <h1 className="text-[22px] font-semibold tracking-tight">Bem-vindo ao ClearChat</h1>
+            <h1 className="text-[20px] leading-7 font-semibold">Bem-vindo ao ClearChat</h1>
             <p className="mt-2 max-w-[320px] text-[13px] leading-relaxed text-muted">
               {showForm
                 ? 'Conecte um provedor (OpenRouter, Anthropic ou qualquer API compatível com a da OpenAI) para começar. Você pode adicionar outros depois.'
@@ -65,13 +64,12 @@ export function Onboarding(): React.JSX.Element {
             </p>
           </div>
           {showFlow ? (
-            <div data-testid="onboarding-signin" className={card}>
+            <div data-testid="onboarding-signin">
               <AccountFlow onCancel={() => setStep('choose')} />
             </div>
           ) : showForm ? (
             <>
               <form
-                className={card}
                 onSubmit={(e) => {
                   e.preventDefault()
                   void submit()
@@ -91,7 +89,20 @@ export function Onboarding(): React.JSX.Element {
                   <TestResult result={result} />
                   {error && <TestResult result={{ ok: false, error }} />}
                 </div>
-                <div className="mt-5 flex items-center justify-between gap-2">
+                {/* rodapé: voltar à esquerda; testar + continuar à direita (o primário por último) */}
+                <div className="mt-6 flex items-center gap-2">
+                  {!connected && (
+                    <Button
+                      variant="ghost"
+                      icon={<ArrowLeft className="size-3.5" />}
+                      data-testid="onboarding-back"
+                      className="-ml-3"
+                      onClick={() => setStep('choose')}
+                    >
+                      Voltar
+                    </Button>
+                  )}
+                  <span className="flex-1" />
                   <TestButton testing={testing} onClick={() => void test(draft)} />
                   <Button
                     type="submit"
@@ -104,33 +115,20 @@ export function Onboarding(): React.JSX.Element {
                 </div>
               </form>
               {connected ? (
-                <p className="mt-4 text-center text-[11.5px] leading-relaxed text-subtle">
+                <p className="mt-5 text-center text-[12px] leading-relaxed text-subtle">
                   <Cloud className="mr-1.5 inline size-3.5 -translate-y-px text-accent-strong" />
                   Conectado como {sync?.account?.email} — o provedor será sincronizado (cifrado) com
                   seus outros dispositivos.
                 </p>
               ) : (
-                <>
-                  <p className="mt-4 text-center text-[11.5px] text-subtle">
-                    A chave fica salva só neste computador e é enviada apenas ao endpoint
-                    configurado.
-                  </p>
-                  <div className="mt-3 flex justify-center">
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      icon={<ArrowLeft className="size-3.5" />}
-                      data-testid="onboarding-back"
-                      onClick={() => setStep('choose')}
-                    >
-                      Voltar
-                    </Button>
-                  </div>
-                </>
+                <p className="mt-5 text-center text-[12px] leading-relaxed text-subtle">
+                  A chave fica salva só neste computador e é enviada apenas ao endpoint configurado.
+                </p>
               )}
             </>
           ) : (
-            <div className="space-y-2.5" data-testid="onboarding-choose">
+            // uma ação dominante; as alternativas da conta como ghost lado a lado, abaixo
+            <div data-testid="onboarding-choose">
               <Button
                 variant="primary"
                 size="lg"
@@ -141,17 +139,20 @@ export function Onboarding(): React.JSX.Element {
               >
                 Configurar provedor
               </Button>
-              <div className="grid grid-cols-2 gap-2.5">
+              <div className="mt-3 flex items-center justify-center gap-1">
                 <Button
-                  size="lg"
+                  variant="ghost"
                   icon={<Cloud className="size-4" />}
                   data-testid="onboarding-login"
                   onClick={() => setStep('signin')}
                 >
                   Entrar
                 </Button>
+                <span aria-hidden className="text-faint">
+                  ·
+                </span>
                 <Button
-                  size="lg"
+                  variant="ghost"
                   icon={<ExternalLink className="size-4" />}
                   onClick={() =>
                     void run(async () => {
@@ -165,7 +166,7 @@ export function Onboarding(): React.JSX.Element {
                   Criar conta
                 </Button>
               </div>
-              <p className="pt-2 text-center text-[11.5px] leading-relaxed text-subtle">
+              <p className="mt-4 text-center text-[12px] leading-relaxed text-subtle">
                 A conta é opcional: sincroniza tudo cifrado ponta a ponta entre seus computadores.
               </p>
             </div>

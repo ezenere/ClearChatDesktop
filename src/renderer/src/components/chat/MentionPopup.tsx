@@ -27,9 +27,9 @@ export function MentionPopup({ m }: { m: MentionControls }): React.JSX.Element |
       data-testid="mention-popup"
       onMouseDown={(e) => e.preventDefault()}
       onClick={(e) => e.stopPropagation()}
-      className="absolute bottom-full left-2 z-30 mb-2 w-[min(440px,calc(100%-1rem))] animate-fade-in overflow-hidden rounded-xl border border-border bg-elevated shadow-popover"
+      className="absolute bottom-full left-2 z-30 mb-2 w-[min(440px,calc(100%-1rem))] animate-pop-in overflow-hidden rounded-xl bg-elevated/90 p-1.5 shadow-popover backdrop-blur-2xl"
     >
-      <div className="flex items-center gap-2 border-b border-border/70 px-3 py-1.5 text-[11px] text-subtle">
+      <div className="flex h-7 items-center gap-2 px-2.5 text-[13px] text-subtle">
         <span className="min-w-0 flex-1 truncate" data-testid="mention-scope">
           {m.scope ? (
             <>
@@ -43,16 +43,16 @@ export function MentionPopup({ m }: { m: MentionControls }): React.JSX.Element |
             'Raiz do chat'
           )}
         </span>
-        <span className="shrink-0 text-faint">↑↓ · Tab/Enter · Esc</span>
+        <span className="shrink-0 text-[12px] text-faint">↑↓ · Tab/Enter · Esc</span>
       </div>
-      <div ref={list} className="max-h-[260px] overflow-y-auto py-1">
+      <div ref={list} className="max-h-[260px] overflow-y-auto">
         {m.loading && (
-          <div className="flex items-center gap-2 px-3 py-2 text-[12px] text-subtle">
+          <div className="flex items-center gap-2 px-2.5 py-2 text-[13px] text-subtle">
             <Spinner className="size-3.5" /> Carregando arquivos…
           </div>
         )}
         {!m.loading && !m.items.length && (
-          <div className="px-3 py-2 text-[12px] text-subtle" data-testid="mention-empty">
+          <div className="px-2.5 py-2 text-[13px] text-subtle" data-testid="mention-empty">
             Nenhum arquivo para “{q}”
           </div>
         )}
@@ -71,13 +71,13 @@ export function MentionPopup({ m }: { m: MentionControls }): React.JSX.Element |
               onMouseEnter={() => m.setSelected(i)}
               onClick={() => m.pick(i)}
               className={cn(
-                'flex h-7 cursor-pointer items-center gap-2 px-3 text-[12.5px]',
-                active ? 'bg-accent-soft text-fg' : 'text-fg/85 hover:bg-hover'
+                'flex h-8 cursor-pointer items-center gap-2 rounded-lg px-2.5 text-[13px] text-fg',
+                active && 'bg-hover'
               )}
             >
               {it.dir ? (
                 <Folder
-                  className="size-3.5 shrink-0 text-accent-strong/75"
+                  className="size-3.5 shrink-0 text-accent-strong"
                   fill="currentColor"
                   fillOpacity={0.15}
                 />
@@ -88,7 +88,7 @@ export function MentionPopup({ m }: { m: MentionControls }): React.JSX.Element |
                 {it.parent && (
                   <span className="min-w-0 shrink truncate text-faint">{it.parent}</span>
                 )}
-                <span className={cn('shrink-0 font-medium', active ? 'text-fg' : 'text-fg/90')}>
+                <span className="shrink-0 font-medium text-fg">
                   {it.name}
                   {it.dir ? '/' : ''}
                 </span>
@@ -98,9 +98,7 @@ export function MentionPopup({ m }: { m: MentionControls }): React.JSX.Element |
           )
         })}
       </div>
-      {m.note && (
-        <div className="border-t border-border/70 px-3 py-1 text-[10.5px] text-faint">{m.note}</div>
-      )}
+      {m.note && <div className="px-2.5 pt-1 text-[12px] text-faint">{m.note}</div>}
     </div>
   )
 }
@@ -176,7 +174,7 @@ export function MentionHighlight({
             data-testid="composer-mention"
             data-path={p.mention.path}
             data-editing={editing || undefined}
-            className="group/m relative rounded-[3px] [box-decoration-break:clone] data-editing:bg-accent/20 data-wrapped:rounded-md data-wrapped:bg-accent/16 data-wrapped:ring-1 data-wrapped:ring-accent/30 data-wrapped:ring-inset"
+            className="group/m relative rounded-[3px] [box-decoration-break:clone] data-editing:bg-accent-soft data-wrapped:rounded-md data-wrapped:bg-accent-soft"
           >
             {p.text}
             {!editing && <MentionChip path={p.mention.path} />}
@@ -235,11 +233,11 @@ function MentionChip({ path }: { path: string }): React.JSX.Element {
         ref={chip}
         data-testid="composer-mention-chip"
         style={{ paddingInline: CHIP_PAD }}
-        className="flex h-5 w-max max-w-[calc(100%+8px)] shrink-0 items-center overflow-hidden rounded-md bg-accent/16 text-[12px] leading-none whitespace-nowrap ring-1 ring-accent/30 ring-inset"
+        className="flex h-5 w-max max-w-[calc(100%+8px)] shrink-0 items-center overflow-hidden rounded-md bg-accent-soft text-[12px] leading-none whitespace-nowrap"
       >
         {dir ? (
           <Folder
-            className="size-3 shrink-0 text-accent-strong/80"
+            className="size-3 shrink-0 text-accent-strong"
             fill="currentColor"
             fillOpacity={0.2}
           />

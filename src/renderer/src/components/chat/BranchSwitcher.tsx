@@ -38,7 +38,7 @@ export function BranchSwitcher({
         aria-label={label}
         disabled={disabled || !target}
         onClick={() => go(target)}
-        className="grid size-5 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-35"
+        className="grid size-6 place-items-center rounded-md text-subtle hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-[.42]"
       >
         {dir === 'prev' ? (
           <ChevronLeft className="size-3.5" />
@@ -71,7 +71,7 @@ export function BranchSwitcher({
         }
       }}
       className={cn(
-        'inline-flex shrink-0 items-center gap-0.5 rounded-md text-[11px] text-subtle outline-none select-none focus-visible:ring-2 focus-visible:ring-accent/50',
+        'inline-flex shrink-0 items-center gap-0.5 rounded-md text-[12px] text-subtle outline-none select-none focus-visible:ring-1 focus-visible:ring-subtle',
         disabled && 'cursor-default',
         className
       )}
@@ -85,7 +85,7 @@ export function BranchSwitcher({
       </span>
       {nav('next')}
       {local && (
-        <span className="ml-1 text-[10.5px] whitespace-nowrap text-faint">só nesta tela</span>
+        <span className="ml-1 text-[12px] whitespace-nowrap text-faint">só nesta tela</span>
       )}
     </div>
   )

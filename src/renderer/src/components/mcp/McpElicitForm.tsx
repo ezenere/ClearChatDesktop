@@ -9,7 +9,7 @@ import type { McpElicitRequest } from '@shared/types'
 import { cn } from '../../lib/format'
 import { useStore } from '../../store'
 import { HelpTip } from '../ui/Tooltip'
-import { Button, Kbd, Switch } from '../ui/controls'
+import { Button, IconButton, Switch } from '../ui/controls'
 import { Select } from '../ui/Select'
 
 type Values = Record<string, unknown>
@@ -95,10 +95,10 @@ function FieldInput({
               aria-checked={on}
               onClick={() => onChange(o.value)}
               className={cn(
-                'rounded-lg border px-2.5 py-1 text-[12.5px] transition-colors',
+                'h-7 rounded-full px-3 text-[13px]',
                 on
-                  ? 'border-accent/55 bg-accent-soft/50 text-fg'
-                  : 'border-border bg-bg/30 text-muted hover:border-border-strong hover:text-fg'
+                  ? 'bg-accent-soft text-accent-strong'
+                  : 'bg-hover text-muted hover:bg-active hover:text-fg'
               )}
             >
               {o.label}
@@ -122,19 +122,14 @@ function FieldInput({
               aria-checked={on}
               onClick={() => onChange(on ? list.filter((x) => x !== o.value) : [...list, o.value])}
               className={cn(
-                'inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12.5px] transition-colors',
+                'inline-flex h-7 items-center gap-1.5 rounded-full pr-3 pl-2 text-[13px]',
                 on
-                  ? 'border-accent/55 bg-accent-soft/50 text-fg'
-                  : 'border-border bg-bg/30 text-muted hover:border-border-strong hover:text-fg'
+                  ? 'bg-accent-soft text-accent-strong'
+                  : 'bg-hover text-muted hover:bg-active hover:text-fg'
               )}
             >
-              <span
-                className={cn(
-                  'flex size-3.5 items-center justify-center rounded-[4px] border',
-                  on ? 'border-accent bg-accent text-white' : 'border-border-strong'
-                )}
-              >
-                {on && <Check className="size-2.5" strokeWidth={3} />}
+              <span className="check-box" data-checked={on}>
+                <Check />
               </span>
               {o.label}
             </button>
@@ -219,26 +214,25 @@ export function McpElicitForm({ request }: { request: McpElicitRequest }): React
           void send('accept')
         }
       }}
-      className="px-4 pt-3.5 pb-3 outline-none"
+      className="inline-form px-4 pt-3 pb-3 outline-none"
     >
-      <div className="mb-2 flex items-center gap-2 text-[11px] text-subtle">
-        <Plug className="size-3 text-accent-strong" />
-        <span className="font-medium text-accent-strong">
-          Conector {request.serverLabel} pede dados
-        </span>
-        <button
-          type="button"
+      <div className="mb-1 flex min-h-6 items-center gap-1.5 text-[12px] text-subtle">
+        <Plug className="size-3.5 text-subtle" />
+        <span className="font-medium text-muted">Conector {request.serverLabel} pede dados</span>
+        <IconButton
+          size="xs"
+          label="Cancelar formulário"
+          shortcut="Esc"
           onClick={() => void send('cancel')}
-          className="ml-auto flex items-center gap-1 rounded-md px-1.5 py-0.5 text-subtle transition-colors hover:bg-hover hover:text-fg"
-          aria-label="Cancelar formulário"
+          className="-mr-1.5 ml-auto"
         >
-          <X className="size-3" /> Cancelar <Kbd>Esc</Kbd>
-        </button>
+          <X />
+        </IconButton>
       </div>
       {form.message && (
         <h3
           data-testid="mcp-elicit-message"
-          className="text-[14px] leading-snug font-medium whitespace-pre-wrap text-fg"
+          className="text-[14px] leading-5 font-semibold whitespace-pre-wrap text-fg"
         >
           {form.message}
         </h3>
@@ -255,15 +249,15 @@ export function McpElicitForm({ request }: { request: McpElicitRequest }): React
                   f.kind === 'boolean' ? 'items-center' : 'flex-col gap-1'
                 )}
               >
-                <label htmlFor={id} className="min-w-0 flex-1 text-[12.5px] text-fg/90">
+                <label htmlFor={id} className="min-w-0 flex-1 text-[13px] text-fg">
                   {f.title}
                   {f.required && f.kind !== 'boolean' && (
-                    <span className="ml-0.5 text-danger/80" aria-label="obrigatório">
+                    <span className="ml-0.5 text-danger" aria-label="obrigatório">
                       *
                     </span>
                   )}
                   {f.description && (
-                    <span className="block text-[11.5px] leading-snug text-subtle">
+                    <span className="block text-[12px] leading-snug text-subtle">
                       {f.description}
                     </span>
                   )}
@@ -287,7 +281,7 @@ export function McpElicitForm({ request }: { request: McpElicitRequest }): React
                 <p
                   data-testid="mcp-elicit-error"
                   data-field={f.key}
-                  className="mt-1 text-[11.5px] text-danger"
+                  className="mt-1 text-[12px] text-danger"
                 >
                   {err}
                 </p>
@@ -334,7 +328,7 @@ export function McpElicitDock(): React.JSX.Element | null {
   return (
     <div
       data-testid="mcp-elicit-dock"
-      className="fixed top-12 right-4 z-[80] w-[440px] max-w-[calc(100vw-2rem)] animate-pop-in rounded-2xl border border-border-strong/70 bg-surface shadow-popover"
+      className="fixed top-12 right-4 z-[80] w-[440px] max-w-[calc(100vw-2rem)] animate-pop-in rounded-card bg-elevated shadow-popover"
     >
       <McpElicitForm key={req.id} request={req} />
     </div>

@@ -38,7 +38,6 @@ export function ChatConfigModal(): React.JSX.Element {
       width={1040}
       height="min(800px, 84vh)"
       bare
-      bodyClassName="border-t border-border"
       testId="chat-config-modal"
     >
       {state && chat && <ChatConfigBody key={chat.id} chat={chat} path={state.path} />}
@@ -78,7 +77,6 @@ function ChatConfigBody({
         testPrefix="config"
       />
       <div className="flex min-w-0 flex-1 flex-col">
-        <InheritBanner className="shrink-0 border-b border-border/70" />
         <div
           ref={scrollRef}
           key={tab}
@@ -89,8 +87,10 @@ function ChatConfigBody({
           data-tab={tab}
           data-path={path.slice(1).join('/') || undefined}
           data-page-scroll
-          className="min-h-0 flex-1 overflow-y-auto px-5 pt-4 pb-5"
+          className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6"
         >
+          {/* herança da persona: alerta no topo da coluna, acima do título da página */}
+          <InheritBanner className="mb-4" />
           <SubsessionNote chat={chat} />
           <ConfigTree
             cfg={chat.config}
@@ -132,7 +132,7 @@ function SubsessionNote({ chat }: { chat: Chat }): React.JSX.Element | null {
         <ModelLabel
           providerId={sessionProviderId(chat.config, viewSession)}
           model={viewSession.model}
-          className="text-fg/90"
+          className="text-fg"
           modelClassName="font-mono"
         />{' '}
         e o system prompt de subagentes (Tools › Subagentes); “Ver request” mostra a request dela.

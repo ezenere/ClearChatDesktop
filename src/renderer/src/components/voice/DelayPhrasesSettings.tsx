@@ -2,6 +2,7 @@
 // `voiceCallDefaults.delayPhrases`): liga/desliga, "Manter viva após (silêncio)", "Agradecer se a
 // última frase foi há mais de" e os pools editáveis (recolhidos) — "manter viva" (pensando /
 // ferramenta rodando) e "obrigado por aguardar". Ver SPEC.md → "Frases de demora".
+import { ChevronRight } from 'lucide-react'
 import { useState } from 'react'
 import {
   DEFAULT_DELAY_PHRASES,
@@ -16,7 +17,7 @@ import {
 import { KEEPALIVE_MAX_PER_TURN } from '@shared/voicePolicy'
 import { ToggleRow } from '../panel/fields'
 import { Button } from '../ui/controls'
-import { NumberRow } from './audioUi'
+import { DISCLOSURE, NumberRow } from './audioUi'
 
 /** Pool → texto do campo (uma frase por linha). */
 const poolText = (pool: readonly string[]): string => pool.join('\n')
@@ -47,13 +48,13 @@ function PoolField({
   }
   return (
     <div className="space-y-1">
-      <div className="flex items-center gap-2 text-[12px] text-fg/85">
+      <div className="flex min-h-7 items-center gap-2 text-[13px] leading-[18px] font-medium text-muted">
         <span>{label}</span>
         {value && (
           <Button
             size="sm"
             variant="ghost"
-            className="ml-auto h-6 px-2 text-[11px]"
+            className="ml-auto"
             data-testid={`${testId}-reset`}
             onClick={() => {
               setDraft(null)
@@ -72,7 +73,7 @@ function PoolField({
         rows={Math.min(6, Math.max(3, effective.length))}
         onChange={(e) => setDraft(e.target.value)}
         onBlur={commit}
-        className="field min-h-[64px] resize-y text-[12px] leading-relaxed"
+        className="field min-h-[64px] resize-y text-[13px] leading-relaxed"
       />
     </div>
   )
@@ -127,7 +128,11 @@ export function DelayPhrasesSettings({
             onCommit={(thanksAfterMs) => set({ thanksAfterMs })}
           />
           <details data-testid="voice-call-delay-pools" className="group">
-            <summary className="cursor-pointer text-[12px] text-subtle select-none hover:text-fg">
+            <summary className={DISCLOSURE}>
+              <ChevronRight
+                aria-hidden
+                className="size-3 transition-transform group-open:rotate-90"
+              />
               Editar as frases
             </summary>
             <div className="mt-2 space-y-3">

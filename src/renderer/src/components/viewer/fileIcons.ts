@@ -22,21 +22,21 @@ const SHEET = new Set('xls xlsx ods csv tsv numbers'.split(' '))
 export function fileIcon(name: string, kind?: ViewerKind): { icon: LucideIcon; tone: string } {
   const k = kind ?? kindFromName(name) ?? 'binary'
   const ext = fileExtOf(name)
-  if (SHEET.has(ext)) return { icon: FileSpreadsheet, tone: 'text-success/80' }
+  if (SHEET.has(ext)) return { icon: FileSpreadsheet, tone: 'text-success' }
   switch (k) {
     case 'markdown':
     case 'text':
-      return { icon: FileText, tone: 'text-accent-strong' }
+      return { icon: FileText, tone: 'text-muted' }
     case 'html':
-      return { icon: Globe, tone: 'text-sky-400/90' }
+      return { icon: Globe, tone: 'text-accent-strong' }
     case 'image':
-      return { icon: FileImage, tone: 'text-emerald-400/90' }
+      return { icon: FileImage, tone: 'text-success' }
     case 'pdf':
-      return { icon: FileText, tone: 'text-danger/90' }
+      return { icon: FileText, tone: 'text-danger' }
     case 'video':
-      return { icon: FileVideo, tone: 'text-violet-400/90' }
+      return { icon: FileVideo, tone: 'text-accent-strong' }
     case 'code':
-      return { icon: FileCode, tone: 'text-warning/90' }
+      return { icon: FileCode, tone: 'text-warning' }
     default:
       if (ARCHIVE.has(ext)) return { icon: FileArchive, tone: 'text-muted' }
       if (VIDEO.has(ext)) return { icon: FileVideo, tone: 'text-muted' }

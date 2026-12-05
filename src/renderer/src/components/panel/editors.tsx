@@ -78,7 +78,7 @@ import {
   ToolsInPromptInfo
 } from '../apiDocs'
 import { AppSignatureField, AppSignatureInfo } from '../AppSignatureField'
-import { AutoTextarea, Switch } from '../ui/controls'
+import { AutoTextarea, Button, Switch } from '../ui/controls'
 import { Chip } from '../ui/Chip'
 import { ModelPicker } from '../ui/ModelPicker'
 import { HelpTip } from '../ui/Tooltip'
@@ -87,8 +87,11 @@ import {
   ExtraBodyEditor,
   Note,
   NumberInput,
+  OptionRow,
   RestoreButton,
-  ToggleRow
+  ToggleRow,
+  ToolGroupTitle,
+  ToolRow
 } from './fields'
 import { SmartApproveSection } from './SmartApproveSection'
 import { InheritMark } from './inherit'
@@ -185,14 +188,20 @@ export function ModelInfoLine({
   const meta = modelMeta(m)
   if (m.supportsTools) meta.push('tools')
   if (!meta.length) return null
+  // metadado sem estado = uma linha de texto 12 px com " · " (nada de chips mono)
   return (
-    <div data-testid="model-info" className="flex flex-wrap gap-1">
-      {meta.map((t) => (
-        <span
-          key={t}
-          className="rounded-md border border-border bg-bg/50 px-1.5 py-px font-mono text-[10.5px] text-subtle tabular-nums"
-        >
-          {t}
+    <div
+      data-testid="model-info"
+      className="flex flex-wrap items-center gap-x-1.5 text-[12px] leading-4 text-subtle tabular-nums"
+    >
+      {meta.map((t, i) => (
+        <span key={t} className="contents">
+          {i > 0 && (
+            <span aria-hidden className="text-faint">
+              ·
+            </span>
+          )}
+          <span>{t}</span>
         </span>
       ))}
     </div>
@@ -336,17 +345,18 @@ export function ReasoningField({
   return (
     <div data-testid="reasoning-field">
       <div className="mb-1.5 flex items-center gap-1.5">
-        <span className="text-xs font-medium text-muted">Raciocínio</span>
-        <span className="font-mono text-[10.5px] text-faint">reasoning_effort</span>
+        <span className="text-[13px] leading-[18px] font-medium text-muted">Raciocínio</span>
+        <span className="font-mono text-[12px] text-subtle">reasoning_effort</span>
         <ParamInfo name="reasoning_effort" openRouter={kind === 'openrouter'} effort={effort} />
         <InheritMark units={[`params.reasoning_effort`]} className="ml-auto" />
       </div>
+      {/* segmentado único do app (DESIGN §5 `.seg`): trilho bg-hover, item 28 px 13 px */}
       <div
         data-testid="effort-levels"
         data-source={effort.source}
         role="group"
         aria-label="Esforço de raciocínio"
-        className="flex rounded-lg border border-border bg-bg/60 p-0.5"
+        className="seg seg-stretch"
       >
         {opts.map((e) => (
           <button
@@ -355,17 +365,14 @@ export function ReasoningField({
             aria-pressed={value === e}
             title={e == null ? defaultTitle : undefined}
             onClick={() => setParam('reasoning_effort', e ?? undefined)}
-            className={cn(
-              'min-w-0 flex-1 truncate rounded-md px-0.5 py-1 text-[11px] transition-colors',
-              value === e ? 'bg-active text-fg shadow-sm' : 'text-subtle hover:text-fg'
-            )}
+            className="seg-item px-1.5"
           >
-            {e ?? defaultLabel}
+            <span className="truncate">{e ?? defaultLabel}</span>
           </button>
         ))}
       </div>
       {value != null && effortAdjust && (
-        <p data-testid="effort-adjust" className="mt-1 text-[11px] text-subtle">
+        <p data-testid="effort-adjust" className="mt-1.5 text-[12px] text-subtle">
           {effortAdjust.to ? 'Ajustado' : 'Não enviado'}: {effortAdjust.reason}.
         </p>
       )}
@@ -413,7 +420,9 @@ export function ParamsSection({
       inherit={NUM_PARAMS.map((p) => `params.${p.key}`)}
       inheritClosed
     >
-      <div className="space-y-1">
+      {/* um card agrupado, uma linha por parâmetro: id (mono — é o nome do campo na API), (</>) e
+          marca à esquerda; valor e switch à direita */}
+      <div className="group-card">
         {NUM_PARAMS.filter((p) => visible(p.key)).map((p) => {
           const on = cfg.params[p.key] != null
           const conflict =
@@ -421,52 +430,45 @@ export function ParamsSection({
               ? support?.omitted.find((o) => o.key === p.key)?.reason
               : undefined
           return (
-            <div key={p.key}>
-              <div className="flex h-8 items-center gap-2.5">
-                <Switch
-                  size="sm"
-                  checked={on}
-                  label={`Enviar ${p.key}`}
-                  onChange={(v) =>
-                    v
-                      ? turnOn(p.key, (mem[p.key] as number | undefined) ?? p.def)
-                      : setParam(p.key, undefined)
-                  }
-                />
-                <span
-                  className={cn(
-                    'min-w-0 flex-1 truncate font-mono text-[12px]',
-                    on ? 'text-fg/90' : 'text-subtle'
-                  )}
-                >
-                  {p.key}
-                </span>
-                <ParamInfo name={p.key} openRouter={openRouter} />
-                <InheritMark units={[`params.${p.key}`]} />
-                <NumberInput
-                  value={
-                    on
-                      ? (cfg.params[p.key] as number)
-                      : ((mem[p.key] as number | undefined) ?? p.def)
-                  }
-                  disabled={!on}
-                  step={p.step}
-                  min={p.min}
-                  max={p.max}
-                  int={p.int}
-                  label={p.key}
-                  onCommit={(v) => setParam(p.key, v)}
-                />
-              </div>
-              {conflict && (
-                <p
-                  data-testid={`param-conflict-${p.key}`}
-                  className="ml-[38px] text-[11px] text-subtle"
-                >
-                  Não enviado: {conflict}.
-                </p>
-              )}
-            </div>
+            <OptionRow
+              key={p.key}
+              label={<span className="font-mono text-[13px]">{p.key}</span>}
+              muted={!on}
+              info={<ParamInfo name={p.key} openRouter={openRouter} />}
+              inherit={[`params.${p.key}`]}
+              status={
+                conflict && (
+                  <span data-testid={`param-conflict-${p.key}`}>Não enviado: {conflict}.</span>
+                )
+              }
+              control={
+                <>
+                  <NumberInput
+                    value={
+                      on
+                        ? (cfg.params[p.key] as number)
+                        : ((mem[p.key] as number | undefined) ?? p.def)
+                    }
+                    disabled={!on}
+                    step={p.step}
+                    min={p.min}
+                    max={p.max}
+                    int={p.int}
+                    label={p.key}
+                    onCommit={(v) => setParam(p.key, v)}
+                  />
+                  <Switch
+                    checked={on}
+                    label={`Enviar ${p.key}`}
+                    onChange={(v) =>
+                      v
+                        ? turnOn(p.key, (mem[p.key] as number | undefined) ?? p.def)
+                        : setParam(p.key, undefined)
+                    }
+                  />
+                </>
+              }
+            />
           )
         })}
       </div>
@@ -504,8 +506,8 @@ export function RequestExtrasSection({
             info={<CacheInfo />}
             inherit={['cacheEnabled']}
           />
-          <div>
-            <div className="mb-1.5 flex items-center gap-1.5 text-xs text-muted">
+          <div className="pt-2">
+            <div className="mb-1.5 flex items-center gap-1.5 text-[13px] leading-[18px] font-medium text-muted">
               Body extra (JSON) <ExtraBodyInfo />
               <InheritMark units={['params.extraBody']} className="ml-auto" />
             </div>
@@ -592,12 +594,15 @@ export function RootOptions({
           inherit={['sandboxBash']}
         />
       ) : (
-        <div className="flex items-center gap-2 text-[13px] text-fg/50">
-          Shell em sandbox
-          <Chip tip="Sandbox do shell indisponível: instale o bubblewrap (bwrap) para isolar o terminal na raiz.">
-            sem bwrap
-          </Chip>
-        </div>
+        <OptionRow
+          label="Shell em sandbox"
+          muted
+          info={
+            <Chip tip="Sandbox do shell indisponível: instale o bubblewrap (bwrap) para isolar o terminal na raiz.">
+              sem bwrap
+            </Chip>
+          }
+        />
       )}
       <ToggleRow
         label="Caminho dos anexos"
@@ -662,37 +667,43 @@ export function ContextSettings({
         inherit={['contextWindow']}
       />
       {override && (
-        <div className="flex animate-fade-in items-center gap-2.5 pl-1">
-          <span className="min-w-0 flex-1 text-[12px] text-subtle">Janela (tokens)</span>
-          <NumberInput
-            value={cfg.contextWindow ?? undefined}
-            disabled={false}
-            step={1000}
-            min={1}
-            int
-            wide
-            label="Janela de contexto (tokens)"
-            onCommit={(v) => v > 0 && patch({ contextWindow: v })}
-          />
-        </div>
-      )}
-      <div className="flex items-center gap-2.5">
-        <span className="min-w-0 flex-1 text-[13px] text-fg/90">
-          Sugerir compactação em
-          <InheritMark units={['compactThreshold']} className="ml-1.5 -translate-y-px" />
-        </span>
-        <NumberInput
-          value={pct}
-          disabled={false}
-          step={1}
-          min={10}
-          max={100}
-          int
-          label="Limite para compactar (%)"
-          onCommit={(v) => v >= 10 && v <= 100 && patch({ compactThreshold: Math.round(v) / 100 })}
+        <OptionRow
+          label="Janela (tokens)"
+          control={
+            <NumberInput
+              value={cfg.contextWindow ?? undefined}
+              disabled={false}
+              step={1000}
+              min={1}
+              int
+              wide
+              label="Janela de contexto (tokens)"
+              onCommit={(v) => v > 0 && patch({ contextWindow: v })}
+            />
+          }
         />
-        <span className="text-[12px] text-subtle">%</span>
-      </div>
+      )}
+      <OptionRow
+        label="Sugerir compactação em"
+        inherit={['compactThreshold']}
+        control={
+          <>
+            <NumberInput
+              value={pct}
+              disabled={false}
+              step={1}
+              min={10}
+              max={100}
+              int
+              label="Limite para compactar (%)"
+              onCommit={(v) =>
+                v >= 10 && v <= 100 && patch({ compactThreshold: Math.round(v) / 100 })
+              }
+            />
+            <span className="w-3 text-[13px] text-subtle">%</span>
+          </>
+        }
+      />
       <ToggleRow
         label="Compactar automaticamente"
         help="Sessão principal, ao atingir o limite. Subagentes: sempre."
@@ -725,7 +736,7 @@ export function ContextSettings({
           onChange={(e) => patch({ compactPrompt: e.target.value })}
           minRows={5}
           maxRows={16}
-          className="field font-mono text-[11px] leading-relaxed"
+          className="field font-mono text-[12.5px] leading-relaxed"
         />
       </CollapsibleSection>
     </>
@@ -765,29 +776,21 @@ function OtherToolsGroup({
   view
 }: CfgProps & { view: ToolSearchModeView | null }): React.JSX.Element {
   return (
-    <div data-testid="tools-other-compact" className="mt-2 border-t border-border/60 pt-2">
-      <div className="flex items-baseline gap-2 px-0.5">
-        <span className="text-[11px] font-medium tracking-wide text-subtle uppercase">
-          Memória e skills
-        </span>
+    <div data-testid="tools-other-compact" className="pt-3">
+      <ToolGroupTitle title="Memória e skills">
         <HelpTip label="Memória e skills">
           Vão quando a memória/as skills estão ligadas (seções próprias).
         </HelpTip>
-      </div>
-      <div className="-mx-1.5 mt-1 space-y-px">
+      </ToolGroupTitle>
+      <div className="group-card">
         {[...MEMORY_TOOL_NAMES, ...SKILL_TOOL_NAMES].map((t) => (
-          <div
+          <ToolRow
             key={t}
-            data-tool={t}
-            className="flex h-8 items-center gap-2.5 rounded-lg px-1.5 hover:bg-hover/50"
-          >
-            <span className="min-w-0 flex-1 truncate text-[12.5px] text-fg/80">
-              {TOOL_LABELS[t]}
-            </span>
-            <ToolFullChip name={t} cfg={cfg} patch={patch} mode={view?.mode} />
-            <span className="truncate font-mono text-[10.5px] text-faint">{t}</span>
-            <ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} view={view} />
-          </div>
+            tool={t}
+            label={TOOL_LABELS[t]}
+            info={<ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} view={view} />}
+            control={<ToolFullChip name={t} cfg={cfg} patch={patch} mode={view?.mode} />}
+          />
         ))}
       </div>
     </div>
@@ -825,7 +828,7 @@ function ToolSearchModeHelp({
   return (
     <span data-testid="tool-search-mode" data-mode={view.mode} className="block">
       <span className="block">
-        <b className="font-medium text-fg/85">Agora — {view.label}</b>
+        <b className="font-medium text-fg">Agora — {view.label}</b>
         {': '}
         {toolSearchStatus(view.mode, native ? view.deferred.length : view.compacted.length)}
       </span>
@@ -837,7 +840,7 @@ function ToolSearchModeHelp({
       {!native && (
         <span
           data-testid="tool-search-local-notice"
-          className="mt-1.5 block rounded-md border border-warning/30 bg-warning/10 px-2 py-1 text-warning/90"
+          className="mt-1.5 block rounded-md bg-warning/12 px-2 py-1 text-warning"
         >
           {TOOL_SEARCH_LOCAL_NOTICE}
         </span>
@@ -880,38 +883,35 @@ export function CompactToolsRow({
     (t) => cfg.enabledTools.includes(t) && sendsCompact(t, cfg)
   ).length
   return (
-    <div data-testid="tools-compact-row">
-      <ToggleRow
-        label="Enviar tools compactadas"
-        help={
-          <>
+    <ToggleRow
+      testId="tools-compact-row"
+      label="Enviar tools compactadas"
+      help={
+        <>
+          <p>
+            Economiza contexto. Onde o provedor tem busca nativa de ferramentas (Anthropic;
+            OpenRouter pela Messages API), cada tool vai completa mas adiada e o modelo a encontra
+            pela busca do provedor. Nos outros endpoints, a versão local do app: cada tool vai só
+            com o nome e uma descrição curta e o modelo lê a definição completa com tool_search.
+            Marque “completa”/“carregada” nas que devem ir inteiras desde o início.
+          </p>
+          {compact && (
             <p>
-              Economiza contexto. Onde o provedor tem busca nativa de ferramentas (Anthropic;
-              OpenRouter pela Messages API), cada tool vai completa mas adiada e o modelo a encontra
-              pela busca do provedor. Nos outros endpoints, a versão local do app: cada tool vai só
-              com o nome e uma descrição curta e o modelo lê a definição completa com tool_search.
-              Marque “completa”/“carregada” nas que devem ir inteiras desde o início.
+              <ToolSearchModeHelp view={view} fallbackCount={compactOn} />
             </p>
-            {compact && (
-              <p>
-                <ToolSearchModeHelp view={view} fallbackCount={compactOn} />
-              </p>
-            )}
-          </>
-        }
-        checked={compact}
-        onChange={(toolsCompact) => patch({ toolsCompact })}
-        info={
-          <span className="inline-flex items-center gap-1.5">
-            <CompactToolsInfo view={view} />
-            {compact && view && view.mode !== 'off' && !native && (
-              <ToolSearchLocalMark view={view} />
-            )}
-          </span>
-        }
-        inherit={['toolsCompact']}
-      />
-    </div>
+          )}
+        </>
+      }
+      checked={compact}
+      onChange={(toolsCompact) => patch({ toolsCompact })}
+      info={
+        <span className="inline-flex items-center gap-1.5">
+          <CompactToolsInfo view={view} />
+          {compact && view && view.mode !== 'off' && !native && <ToolSearchLocalMark view={view} />}
+        </span>
+      }
+      inherit={['toolsCompact']}
+    />
   )
 }
 
@@ -954,38 +954,30 @@ export function ToolsListSection({
       }}
     >
       {compactRow && (
-        <div className="mb-2.5">
+        <div className="mb-3">
           <CompactToolsRow cfg={cfg} patch={patch} chatId={chatId} />
         </div>
       )}
-      <div className="-mx-1.5 space-y-px">
+      <div className="group-card">
         {TOOL_NAMES.map((t) => {
           const on = cfg.enabledTools.includes(t)
           return (
-            <div
+            <ToolRow
               key={t}
-              data-tool={t}
-              className="flex h-8 items-center gap-2.5 rounded-lg px-1.5 hover:bg-hover/50"
-            >
-              <Switch
-                size="sm"
-                checked={on}
-                label={TOOL_LABELS[t]}
-                onChange={(v) => toggleTool(t, v)}
-              />
-              <span
-                className={cn(
-                  'min-w-0 flex-1 truncate text-[12.5px]',
-                  on ? 'text-fg/90' : 'text-subtle'
-                )}
-              >
-                {TOOL_LABELS[t]}
-              </span>
-              <InheritMark units={[`enabledTools.${t}`]} />
-              {compact && on && <ToolFullChip name={t} cfg={cfg} patch={patch} mode={view?.mode} />}
-              <span className="truncate font-mono text-[10.5px] text-faint">{t}</span>
-              <ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} view={view} />
-            </div>
+              tool={t}
+              label={TOOL_LABELS[t]}
+              muted={!on}
+              info={<ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} view={view} />}
+              inherit={[`enabledTools.${t}`]}
+              control={
+                <>
+                  {compact && on && (
+                    <ToolFullChip name={t} cfg={cfg} patch={patch} mode={view?.mode} />
+                  )}
+                  <Switch checked={on} label={TOOL_LABELS[t]} onChange={(v) => toggleTool(t, v)} />
+                </>
+              }
+            />
           )
         })}
       </div>
@@ -1032,8 +1024,8 @@ export function ToolsPromptSection({ cfg, patch }: CfgProps): React.JSX.Element 
         inherit={['toolsInPrompt']}
       />
       {cfg.toolsInPrompt && (
-        <div className="animate-fade-in">
-          <div className="mb-1 flex items-center gap-1.5">
+        <div className="animate-fade-in pt-2">
+          <div className="mb-1.5 flex min-h-7 items-center gap-1.5">
             {cfg.toolsPromptText == null ? (
               <Chip tip="Gerado das tools habilitadas">texto padrão</Chip>
             ) : (
@@ -1052,7 +1044,7 @@ export function ToolsPromptSection({ cfg, patch }: CfgProps): React.JSX.Element 
             onChange={(e) => patch({ toolsPromptText: e.target.value })}
             minRows={4}
             maxRows={14}
-            className="field font-mono text-[11px] leading-relaxed"
+            className="field font-mono text-[12.5px] leading-relaxed"
           />
         </div>
       )}
@@ -1076,33 +1068,36 @@ function SubagentMemoryLine({
   const active = memoryWillSend(mem, cols)
   const on = mem.subagents && active
   const open = onOpenMemory ?? (() => focusConfig('memoria-subagentes'))
+  // linha do card agrupado (como as opções): tile + estado; o atalho é um Button ghost à direita
   return (
-    <div
-      data-testid="subagent-memory"
-      data-on={on || undefined}
-      className="flex items-center gap-2 rounded-lg border border-border bg-bg/40 px-2.5 py-1.5 text-[12px]"
-    >
-      <BrainCircuit className={cn('size-3.5 shrink-0', on ? 'text-accent-strong' : 'text-faint')} />
-      <span className="min-w-0 flex-1 text-muted">
-        Memória para subagentes:{' '}
-        <span className={on ? 'text-fg/90' : 'text-subtle'}>
-          {mem.subagents ? 'ligada' : 'desligada'}
+    <div data-testid="subagent-memory" data-on={on || undefined} className="group-card">
+      <div className="settings-row flex-row! items-center gap-3">
+        <span className={cn('icon-tile', on && 'text-accent-strong')}>
+          <BrainCircuit />
         </span>
-        {mem.subagents && !active && (
-          <span className="text-warning/85">
-            {' '}
-            · memória desligada {chatScope ? 'neste chat' : 'nesta persona'}
+        <span className="min-w-0 flex-1 text-[14px] leading-5 text-fg">
+          Memória para subagentes:{' '}
+          <span className={on ? 'text-fg' : 'text-subtle'}>
+            {mem.subagents ? 'ligada' : 'desligada'}
           </span>
-        )}
-        {on && <span className="text-subtle"> · só busca/leitura</span>}
-      </span>
-      <button
-        type="button"
-        onClick={open}
-        className="inline-flex shrink-0 items-center gap-0.5 text-[11.5px] text-accent-strong hover:underline"
-      >
-        Memória <ArrowUpRight className="size-3" />
-      </button>
+          {mem.subagents && !active && (
+            <span className="text-[13px] text-warning">
+              {' '}
+              · memória desligada {chatScope ? 'neste chat' : 'nesta persona'}
+            </span>
+          )}
+          {on && <span className="text-[13px] text-subtle"> · só busca/leitura</span>}
+        </span>
+        <Button
+          size="sm"
+          variant="ghost"
+          onClick={open}
+          className="flex-row-reverse"
+          icon={<ArrowUpRight className="size-3.5" />}
+        >
+          Memória
+        </Button>
+      </div>
     </div>
   )
 }
@@ -1152,29 +1147,29 @@ export function LimitsSection({ cfg, patch }: CfgProps): React.JSX.Element {
       inherit={['maxToolOutputChars']}
       aside={<MaxOutputInfo />}
     >
-      <div className="flex items-center gap-2.5">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 text-[13px] text-fg/90">
-            Saída máx. por ferramenta
-            <Chip tip="Caracteres; o equivalente aproximado em tokens por resultado de tool.">
-              ≈ {formatTokens(approxTokens(max))} tokens
-            </Chip>
-          </div>
-        </div>
-        <NumberInput
-          value={cfg.maxToolOutputChars ?? LIMITS.maxToolOutputChars}
-          disabled={false}
-          step={1000}
-          min={LIMITS.minToolOutputChars}
-          max={LIMITS.maxToolOutputCharsCap}
-          int
-          wide
-          label="Saída máxima por ferramenta (caracteres)"
-          onCommit={(v) =>
-            v >= LIMITS.minToolOutputChars && patch({ maxToolOutputChars: clampToolOutput(v) })
-          }
-        />
-      </div>
+      <OptionRow
+        label="Saída máx. por ferramenta"
+        info={
+          <Chip tip="Caracteres; o equivalente aproximado em tokens por resultado de tool.">
+            ≈ {formatTokens(approxTokens(max))} tokens
+          </Chip>
+        }
+        control={
+          <NumberInput
+            value={cfg.maxToolOutputChars ?? LIMITS.maxToolOutputChars}
+            disabled={false}
+            step={1000}
+            min={LIMITS.minToolOutputChars}
+            max={LIMITS.maxToolOutputCharsCap}
+            int
+            wide
+            label="Saída máxima por ferramenta (caracteres)"
+            onCommit={(v) =>
+              v >= LIMITS.minToolOutputChars && patch({ maxToolOutputChars: clampToolOutput(v) })
+            }
+          />
+        }
+      />
       <SpillField max={max} />
     </CollapsibleSection>
   )
@@ -1196,38 +1191,42 @@ function SpillField({ max }: { max: number }): React.JSX.Element {
   }, [])
   const effective = Math.min(value ?? LIMITS.spillThresholdChars, max)
   return (
-    <div className="mt-3 flex items-center gap-2.5">
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-[13px] text-fg/90">
-          Salvar em arquivo acima de
-          <HelpTip label="Salvar em arquivo acima de">
-            Acima disso (em caracteres) o modelo recebe um trecho e o caminho do arquivo com a saída
-            completa. Vale para todos os chats.
-          </HelpTip>
+    <OptionRow
+      label="Salvar em arquivo acima de"
+      help={
+        <>
+          Acima disso (em caracteres) o modelo recebe um trecho e o caminho do arquivo com a saída
+          completa. Vale para todos os chats.
+        </>
+      }
+      info={
+        <span className="inline-flex items-center gap-1">
           <Chip tip="Setting global: vale para todos os chats.">global</Chip>
           {effective < (value ?? LIMITS.spillThresholdChars) && (
             <Chip tone="warning" tip="Limitado pela saída máx. por ferramenta deste chat.">
               aqui {effective.toLocaleString('pt-BR')}
             </Chip>
           )}
-        </div>
-      </div>
-      <NumberInput
-        value={value ?? LIMITS.spillThresholdChars}
-        disabled={value === undefined}
-        step={1000}
-        min={LIMITS.spillThresholdMin}
-        max={LIMITS.spillThresholdMax}
-        int
-        wide
-        label="Salvar saídas em arquivo acima de (caracteres)"
-        onCommit={(v) => {
-          const c = clampSpillChars(v)
-          setValue(c)
-          void run(() => api.settings.set(TOOL_SPILL_SETTING, c))
-        }}
-      />
-    </div>
+        </span>
+      }
+      control={
+        <NumberInput
+          value={value ?? LIMITS.spillThresholdChars}
+          disabled={value === undefined}
+          step={1000}
+          min={LIMITS.spillThresholdMin}
+          max={LIMITS.spillThresholdMax}
+          int
+          wide
+          label="Salvar saídas em arquivo acima de (caracteres)"
+          onCommit={(v) => {
+            const c = clampSpillChars(v)
+            setValue(c)
+            void run(() => api.settings.set(TOOL_SPILL_SETTING, c))
+          }}
+        />
+      }
+    />
   )
 }
 

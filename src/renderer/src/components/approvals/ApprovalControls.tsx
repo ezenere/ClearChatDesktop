@@ -34,7 +34,8 @@ export function ModeSelector({
   starLabel = 'Padrão global',
   smartUnavailable,
   label,
-  testId
+  testId,
+  stretch
 }: {
   item: ApprovalItem
   /** null = segue o padrão global (só com `globalMode`). */
@@ -47,6 +48,8 @@ export function ModeSelector({
   smartUnavailable?: boolean
   label: string
   testId?: string
+  /** Opções dividem a largura toda (padrão: largura pelo conteúdo, DESIGN §5 `.seg`). */
+  stretch?: boolean
 }): React.JSX.Element {
   const shown = value ?? globalMode ?? null
   return (
@@ -55,7 +58,7 @@ export function ModeSelector({
       aria-label={label}
       data-testid={testId}
       data-inherit={globalMode && value == null ? 'true' : undefined}
-      className="flex rounded-lg border border-border bg-bg/60 p-0.5"
+      className={cn('seg', stretch && 'seg-stretch')}
     >
       {APPROVAL_MODES.map((m) => {
         const selected = shown === m
@@ -70,9 +73,7 @@ export function ModeSelector({
               <span className="block max-w-[260px] leading-snug">
                 {hint}
                 {warn && (
-                  <span className="block text-warning/90">
-                    Sem modelo: este item pergunta a você.
-                  </span>
+                  <span className="block text-warning">Sem modelo: este item pergunta a você.</span>
                 )}
                 {star && (
                   <span className="mt-0.5 block text-subtle">
@@ -94,26 +95,22 @@ export function ModeSelector({
                 if (disabled) return
                 onChange(m)
               }}
+              // segmentado único do app (DESIGN §5 `.seg-item`): selecionado pelo aria-checked
               className={cn(
-                'flex min-w-0 flex-1 items-center justify-center gap-1 rounded-md px-1.5 py-1 text-[11.5px] transition-colors',
-                warn
-                  ? 'bg-warning/[0.10] text-warning/90 shadow-sm'
-                  : selected
-                    ? 'bg-active text-fg shadow-sm'
-                    : disabled
-                      ? 'cursor-not-allowed text-faint/70'
-                      : 'text-subtle hover:text-fg'
+                'seg-item min-w-0 gap-1 px-2.5',
+                warn && 'bg-warning/15! text-warning!',
+                disabled && !warn && 'cursor-not-allowed text-faint hover:text-faint'
               )}
             >
-              {warn && <AlertTriangle aria-hidden className="size-3 shrink-0" />}
+              {warn && <AlertTriangle aria-hidden className="size-3.5 shrink-0" />}
               <span className="truncate">{modeLabel(item, m)}</span>
               {star && (
                 <Star
                   aria-hidden
                   data-testid="global-star"
                   className={cn(
-                    'size-2.5 shrink-0 fill-current',
-                    selected && !warn ? 'text-accent-strong' : 'opacity-70'
+                    'size-3 shrink-0 fill-current',
+                    selected && !warn ? 'text-accent-strong' : 'text-faint'
                   )}
                 />
               )}
@@ -135,9 +132,9 @@ export function SmartMissingNote({
   return (
     <p
       data-testid="smart-missing"
-      className="flex items-start gap-1.5 text-[11.5px] leading-snug text-warning/90"
+      className="flex items-start gap-1.5 text-[13px] leading-[18px] text-warning"
     >
-      <AlertTriangle className="mt-px size-3.5 shrink-0" />
+      <AlertTriangle className="mt-px size-4 shrink-0" />
       <span>
         Configure o modelo do Smart-Approve{where ? ` ${where}` : ''}
         {onConfigure && (
@@ -195,7 +192,7 @@ export function ListEntryEditor({
           aria-label={list === 'allow' ? 'Padrão da whitelist' : 'Padrão da blacklist'}
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={(e) => e.key === 'Escape' && onCancel()}
-          className="field h-7 min-w-0 flex-1 px-2 py-0 font-mono text-[11.5px]"
+          className="field h-8 min-w-0 flex-1 px-2.5 py-0 font-mono text-[12.5px]"
         />
         {/* como escrever o padrão: no (?) (sem a linha de dica embaixo) */}
         <HelpTip label="Como escrever o padrão">
@@ -216,10 +213,10 @@ export function ListEntryEditor({
         </Button>
       </form>
       {error ? (
-        <p className="text-[11px] text-danger/90">{error}</p>
+        <p className="text-[12px] text-danger">{error}</p>
       ) : (
         warn && (
-          <p data-testid="broad-warning" className="text-[11px] leading-snug text-warning/90">
+          <p data-testid="broad-warning" className="text-[12px] leading-snug text-warning">
             {warn}
           </p>
         )

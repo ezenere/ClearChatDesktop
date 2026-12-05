@@ -35,8 +35,7 @@ export function VoiceBadge({
         data-source={voice.source}
         aria-label={label}
         className={cn(
-          'inline-flex shrink-0 cursor-default items-center text-faint transition-colors group-hover/msg:text-subtle',
-          voice.source === 'dictation' && 'opacity-70'
+          'inline-flex shrink-0 cursor-default items-center text-faint group-hover/msg:text-subtle'
         )}
       >
         <Icon className="size-3" />
@@ -63,14 +62,14 @@ export function CallMarker({ msg }: { msg: StoredMessage }): React.JSX.Element |
   const pill = (
     <span
       className={cn(
-        'inline-flex max-w-full cursor-default items-center gap-1.5 rounded-full border border-border bg-elevated/90 px-2.5 py-0.5 text-[11px] text-muted shadow-[0_1px_2px_rgb(0_0_0/0.25)]',
-        !start && mark.endedBy === 'error' && 'border-danger/40 text-danger/90'
+        'inline-flex h-6 max-w-full cursor-default items-center gap-1.5 rounded-full bg-hover px-3 text-[13px] text-subtle',
+        !start && mark.endedBy === 'error' && 'bg-danger/15 text-danger'
       )}
     >
       {start ? (
-        <Phone className="size-3 shrink-0 text-accent-strong" />
+        <Phone className="size-3.5 shrink-0 text-accent-strong" />
       ) : (
-        <PhoneOff className="size-3 shrink-0" />
+        <PhoneOff className="size-3.5 shrink-0" />
       )}
       <span className="truncate">
         {start ? (
@@ -89,9 +88,8 @@ export function CallMarker({ msg }: { msg: StoredMessage }): React.JSX.Element |
       data-testid="call-marker"
       data-phase={mark.phase}
       data-call-id={mark.callId}
-      className="flex items-center gap-3 py-3 select-none"
+      className="chat-marker select-none"
     >
-      <span className="h-px flex-1 bg-border/70" />
       <Tip
         label={
           <span data-testid="call-marker-tip" className="grid grid-cols-[auto_auto] gap-x-3">
@@ -108,7 +106,6 @@ export function CallMarker({ msg }: { msg: StoredMessage }): React.JSX.Element |
       >
         {pill}
       </Tip>
-      <span className="h-px flex-1 bg-border/70" />
     </div>
   )
 }
@@ -132,7 +129,7 @@ export function EndCallLine({
   return (
     <div
       data-testid="end-call-line"
-      className="mt-1.5 flex items-center gap-1.5 text-[11.5px] text-subtle italic"
+      className="mt-1.5 flex items-center gap-1.5 text-[12px] text-subtle italic"
     >
       <PhoneOff className="size-3 shrink-0" />
       <span className="min-w-0 truncate">
