@@ -187,11 +187,25 @@ balão. `windowColors()` dá o fundo da janela e a cor dos botões nativos.
   `subtle`; nada de divisores internos. Só o passo que **pede algo** (aprovação, pergunta) tem
   moldura: `.chat-step-warning` (fundo `warning` 8% + anel 30%), e dentro dela o conteúdo também
   não repete bordas.
-- **Metadados só no hover** (rodapé da resposta — modelo · tokens · custo · tempo · juiz —, hora das
-  mensagens, linha de custo da compactação, tamanho do resultado e diretório do shell no cabeçalho do
-  passo): invisíveis até o mouse passar sobre a mensagem/passo ou o foco entrar nela (`meta-reveal`
-  dentro de `group/msg`; `.step-meta` dentro de `.chat-step`). O espaço fica reservado — nada pula. As
-  ações e o ‹ i/n › de versões já seguiam essa regra. 12 px `text-subtle`.
+- **Trilho do agente** (pedido do usuário 2026-12-06; `assistantBlocks`/`railEdges`/`RailNode` em
+  `MessageList.tsx`, `.rail*` em `styles/chat.css`): o **raciocínio** e as **chamadas de tool** são
+  nós — bolinha · passo — numa grade `16px 1fr`, ligados por uma linha de 1 px `border-strong`;
+  respostas seguidas do turno que terminam/começam num passo continuam a **mesma linha** (atributos
+  `data-rail-in`/`data-rail-out` no `[data-row]`): 4 px entre nós da mesma resposta, 16 px entre
+  respostas. **Texto do agente** (de passagem ou final) e **arquivos apresentados** (present_file)
+  ficam fora do trilho, "normais", na largura toda, com o rodapé da resposta logo depois. Sem hora
+  à esquerda: num passo de tool, **clicar no passo** (no trilho não há chevron: a bolinha e o ícone bastam, e o hover indica que abre — pedido do usuário 2026-12-06) mostra no fim do corpo as informações da resposta
+  (modelo · tokens · cache · custo · tempo · envio das tools · juiz · hora) e só **Copiar** (o passo:
+  nome, argumentos e resultado) e **Apagar** (`StepFooter`); resposta só de passos não tem rodapé
+  (‹ i/n › e "Regenerar" aparecem no último nó quando existem). Bolinha: raciocínio `faint`, rodando
+  `accent-strong` pulsando, ok `success`, erro/negada `danger`, pedindo algo `warning`. No trilho o
+  corpo aberto do passo perde a linha lateral própria (a do trilho segue ao lado dele).
+- **Hora sempre; informações e opções no hover** (pedido do usuário 2026-12-06): a hora das
+  mensagens de texto (suas, do agente e dos arquivos apresentados) fica sempre à direita
+  (`MsgTime`, 12 px `faint`); o rodapé de uso (modelo · tokens · custo · tempo · juiz), as ações e o
+  ‹ i/n › aparecem só com o mouse sobre a mensagem ou o foco nela (`meta-reveal` dentro de
+  `group/msg`; `.step-meta` — tamanho do resultado, diretório do shell — dentro de `.chat-step`). O
+  espaço fica reservado — nada pula.
 - **Separador de dia**: 13 px `text-subtle`, centralizado, sem linhas laterais.
 - **Código**: **nunca moldura dentro de moldura.** Dentro de um balão o bloco não tem borda nem
   raio próprios: vira uma faixa de ponta a ponta do balão, um tom mais fundo (`bg` 60% sobre

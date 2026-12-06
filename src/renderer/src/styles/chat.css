@@ -317,3 +317,93 @@
 .chat-step:is(:hover, :focus-within) .step-meta {
   opacity: 1;
 }
+
+/* Trilho do trabalho do agente (DESIGN §6 "Trilho", pedido do usuário 2026-12-06): raciocínio e tools
+   são nós — bolinha · passo —, ligados por uma linha de 1 px. Respostas seguidas do turno continuam a
+   mesma linha (a vizinhança dos `[data-rail-in]`/`[data-rail-out]` decide onde ela começa e termina);
+   entre nós da mesma resposta, 4 px; entre respostas, 16 px. Texto e arquivos ficam fora do trilho. */
+.rail {
+  padding-top: 6px;
+}
+.rail-node {
+  position: relative;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  padding-bottom: 4px;
+}
+.rail-node::before {
+  content: '';
+  position: absolute;
+  left: 7.5px;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--color-border-strong);
+}
+.rail-dot {
+  position: relative;
+  z-index: 1;
+  width: 7px;
+  height: 7px;
+  margin: 10.5px 0 0 4.5px;
+  border-radius: 999px;
+  background: var(--color-faint);
+}
+.rail-body {
+  min-width: 0;
+  padding-left: 2px;
+}
+/* a linha nasce na 1ª bolinha e termina na última (centro da bolinha = 14 px do topo do nó) */
+.rail > .rail-node:first-child::before {
+  top: 14px;
+}
+.rail > .rail-node:last-child::before {
+  bottom: calc(100% - 14px);
+}
+/* a resposta anterior terminou num passo e esta começa num: a linha continua, sem o respiro de cima */
+[data-rail-out] + [data-rail-in] .rail-first {
+  padding-top: 0;
+}
+[data-rail-out] + [data-rail-in] .rail-first > .rail-node:first-child::before {
+  top: 0;
+}
+[data-rail-out]:has(+ [data-rail-in]) .rail-last > .rail-node:last-child {
+  padding-bottom: 16px;
+}
+[data-rail-out]:has(+ [data-rail-in]) .rail-last > .rail-node:last-child::before {
+  bottom: 0;
+}
+/* cor da bolinha: raciocínio `faint`; tool pelo status do card */
+.rail-node[data-live] .rail-dot,
+.rail-node:has(
+    > .rail-body > .chat-step:is([data-step-status='running'], [data-step-status='judging'])
+  )
+  .rail-dot {
+  background: var(--color-accent-strong);
+  animation: var(--animate-pulse-soft);
+}
+.rail-node:has(> .rail-body > .chat-step[data-step-status='ok']) .rail-dot {
+  background: var(--color-success);
+}
+.rail-node:has(
+    > .rail-body > .chat-step:is([data-step-status='error'], [data-step-status='denied'])
+  )
+  .rail-dot {
+  background: var(--color-danger);
+}
+.rail-node:has(
+    > .rail-body > .chat-step:is([data-step-status='approval'], [data-step-status='input'])
+  )
+  .rail-dot {
+  background: var(--color-warning);
+  margin-top: 12.5px;
+}
+/* o card no trilho: sem a margem própria, e o corpo aberto sem a linha lateral (a do trilho basta) */
+.rail-body > .chat-step {
+  margin-block: 0;
+}
+.rail-body > .chat-step:not(.chat-step-warning) > .step-body {
+  margin: 2px 0 6px;
+  padding: 4px 0 4px 8px;
+  border-left: 0;
+}

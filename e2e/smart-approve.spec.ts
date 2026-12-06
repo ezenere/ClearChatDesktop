@@ -667,7 +667,11 @@ async function main(): Promise<void> {
     await shot('selo-ok-smart-approve')
     await page.keyboard.press('Escape')
     await details.waitFor({ state: 'detached', timeout: 5000 })
-    await page.getByTestId('judge-usage').last().waitFor()
+    // resposta só de passos (trilho): o custo do juiz fica no corpo aberto do passo
+    const judgeUsage = page.getByTestId('judge-usage').last()
+    if (!(await judgeUsage.isVisible().catch(() => false)))
+      await card.locator('.step-head').first().click()
+    await judgeUsage.waitFor()
     const r = await toolResultFor('expr SA-APPROVED')
     assert(r.message.content.includes('SA-APPROVED'), 'saída do bash')
     assert(r.meta.smartApprove.decision === 'approve', 'meta')

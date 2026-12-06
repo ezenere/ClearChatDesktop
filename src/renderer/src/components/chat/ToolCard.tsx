@@ -9,7 +9,6 @@ import {
   CloudSun,
   Brain,
   Check,
-  ChevronRight,
   CircleX,
   Cog,
   ShieldCheck,
@@ -446,7 +445,8 @@ export function ToolCard({
   streaming,
   subSession,
   chatId,
-  anchor
+  anchor,
+  footer
 }: {
   call: ToolCallView
   result?: StoredMessage
@@ -463,6 +463,8 @@ export function ToolCard({
   chatId: string
   /** Id de âncora (lib/approvalAnchors): visível → as aprovações ficam aqui; fora da tela → na fila do composer. */
   anchor?: string
+  /** No trilho: informações e opções da resposta (modelo · tokens · hora · Copiar · Apagar), no corpo aberto. */
+  footer?: ReactNode
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const anchorRef = useAnchor<HTMLDivElement>(anchor ?? null)
@@ -702,6 +704,7 @@ export function ToolCard({
             info={<MessageInfo msg={result} side="left" />}
           />
         )}
+        {open && footer}
       </div>
     )
   if (subRetry && subId)
@@ -738,6 +741,7 @@ export function ToolCard({
       data-anchor={anchor}
       data-testid={isDelegate ? 'delegate-card' : mcp ? 'mcp-tool-card' : undefined}
       data-mcp-tool={mcp ? mcp.toolName : undefined}
+      data-step-status={status}
       className={cn('chat-step my-2 rounded-xl', asking && 'chat-step-warning')}
     >
       <div
@@ -745,9 +749,10 @@ export function ToolCard({
         tabIndex={0}
         onClick={() => setOpen((o) => !o)}
         onKeyDown={(e) => e.key === 'Enter' && setOpen((o) => !o)}
+        aria-expanded={expanded}
         className="step-head group"
       >
-        <ChevronRight className="step-chevron" data-open={expanded} />
+        {/* no trilho, sem chevron: a bolinha e o ícone bastam (o hover indica que abre) */}
         <Icon className="step-icon" />
         <span className="step-name">{label}</span>
         {sum ? (

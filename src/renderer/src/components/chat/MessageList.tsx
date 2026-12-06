@@ -38,7 +38,7 @@ import {
 import { isSiblingKind, splitSiblingText } from '@shared/siblings'
 import { isContextLengthError, isDisplayOnly, latestBoundaryIndex } from '@shared/context'
 import { isBranchEditable, selectionToReach, selEquals, type BranchSel } from '@shared/branches'
-import { messageAttachments, messageSkills } from '@shared/attachments'
+import { messageAttachments, messageSkills, toolContentText } from '@shared/attachments'
 import {
   memo,
   useCallback,
@@ -59,6 +59,7 @@ import {
   formatTokens,
   isMac,
   messageText,
+  prettyJson,
   withText
 } from '../../lib/format'
 import {
@@ -170,9 +171,12 @@ function Reasoning({
   id,
   startedAt,
   durationMs,
-  tokens
+  tokens,
+  rail
 }: {
   text: string
+  /** Nó do trilho: sem margem embaixo, cabeçalho na linha de 28 px, corpo sem a linha própria. */
+  rail?: boolean
   live?: boolean
   /** id da mensagem, para lembrar o estado; rascunhos não têm. */
   id?: string
@@ -217,11 +221,14 @@ function Reasoning({
   }, [text, live, shown])
   if (empty)
     return (
-      <div className="mb-2">
+      <div className={rail ? '' : 'mb-2'}>
         <div
           data-testid="reasoning-omitted"
           title="O modelo raciocina sem devolver o texto do raciocínio (só o tempo aparece aqui)."
-          className="-ml-1 inline-flex items-center gap-1.5 px-1 py-0.5 text-[13px] text-subtle"
+          className={cn(
+            'inline-flex items-center gap-1.5 text-[13px] text-subtle',
+            rail ? 'h-7 px-1.5' : '-ml-1 px-1 py-0.5'
+          )}
         >
           <Brain className={cn('size-3.5', live && 'animate-pulse-soft text-accent-strong')} />
           <span data-testid="reasoning-header">
@@ -237,13 +244,16 @@ function Reasoning({
       </div>
     )
   return (
-    <div className="mb-2">
-      <div className="group/rsn -ml-1 flex items-center gap-0.5">
+    <div className={rail ? '' : 'mb-2'}>
+      <div className={cn('group/rsn flex items-center gap-0.5', rail ? 'h-7' : '-ml-1')}>
         <button
           type="button"
           onClick={() => setView(shown === 'closed' ? 'box' : 'closed')}
           aria-expanded={shown !== 'closed'}
-          className="inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 text-[13px] text-subtle hover:bg-hover hover:text-fg"
+          className={cn(
+            'inline-flex items-center gap-1.5 rounded-md px-1.5 text-[13px] text-subtle hover:bg-hover hover:text-fg',
+            rail ? 'h-7' : 'py-0.5'
+          )}
         >
           <Brain className={cn('size-3.5', live && 'animate-pulse-soft text-accent-strong')} />
           <span data-testid="reasoning-header">
@@ -255,9 +265,12 @@ function Reasoning({
               </span>
             ))}
           </span>
-          <ChevronRight
-            className={cn('size-3 transition-transform', shown !== 'closed' && 'rotate-90')}
-          />
+          {/* no trilho, sem chevron (a bolinha e o ícone bastam; o hover indica que abre) */}
+          {!rail && (
+            <ChevronRight
+              className={cn('size-3 transition-transform', shown !== 'closed' && 'rotate-90')}
+            />
+          )}
         </button>
         <IconButton
           size="xs"
@@ -277,7 +290,9 @@ function Reasoning({
           onScroll={full ? undefined : onBoxScroll}
           data-testid="reasoning-box"
           className={cn(
-            'mt-1 ml-[9px] animate-fade-in border-l border-border pl-3 text-[13px] leading-relaxed whitespace-pre-wrap text-subtle',
+            'animate-fade-in text-[13px] leading-relaxed whitespace-pre-wrap text-subtle',
+            // no trilho a linha da esquerda é a do próprio trilho: o texto alinha com o cabeçalho
+            rail ? 'mt-0.5 mb-1.5 pl-1.5' : 'mt-1 ml-[9px] border-l border-border pl-3',
             !full && 'max-h-72 overflow-y-auto'
           )}
         >
@@ -353,10 +368,13 @@ function ToolSearchChips({ native }: { native?: NativeTurn }): React.JSX.Element
 
 function UsageFooter({
   msg,
-  judge
+  judge,
+  reveal = true
 }: {
   msg: StoredMessage
   judge?: JudgeTotals | null
+  /** Só aparece no hover da mensagem (rodapé); false = sempre (dentro do tooltip da hora do trilho). */
+  reveal?: boolean
 }): React.JSX.Element | null {
   const u = msg.meta.usage
   // só o modelo e o modo da busca encolhem (com reticências); números ficam inteiros — em coluna
@@ -426,7 +444,12 @@ function UsageFooter({
     })
   if (parts.length === 0) return null
   return (
-    <div className="meta-reveal flex min-w-0 items-center gap-1.5 text-[12px] text-subtle">
+    <div
+      className={cn(
+        'flex min-w-0 items-center gap-1.5 text-[12px] text-subtle',
+        reveal ? 'meta-reveal' : 'flex-wrap'
+      )}
+    >
       {parts.map((p, i) => (
         <span
           key={i}
@@ -443,14 +466,17 @@ function UsageFooter({
   )
 }
 
-/** Hora da mensagem ("14:28"); tooltip com data e hora completas. */
+/**
+ * Hora da mensagem ("14:28"), sempre visível (pedido do usuário 2026-12-06: o que fica no hover são
+ * as informações e as opções); tooltip com data e hora completas.
+ */
 function MsgTime({ ts, className }: { ts: number; className?: string }): React.JSX.Element {
   return (
     <Tip label={formatFullDateTime(ts)}>
       <span
         data-testid="msg-time"
         className={cn(
-          'meta-reveal shrink-0 cursor-default text-[12px] whitespace-nowrap text-subtle tabular-nums select-none',
+          'shrink-0 cursor-default text-[12px] whitespace-nowrap text-faint tabular-nums select-none',
           className
         )}
       >
@@ -1392,6 +1418,169 @@ interface Ctx {
   editHints: (m: StoredMessage) => ReactNode[]
 }
 
+/**
+ * Trilho do trabalho do agente (DESIGN §6 "Trilho", pedido do usuário 2026-12-06): o raciocínio e as
+ * chamadas de tool são nós (bolinha + passo) ligados por uma linha vertical, que continua entre as
+ * respostas seguidas do turno. Texto do agente e arquivos apresentados (present_file) aparecem
+ * "normais", fora do trilho, com a hora à direita; as informações (modelo · tokens · custo…) e as
+ * opções aparecem no hover — e, nos passos de tool, ao expandir o passo (sem hora à esquerda).
+ */
+type BlockKind = 'reasoning' | 'tool' | 'text' | 'files' | 'note' | 'error'
+const RAIL_KINDS: ReadonlySet<BlockKind> = new Set(['reasoning', 'tool'])
+
+/** present_file que vira os cards dos arquivos (sem o cabeçalho de tool). */
+function showsFileCards(name: string, args: string, result?: StoredMessage): boolean {
+  return name === 'present_file' && (result ? !!result.meta.presentFiles : !!presentedFilesOf(args))
+}
+
+/** A sequência de blocos de uma resposta do assistente (a mesma ordem em que ela é desenhada). */
+function assistantBlocks(m: StoredMessage, results: Map<string, StoredMessage>): BlockKind[] {
+  if (m.message.role !== 'assistant') return []
+  const out: BlockKind[] = []
+  if (m.message.reasoning || (m.meta.reasoningMs ?? 0) > 0) out.push('reasoning')
+  if (m.message.content || m.meta.voice?.unheard || m.meta.interrupted) out.push('text')
+  if (nativeSearches(m.message.native).length) out.push('note')
+  for (const tc of m.message.tool_calls ?? [])
+    out.push(
+      tc.function.name === 'end_call'
+        ? 'note'
+        : showsFileCards(tc.function.name, tc.function.arguments, results.get(tc.id))
+          ? 'files'
+          : 'tool'
+    )
+  if (m.meta.error) out.push('error')
+  return out
+}
+
+/**
+ * Pontas do trilho de uma linha da lista (atributos do `[data-row]`; o CSS liga as vizinhas):
+ * `in` = começa num nó do trilho; `out` = termina num nó do trilho e o agente seguiu (chamou tools).
+ */
+function railEdges(
+  m: StoredMessage,
+  results: Map<string, StoredMessage>
+): { in?: true; out?: true } {
+  if (m.message.role !== 'assistant' || isExtractionMessage(m.meta)) return {}
+  const k = m.meta.kind
+  if (k === 'compaction' || k === 'error' || k === 'voice-call') return {}
+  const b = assistantBlocks(m, results)
+  if (!b.length) return {}
+  return {
+    ...(RAIL_KINDS.has(b[0]) ? { in: true as const } : {}),
+    ...(RAIL_KINDS.has(b[b.length - 1]) && m.message.tool_calls?.length
+      ? { out: true as const }
+      : {})
+  }
+}
+
+/** Um nó do trilho: bolinha · passo (a cor da bolinha de tool vem do status do card). */
+function RailNode({
+  kind,
+  live,
+  children
+}: {
+  kind: 'reasoning' | 'tool'
+  /** Em andamento (raciocínio ao vivo): bolinha pulsando na cor do tema. */
+  live?: boolean
+  children: ReactNode
+}): React.JSX.Element {
+  return (
+    <div className="rail-node" data-kind={kind} data-live={live || undefined}>
+      <span className="rail-dot" aria-hidden />
+      <div className="rail-body">{children}</div>
+    </div>
+  )
+}
+
+/** Agrupa os nós seguidos do trilho num `.rail` (a linha vai de um ao outro); o resto fica solto. */
+function renderBlocks(
+  items: { key: string; kind: BlockKind; el: ReactNode; live?: boolean }[]
+): ReactNode[] {
+  const out: ReactNode[] = []
+  let run: typeof items = []
+  // `rail-first`/`rail-last`: o trilho que abre/fecha a resposta (o CSS liga com a vizinha)
+  const flush = (last = false): void => {
+    if (!run.length) return
+    const first = out.length === 0
+    out.push(
+      <div
+        key={`rail-${run[0].key}`}
+        className={cn('rail', first && 'rail-first', last && 'rail-last')}
+      >
+        {run.map((it) => (
+          <RailNode key={it.key} kind={it.kind as 'reasoning' | 'tool'} live={it.live}>
+            {it.el}
+          </RailNode>
+        ))}
+      </div>
+    )
+    run = []
+  }
+  for (const it of items) {
+    if (RAIL_KINDS.has(it.kind)) run.push(it)
+    else {
+      flush()
+      out.push(<div key={it.key}>{it.el}</div>)
+    }
+  }
+  flush(true)
+  return out
+}
+
+/**
+ * Informações e opções de um passo de tool, no corpo expandido (no trilho não há hora à esquerda):
+ * modelo · tokens · custo · tempo · juiz da resposta que fez a chamada, a hora e só Copiar / Apagar.
+ */
+function StepFooter({
+  msg,
+  judge,
+  call,
+  result,
+  canEdit
+}: {
+  msg: StoredMessage
+  judge: JudgeTotals | null
+  call: { name: string; arguments: string }
+  result?: StoredMessage
+  canEdit: boolean
+}): React.JSX.Element {
+  const run = useStore((s) => s.run)
+  const [confirm, setConfirm] = useState(false)
+  const out =
+    result && result.message.role === 'tool' ? toolContentText(result.message.content) : ''
+  const copy = `${call.name}\n\nArgumentos:\n${prettyJson(call.arguments)}${out ? `\n\nResultado:\n${out}` : ''}`
+  const many = (msg.message.role === 'assistant' && msg.message.tool_calls?.length) || 0
+  return (
+    <div
+      data-testid="step-footer"
+      className="mt-0.5 flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1"
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-[12px] text-subtle">
+        <UsageFooter msg={msg} judge={judge} reveal={false} />
+        <span aria-hidden>·</span>
+        <MsgTime ts={msg.createdAt} />
+      </div>
+      <div className="ml-auto flex items-center gap-0.5" onMouseLeave={() => setConfirm(false)}>
+        <CopyButton text={copy} label="" className="w-6 justify-center" />
+        {canEdit &&
+          (confirm ? (
+            <ConfirmDelete
+              question={many > 1 ? `Apagar a resposta (${many} chamadas)?` : 'Apagar mensagem?'}
+              onCancel={() => setConfirm(false)}
+              onConfirm={() =>
+                void run(() => api.messages.delete(msg.id), 'Erro ao apagar mensagem')
+              }
+            />
+          ) : (
+            <ActionBtn label="Apagar mensagem" onClick={() => setConfirm(true)} danger>
+              <Trash2 className="size-3.5" />
+            </ActionBtn>
+          ))}
+      </div>
+    </div>
+  )
+}
+
 function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React.JSX.Element {
   // resposta que substituiu o rascunho do stream: entra sem animação (só ganha o rodapé)
   const enter = useEnter(msg.id)
@@ -1403,9 +1592,180 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
   const canEdit = !ctx.readOnly && !ctx.busy
   // última resposta de um turno: regenerar cria uma nova versão (a atual continua salva)
   const canRegen = canEdit && ctx.depth === 0 && ctx.regenTargets.has(msg.id)
+  const judge = judgeTotals(msg, ctx.results)
+  const items: { key: string; kind: BlockKind; el: ReactNode }[] = []
+  if (!!m.reasoning || (msg.meta.reasoningMs ?? 0) > 0)
+    items.push({
+      key: 'reasoning',
+      kind: 'reasoning',
+      el: (
+        <Reasoning
+          rail
+          text={m.reasoning ?? ''}
+          id={msg.id}
+          durationMs={msg.meta.reasoningMs}
+          tokens={msg.meta.usage?.reasoningTokens}
+        />
+      )
+    })
+  const after = msg.meta.voice?.unheard ? (
+    // barge-in no meio: o resto que você não ouviu fica legível, esmaecido, depois do marcador
+    <div data-testid="voice-unheard" className="assistant-bubble mt-1 italic">
+      <Chip icon={<X className="size-3" />} className="mr-1.5 align-middle not-italic">
+        interrompido
+      </Chip>
+      <Markdown text={msg.meta.voice.unheard} voice={VOICE_UNHEARD} />
+    </div>
+  ) : (
+    msg.meta.interrupted && (
+      <div className="mt-1.5 flex items-center gap-1 pl-1 text-[12px] text-subtle">
+        <X className="size-3" /> Interrompida pelo usuário
+      </div>
+    )
+  )
+  if (editing || content || after)
+    items.push({
+      key: 'text',
+      kind: 'text',
+      el: (
+        <div className="py-1.5">
+          {editing ? (
+            <InlineEditor
+              initial={content}
+              onCancel={() => setEditing(false)}
+              onSave={(t) => {
+                setEditing(false)
+                void run(
+                  () => api.messages.update(msg.id, withText(msg.message, t)),
+                  'Erro ao editar'
+                )
+              }}
+            />
+          ) : (
+            content &&
+            (msg.meta.voice?.source === 'call' ? (
+              // resposta falada na chamada: itálico (o texto é o que foi dito); enquanto é falada, o
+              // que ainda não tocou fica esmaecido (leitura ao vivo)
+              <div data-voice="call" className="assistant-bubble italic">
+                <VoiceMarkdown text={content} />
+              </div>
+            ) : (
+              <div className="assistant-bubble">
+                <Markdown text={content} />
+              </div>
+            ))
+          )}
+          {after}
+        </div>
+      )
+    })
+  if (nativeSearches(m.native).length)
+    items.push({ key: 'search', kind: 'note', el: <ToolSearchChips native={m.native} /> })
+  for (const tc of m.tool_calls ?? []) {
+    const result = ctx.results.get(tc.id)
+    // end_call (chamada de voz): linha compacta de sistema, sem card de tool
+    if (tc.function.name === 'end_call') {
+      items.push({ key: tc.id, kind: 'note', el: <EndCallLine call={tc} result={result} /> })
+      continue
+    }
+    // present_file: só os cards dos arquivos, fora do trilho (erro/cancelado → card normal)
+    if (showsFileCards(tc.function.name, tc.function.arguments, result)) {
+      items.push({
+        key: tc.id,
+        kind: 'files',
+        el: (
+          <PresentFileCards
+            chatId={ctx.chatId}
+            args={tc.function.arguments}
+            result={result}
+            pending={!result}
+          />
+        )
+      })
+      continue
+    }
+    const sub = ctx.childByToolCall.get(tc.id)
+    const approval = ctx.approvals.find((a) => a.toolCallId === tc.id)
+    const key = anchorId(ctx.sessionId, tc.id)
+    const call = { id: tc.id, name: tc.function.name, arguments: tc.function.arguments }
+    items.push({
+      key: tc.id,
+      kind: 'tool',
+      el: (
+        <ToolCard
+          call={call}
+          result={result}
+          run={ctx.runs[tc.id]}
+          approval={approval}
+          subApprovals={sub ? ctx.hostedBy.get(key) : undefined}
+          anchor={approval || sub ? key : undefined}
+          sessionBusy={ctx.busy}
+          subSession={sub}
+          chatId={ctx.chatId}
+          footer={
+            <StepFooter msg={msg} judge={judge} call={call} result={result} canEdit={canEdit} />
+          }
+        />
+      )
+    })
+  }
+  if (msg.meta.error)
+    items.push({ key: 'error', kind: 'error', el: <ErrorRow text={msg.meta.error} /> })
+
+  // rodapé da resposta (hora sempre à direita; informações e opções no hover): logo depois do texto
+  // ou dos arquivos — numa resposta só de passos ele não existe (as informações vão no passo aberto)
+  const branch = ctx.switcher(msg)
+  const footer = (
+    <div className="flex min-h-6 items-center gap-3 pb-1">
+      {branch}
+      <UsageFooter msg={msg} judge={judge} />
+      <MessageActions
+        msg={msg}
+        canEdit={canEdit}
+        onEdit={() => setEditing(true)}
+        onRegenerate={
+          canRegen ? () => void useStore.getState().regenerate(ctx.sessionId, msg.id) : undefined
+        }
+      />
+      <span className="ml-auto flex items-center gap-1.5">
+        <VoiceBadge voice={msg.meta.voice} role="assistant" />
+        <MsgTime ts={msg.createdAt} />
+      </span>
+    </div>
+  )
+  let at = -1
+  items.forEach((it, i) => {
+    if (it.kind === 'text' || it.kind === 'files') at = i
+  })
+  const hasRail = items.some((it) => RAIL_KINDS.has(it.kind))
+  if (!editing) {
+    if (at >= 0) items[at] = { ...items[at], el: [items[at].el, <div key="foot">{footer}</div>] }
+    else if (!hasRail) items.push({ key: 'foot', kind: 'note', el: footer })
+    else if (branch || canRegen) {
+      // só passos: ‹ i/n › e "Regenerar" no último nó, quando existem
+      const last = items[items.length - 1]
+      items[items.length - 1] = {
+        ...last,
+        el: [
+          last.el,
+          <div key="branch" className="flex min-h-6 items-center gap-3 pl-1">
+            {branch}
+            {canRegen && (
+              <ActionBtn
+                label="Regenerar resposta"
+                onClick={() => void useStore.getState().regenerate(ctx.sessionId, msg.id)}
+              >
+                <RotateCcw className="size-3.5" />
+              </ActionBtn>
+            )}
+          </div>
+        ]
+      }
+    }
+  }
   return (
     <div
-      className={cn('group/msg py-1.5', enter)}
+      className={cn('group/msg', enter)}
       onContextMenu={(e) =>
         !editing &&
         contributeCtx(e, {
@@ -1419,112 +1779,7 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
         })
       }
     >
-      {(!!m.reasoning || (msg.meta.reasoningMs ?? 0) > 0) && (
-        <Reasoning
-          text={m.reasoning ?? ''}
-          id={msg.id}
-          durationMs={msg.meta.reasoningMs}
-          tokens={msg.meta.usage?.reasoningTokens}
-        />
-      )}
-      {editing ? (
-        <InlineEditor
-          initial={content}
-          onCancel={() => setEditing(false)}
-          onSave={(t) => {
-            setEditing(false)
-            void run(() => api.messages.update(msg.id, withText(msg.message, t)), 'Erro ao editar')
-          }}
-        />
-      ) : (
-        content &&
-        (msg.meta.voice?.source === 'call' ? (
-          // resposta falada na chamada: itálico (o texto é o que foi dito); enquanto é falada, o que
-          // ainda não tocou fica esmaecido (leitura ao vivo)
-          <div data-voice="call" className="assistant-bubble italic">
-            <VoiceMarkdown text={content} />
-          </div>
-        ) : (
-          <div className="assistant-bubble">
-            <Markdown text={content} />
-          </div>
-        ))
-      )}
-      {msg.meta.voice?.unheard ? (
-        // barge-in no meio: o resto que você não ouviu fica legível, esmaecido, depois do marcador
-        <div data-testid="voice-unheard" className="assistant-bubble mt-1 italic">
-          <Chip icon={<X className="size-3" />} className="mr-1.5 align-middle not-italic">
-            interrompido
-          </Chip>
-          <Markdown text={msg.meta.voice.unheard} voice={VOICE_UNHEARD} />
-        </div>
-      ) : (
-        msg.meta.interrupted && (
-          <div className="mt-1.5 flex items-center gap-1 pl-1 text-[12px] text-subtle">
-            <X className="size-3" /> Interrompida pelo usuário
-          </div>
-        )
-      )}
-      <ToolSearchChips native={m.native} />
-      {m.tool_calls?.map((tc) => {
-        const result = ctx.results.get(tc.id)
-        // end_call (chamada de voz): linha compacta de sistema, sem card de tool
-        if (tc.function.name === 'end_call')
-          return <EndCallLine key={tc.id} call={tc} result={result} />
-        // present_file: só os cards dos arquivos, sem o cabeçalho de tool (erro/cancelado → card normal)
-        if (
-          tc.function.name === 'present_file' &&
-          (result ? !!result.meta.presentFiles : !!presentedFilesOf(tc.function.arguments))
-        ) {
-          return (
-            <PresentFileCards
-              key={tc.id}
-              chatId={ctx.chatId}
-              args={tc.function.arguments}
-              result={result}
-              pending={!result}
-            />
-          )
-        }
-        const sub = ctx.childByToolCall.get(tc.id)
-        const approval = ctx.approvals.find((a) => a.toolCallId === tc.id)
-        const key = anchorId(ctx.sessionId, tc.id)
-        return (
-          <ToolCard
-            key={tc.id}
-            call={{ id: tc.id, name: tc.function.name, arguments: tc.function.arguments }}
-            result={ctx.results.get(tc.id)}
-            run={ctx.runs[tc.id]}
-            approval={approval}
-            subApprovals={sub ? ctx.hostedBy.get(key) : undefined}
-            anchor={approval || sub ? key : undefined}
-            sessionBusy={ctx.busy}
-            subSession={sub}
-            chatId={ctx.chatId}
-          />
-        )
-      })}
-      {msg.meta.error && <ErrorRow text={msg.meta.error} />}
-      {!editing && (
-        <div className="mt-1.5 flex min-h-6 items-center gap-3">
-          {ctx.switcher(msg)}
-          <UsageFooter msg={msg} judge={judgeTotals(msg, ctx.results)} />
-          <MessageActions
-            msg={msg}
-            canEdit={canEdit}
-            onEdit={() => setEditing(true)}
-            onRegenerate={
-              canRegen
-                ? () => void useStore.getState().regenerate(ctx.sessionId, msg.id)
-                : undefined
-            }
-          />
-          <span className="ml-auto flex items-center gap-1.5">
-            <VoiceBadge voice={msg.meta.voice} role="assistant" />
-            <MsgTime ts={msg.createdAt} />
-          </span>
-        </div>
-      )}
+      {renderBlocks(items)}
     </div>
   )
 }
@@ -1566,38 +1821,63 @@ const DraftView = memo(function DraftView({
   // raciocínio: o texto dele ou, sem texto (bloco omitido da Messages API), as marcas do stream
   const thinking = !!draft.reasoning || draft.reasoningStartedAt != null
   const live = !draft.content && !draft.toolCalls.length && draft.reasoningEndedAt == null
-  return (
-    <div className="py-1.5" data-draft>
-      {thinking && (
+  const hasTools = draft.toolCalls.length > 0
+  // mesma ordem e mesmo trilho da resposta gravada (raciocínio · texto · tools)
+  const items: { key: string; kind: BlockKind; el: ReactNode; live?: boolean }[] = []
+  if (thinking)
+    items.push({
+      key: 'reasoning',
+      kind: 'reasoning',
+      live,
+      el: (
         <Reasoning
+          rail
           text={draft.reasoning}
           live={live}
           startedAt={clock?.start}
           durationMs={clock?.end != null ? clock.end - clock.start : undefined}
         />
-      )}
-      {(draft.content || (!draft.toolCalls.length && !(thinking && live))) &&
-        (inCall ? (
-          // resposta da chamada ainda chegando: itálico + leitura ao vivo
-          <div data-voice="call" className="assistant-bubble italic">
-            <VoiceMarkdown text={draft.content} />
-          </div>
-        ) : (
-          <div className="assistant-bubble">
-            <Markdown text={draft.content} streaming={!draft.toolCalls.length} />
-          </div>
-        ))}
-      {draft.toolCalls.map((tc, i) =>
-        tc.name === 'end_call' ? (
-          <EndCallLine
-            key={tc.id || i}
-            call={{ function: { name: tc.name, arguments: tc.arguments } }}
-          />
-        ) : tc.name === 'present_file' && presentedFilesOf(tc.arguments) ? (
-          <PresentFileCards key={tc.id || i} chatId={ctx.chatId} args={tc.arguments} pending />
-        ) : (
+      )
+    })
+  if (draft.content || (!hasTools && !(thinking && live)))
+    items.push({
+      key: 'text',
+      kind: 'text',
+      el: (
+        <div className="py-1.5">
+          {inCall ? (
+            // resposta da chamada ainda chegando: itálico + leitura ao vivo
+            <div data-voice="call" className="assistant-bubble italic">
+              <VoiceMarkdown text={draft.content} />
+            </div>
+          ) : (
+            <div className="assistant-bubble">
+              <Markdown text={draft.content} streaming={!hasTools} />
+            </div>
+          )}
+        </div>
+      )
+    })
+  draft.toolCalls.forEach((tc, i) => {
+    const key = `tool-${tc.id || i}`
+    if (tc.name === 'end_call')
+      items.push({
+        key,
+        kind: 'note',
+        el: <EndCallLine call={{ function: { name: tc.name, arguments: tc.arguments } }} />
+      })
+    else if (tc.name === 'present_file' && presentedFilesOf(tc.arguments))
+      items.push({
+        key,
+        kind: 'files',
+        el: <PresentFileCards chatId={ctx.chatId} args={tc.arguments} pending />
+      })
+    else
+      items.push({
+        key,
+        kind: 'tool',
+        el: (
           <ToolCard
-            key={tc.id || i}
             call={tc}
             streaming
             run={tc.id ? ctx.runs[tc.id] : undefined}
@@ -1605,7 +1885,18 @@ const DraftView = memo(function DraftView({
             chatId={ctx.chatId}
           />
         )
-      )}
+      })
+  })
+  // o CSS liga este trilho ao das respostas gravadas logo acima (vizinhança dos `data-rail-*`)
+  const first = items[0]
+  const last = items[items.length - 1]
+  return (
+    <div
+      data-draft
+      data-rail-in={first && RAIL_KINDS.has(first.kind) ? '' : undefined}
+      data-rail-out={last && RAIL_KINDS.has(last.kind) && hasTools ? '' : undefined}
+    >
+      {renderBlocks(items)}
     </div>
   )
 })
@@ -2447,8 +2738,15 @@ export function MessageList({
     // outras mensagens com versões (erro, sintética…): ‹ i/n › numa linha pequena acima (fora do
     // grupo de hover da mensagem: fica sempre visível)
     const row = siblings.has(m.id) && !nativeSwitcher(m) ? ctx.switcher(m, false) : null
+    // pontas do trilho do agente (o CSS liga a linha entre respostas vizinhas)
+    const edges = railEdges(m, ctx.results)
     return (
-      <div key={m.id} data-row={m.id}>
+      <div
+        key={m.id}
+        data-row={m.id}
+        data-rail-in={edges.in ? '' : undefined}
+        data-rail-out={edges.out ? '' : undefined}
+      >
         {starts.has(m.id) && <DaySeparator ts={m.createdAt} now={now} />}
         {row && <div className="flex justify-start pt-1">{row}</div>}
         {el}
