@@ -50,6 +50,7 @@ import type { VoiceMessageMeta } from '@shared/voiceCallMarks'
 import { createBranchSelects } from '../lib/branchSelects'
 import { loadVoiceSettings } from '../lib/voice/voiceSettings'
 import { canAutoOpen } from '../lib/fileSources'
+import { newerQuota } from '../lib/quotaRings'
 import { nextReasoningClock, type ReasoningClock } from '../lib/reasoning'
 import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, parsePanelWidth } from '../lib/panelLayout'
 import { VOICE_CALL_INACTIVE, type VoiceCallState } from '@shared/voice'
@@ -1941,9 +1942,12 @@ function applyEvent(e: AgentEvent): void {
     case 'mcp-changed':
       scheduleMcpReload()
       break
-    case 'engine-quota':
-      set((s) => ({ engineQuota: { ...s.engineQuota, [e.quota.kind]: e.quota } }))
+    case 'engine-quota': {
+      // a mais nova e nunca vazia (o retorno do pedido em useEngineQuota segue a mesma regra)
+      const q = newerQuota(useStore.getState().engineQuota[e.quota.kind], e.quota)
+      if (q) set((s) => ({ engineQuota: { ...s.engineQuota, [q.kind]: q } }))
       break
+    }
     case 'mcp-elicit':
       set((s) => ({
         mcpElicits: [...s.mcpElicits.filter((r) => r.id !== e.request.id), e.request]

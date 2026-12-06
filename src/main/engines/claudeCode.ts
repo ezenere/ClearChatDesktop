@@ -736,11 +736,24 @@ const CLAUDE_WINDOW_LABEL: Record<string, string> = {
   seven_day_sonnet: 'semana (Sonnet)'
 }
 
+/** Grupo de uma linha de `limits[]` → rótulo (o servidor manda em inglês). */
+const CLAUDE_GROUP_LABEL: Record<string, string> = { session: '5 h', weekly: 'semana' }
+
+/** Nome do escopo de uma linha (`weekly_scoped`: o modelo ou a superfície — ex.: "Fable"). */
+function scopeName(scope: unknown): string {
+  const s = scope as Record<string, { display_name?: unknown } | null> | null
+  const n = s?.model?.display_name ?? s?.surface?.display_name
+  return typeof n === 'string' ? n.trim() : ''
+}
+
 /**
  * Resposta do `get_usage` → janelas (percentual usado 0–100). Aceita os dois formatos vistos: o
- * corpo do servidor (`five_hour`/`seven_day` com `utilization` 0–100) e `limits[]` (tipos do SDK).
+ * corpo do servidor (`five_hour`/`seven_day` com `utilization` 0–100) e `limits[]` (tipos do SDK;
+ * no CLI 2.1.337, `weekly_all` e `weekly_scoped` com o modelo no `scope`). `rate_limits: null` (o
+ * CLI ainda não leu o uso, ou a conta não tem limites de plano) → nenhuma janela.
  */
 export function parseClaudeUsage(r: Record<string, unknown>): EngineQuotaWindow[] {
+  if (r.rate_limits === null) return []
   const rl = (r.rate_limits ?? r) as Record<string, unknown>
   const out: EngineQuotaWindow[] = []
   const at = (v: unknown): number | undefined => {
@@ -748,14 +761,23 @@ export function parseClaudeUsage(r: Record<string, unknown>): EngineQuotaWindow[
     return Number.isFinite(t) ? t : undefined
   }
   if (Array.isArray(rl.limits)) {
-    for (const l of rl.limits as Record<string, unknown>[])
-      if (typeof l.percent === 'number')
-        out.push({
-          id: String(l.kind ?? l.group ?? out.length),
-          label: CLAUDE_WINDOW_LABEL[String(l.kind)] ?? String(l.label ?? l.group ?? l.kind ?? '?'),
-          usedPercent: l.percent,
-          ...(at(l.resets_at) ? { resetsAt: at(l.resets_at) } : {})
-        })
+    for (const l of rl.limits as Record<string, unknown>[]) {
+      if (typeof l.percent !== 'number') continue
+      const kind = String(l.kind ?? l.group ?? out.length)
+      const scope = scopeName(l.scope)
+      const base =
+        CLAUDE_WINDOW_LABEL[kind] ??
+        CLAUDE_GROUP_LABEL[String(l.group)] ??
+        String(l.label ?? l.group ?? l.kind ?? '?')
+      let id = scope ? `${kind}:${scope}` : kind
+      if (out.some((w) => w.id === id)) id = `${id}:${out.length}`
+      out.push({
+        id,
+        label: scope ? `${base} (${scope})` : base,
+        usedPercent: l.percent,
+        ...(at(l.resets_at) ? { resetsAt: at(l.resets_at) } : {})
+      })
+    }
     return out
   }
   for (const [k, v] of Object.entries(rl)) {

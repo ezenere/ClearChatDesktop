@@ -6,6 +6,7 @@ import { after, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { McpBridge } from '../src/main/engines/bridge.ts'
+import type { EngineQuota, EngineQuotaWindow } from '../src/shared/types.ts'
 import {
   BRIDGE_TOOL_TIMEOUT_MS,
   CLAUDE_TOOL_PREFIX,
@@ -655,6 +656,76 @@ test('turno: tool NATIVA do Claude Code (o Read de um PDF salvo) — o resultado
   assert.equal(d.tools.length, 0, 'não passou pela ponte')
 })
 
+test('cota: leitura vazia não apaga a anterior (chip sumia ao clicar); tenta de novo; cache', async () => {
+  // 2026-12-06: o get_usage pode vir com `rate_limits: null` (o CLI ainda não leu o uso) — antes
+  // isso era publicado por cima da leitura boa e o chip sumia até o próximo turno
+  const { createQuotaCache } = await import('../src/main/engines/quotaCache.ts')
+  const w = (id: string, usedPercent: number): EngineQuotaWindow => ({ id, label: id, usedPercent })
+  const emitted: EngineQuota[] = []
+  const answers: (EngineQuotaWindow[] | null | Error)[] = []
+  let reads = 0
+  let clock = 1000
+  const q = createQuotaCache({
+    read: async () => {
+      reads++
+      const a = answers.shift()
+      if (a instanceof Error) throw a
+      return a === undefined ? [] : a
+    },
+    emit: (x) => emitted.push(x),
+    retryMs: 0,
+    now: () => clock
+  })
+  // 1ª: vazia, depois boa (a nova tentativa acha)
+  answers.push([], [w('seven_day', 70)])
+  const first = await q.get('claude-code')
+  assert.equal(reads, 2)
+  assert.deepEqual(
+    first?.windows.map((x) => x.id),
+    ['seven_day']
+  )
+  assert.equal(emitted.length, 1)
+  // cache (2 min): não relê
+  clock += 60_000
+  assert.equal(await q.get('claude-code'), first)
+  assert.equal(reads, 2)
+  // clique (force): duas leituras vazias → fica a anterior, nada vazio é emitido
+  answers.push([], [])
+  const kept = await q.get('claude-code', true)
+  assert.equal(kept, first)
+  assert.equal(reads, 4)
+  assert.equal(emitted.length, 1)
+  assert.ok(emitted.every((x) => x.windows.length > 0))
+  // indisponível (null): sem nova tentativa; erro → a anterior
+  answers.push(null)
+  assert.equal(await q.get('claude-code', true), first)
+  assert.equal(reads, 5)
+  answers.push(new Error('o Claude Code não respondeu a tempo'))
+  assert.equal(await q.get('claude-code', true), first)
+  // aviso de turno: vazio ignorado; com janelas vale e é o que o próximo pedido devolve
+  q.note('claude-code', [])
+  assert.equal(emitted.length, 1)
+  clock += 1
+  q.note('claude-code', [w('seven_day', 71)])
+  assert.equal(emitted.length, 2)
+  answers.push([])
+  assert.equal((await q.get('claude-code', true))?.windows[0].usedPercent, 71)
+  // pedidos simultâneos dividem uma leitura
+  answers.push([w('five_hour', 5)])
+  const before = reads
+  const [a, b] = await Promise.all([q.get('antigravity'), q.get('antigravity')])
+  assert.equal(a, b)
+  assert.equal(reads - before, 1)
+  // sem nada nunca lido → null
+  answers.push(null)
+  const fresh = createQuotaCache({
+    read: async () => null,
+    emit: () => assert.fail('emitiu'),
+    retryMs: 0
+  })
+  assert.equal(await fresh.get('claude-code'), null)
+})
+
 test('cota: get_usage do Claude (formato do servidor e limits[]), aviso do turno e /usage do agy', async () => {
   const { parseClaudeUsage, rateLimitWindows } = await import('../src/main/engines/claudeCode.ts')
   const { agyWindows } = await import('../src/main/engines/antigravity.ts')
@@ -678,6 +749,44 @@ test('cota: get_usage do Claude (formato do servidor e limits[]), aviso do turno
     rate_limits: { limits: [{ kind: 'weekly_all', group: 'weekly', percent: 40, resets_at: null }] }
   })
   assert.deepEqual(sdk, [{ id: 'weekly_all', label: 'semana', usedPercent: 40 }])
+  // CLI 2.1.337: linha com escopo (o modelo) → rótulo em português com o nome; ids distintos
+  const scoped = parseClaudeUsage({
+    rate_limits_available: true,
+    rate_limits: {
+      limits: [
+        { kind: 'weekly_all', group: 'weekly', percent: 70, scope: null },
+        {
+          kind: 'weekly_scoped',
+          group: 'weekly',
+          percent: 30,
+          scope: { model: { id: null, display_name: 'Fable' }, surface: null }
+        },
+        {
+          kind: 'weekly_scoped',
+          group: 'weekly',
+          percent: 10,
+          scope: { model: { display_name: 'Fable' } }
+        }
+      ]
+    }
+  })
+  assert.deepEqual(
+    scoped.map((w) => [w.id, w.label, w.usedPercent]),
+    [
+      ['weekly_all', 'semana', 70],
+      ['weekly_scoped:Fable', 'semana (Fable)', 30],
+      ['weekly_scoped:Fable:2', 'semana (Fable)', 10]
+    ]
+  )
+  // ainda sem a leitura do uso (ou conta sem limites de plano): nenhuma janela
+  assert.deepEqual(
+    parseClaudeUsage({
+      rate_limits_available: true,
+      rate_limits: null,
+      session: { total_cost_usd: 0 }
+    }),
+    []
+  )
   const ev = rateLimitWindows({
     windows: {
       five_hour: { utilization: 0.061, resetsAt: 1796114400 },

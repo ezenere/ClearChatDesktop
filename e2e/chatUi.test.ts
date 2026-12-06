@@ -3,7 +3,7 @@
 // src/main/agent/llm.ts). Rodar: node --import ./e2e/ts-hooks.mjs --test e2e/chatUi.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { Chat, Session, StoredMessage, StreamDraft } from '../src/shared/types.ts'
+import type { Chat, EngineQuota, Session, StoredMessage, StreamDraft } from '../src/shared/types.ts'
 import {
   formatCountPt,
   formatSecondsPt,
@@ -24,7 +24,12 @@ import {
   reasoningDuration
 } from '../src/main/agent/llm.ts'
 import { applyAnthropicEvent } from '../src/main/agent/adapters/anthropic.ts'
-import { isSessionWindow, quotaLevel, quotaRings } from '../src/renderer/src/lib/quotaRings.ts'
+import {
+  isSessionWindow,
+  newerQuota,
+  quotaLevel,
+  quotaRings
+} from '../src/renderer/src/lib/quotaRings.ts'
 
 // ---------------- raciocínio ----------------
 
@@ -630,4 +635,15 @@ test('cota da assinatura: sessão no anel de fora, semana no de dentro; só sema
   assert.ok(isSessionWindow({ id: 'x', label: '5 h' }))
   assert.ok(!isSessionWindow({ id: 'x', label: 'mês' }))
   assert.deepEqual([quotaLevel(10), quotaLevel(80), quotaLevel(95)], ['ok', 'warn', 'danger'])
+  // estado: a leitura mais nova, nunca uma vazia (retorno do pedido e evento em qualquer ordem)
+  const at = (t: number, n = 1): EngineQuota => ({
+    kind: 'claude-code',
+    at: t,
+    windows: n ? [w('seven_day', 'semana', 70)] : []
+  })
+  assert.equal(newerQuota(undefined, at(5))?.at, 5)
+  assert.equal(newerQuota(at(5), at(9))?.at, 9)
+  assert.equal(newerQuota(at(9), at(5)), null, 'mais velha não volta por cima')
+  assert.equal(newerQuota(at(5), at(9, 0)), null, 'vazia não apaga')
+  assert.equal(newerQuota(at(5), null), null)
 })
