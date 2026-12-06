@@ -37,7 +37,7 @@ test('normalizeAppearance: padrão para valor ausente/inválido; campos válidos
     bubbles: 'classic'
   }
   assert.deepEqual(normalizeAppearance(full), full)
-  assert.equal(DEFAULT_APPEARANCE.color, 'blue')
+  assert.equal(DEFAULT_APPEARANCE.color, 'violet')
   assert.equal(DEFAULT_APPEARANCE.mode, 'dark')
 })
 
@@ -90,7 +90,7 @@ test('neutro sem tinta = valores de referência; tinta mantém a luminosidade', 
   assert.equal(dark.canvas, '#1a1a1a')
   assert.equal(dark.frame, '#0d0d0d')
   assert.equal(dark.surface, '#212121')
-  assert.equal(dark.accent, '#1968da')
+  assert.equal(dark.accent, '#904fcc')
   assert.equal(dark.onAccent, '#ffffff')
   const light = themePalette({ ...DEFAULT_APPEARANCE, mode: 'light' }, 'light')
   assert.equal(light.canvas, '#f5f5f6')

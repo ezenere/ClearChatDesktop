@@ -26,20 +26,21 @@ export const BUBBLE_STYLES: readonly { id: BubbleStyle; label: string }[] = [
 /**
  * As cores do tema, na ordem do seletor: uma volta pela roda de cores e, no fim, o neutro. Os ids
  * são gravados como escritos — acrescente cores, nunca renomeie (um id renomeado volta ao padrão).
- * `mono` = sem matiz: o destaque é a própria cor do texto.
+ * `mono` = sem matiz: o destaque é a própria cor do texto. 2026-12-05: todas no mesmo nível de
+ * escuro do azul (texto branco ≥ 5:1) — as versões claras (L≈0,68) ficavam estouradas; o matiz é o mesmo.
  */
 export const THEME_COLORS = [
-  { id: 'red', label: 'Vermelho', hex: '#f75d59' },
-  { id: 'orange', label: 'Laranja', hex: '#eb7007' },
-  { id: 'yellow', label: 'Amarelo', hex: '#e5a50a' },
-  { id: 'green', label: 'Verde', hex: '#07b655' },
-  { id: 'cyan', label: 'Ciano', hex: '#0eafa2' },
-  { id: 'sky', label: 'Céu', hex: '#06a8d3' },
+  { id: 'red', label: 'Vermelho', hex: '#cd3437' },
+  { id: 'orange', label: 'Laranja', hex: '#b25300' },
+  { id: 'yellow', label: 'Amarelo', hex: '#916700' },
+  { id: 'green', label: 'Verde', hex: '#017f39' },
+  { id: 'cyan', label: 'Ciano', hex: '#097d73' },
+  { id: 'sky', label: 'Céu', hex: '#047897' },
   { id: 'blue', label: 'Azul', hex: '#1968da' },
-  { id: 'indigo', label: 'Índigo', hex: '#8688ff' },
-  { id: 'violet', label: 'Violeta', hex: '#b474f4' },
-  { id: 'magenta', label: 'Magenta', hex: '#dc63c6' },
-  { id: 'pink', label: 'Rosa', hex: '#f05b93' },
+  { id: 'indigo', label: 'Índigo', hex: '#6361d4' },
+  { id: 'violet', label: 'Violeta', hex: '#904fcc' },
+  { id: 'magenta', label: 'Magenta', hex: '#b43da1' },
+  { id: 'pink', label: 'Rosa', hex: '#c83472' },
   { id: 'mono', label: 'Grafite', hex: '#b4b4b4' }
 ] as const
 
@@ -55,7 +56,8 @@ export interface AppearanceSettings {
 
 export const DEFAULT_APPEARANCE: AppearanceSettings = {
   mode: 'dark',
-  color: 'blue',
+  // padrão escuro + violeta (pedido do usuário, 2026-12-05)
+  color: 'violet',
   tinted: false,
   bubbles: 'solid'
 }

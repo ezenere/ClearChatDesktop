@@ -8,7 +8,7 @@
 
 /*
  * Design system — ver DESIGN.md. Tokens do tema como classes Tailwind (bg-bg, bg-surface, text-fg,
- * text-muted, border-border…). Os valores abaixo são o tema padrão (escuro, azul `#1968da`, neutro) e valem até
+ * text-muted, border-border…). Os valores abaixo são o tema padrão (escuro, violeta `#904fcc`, neutro) e valem até
  * o JS aplicar a aparência escolhida: `lib/theme.ts` sobrescreve cada `--color-*` inline no <html>
  * a partir de `@shared/appearance` (themeTokens). Nunca use cor crua num componente: use um token.
  */
@@ -33,16 +33,16 @@
   --color-subtle: #979797;
   --color-faint: #727272;
   /* destaque (cor do tema) */
-  --color-accent: #1968da;
-  --color-accent-strong: #5496fe; /* destaque como texto/ícone sobre a folha */
-  --color-accent-soft: color-mix(in srgb, #1968da 16%, transparent);
-  --color-accent-hover: #3c7fe0;
+  --color-accent: #904fcc;
+  --color-accent-strong: #b474f4; /* destaque como texto/ícone sobre a folha */
+  --color-accent-soft: color-mix(in srgb, #904fcc 16%, transparent);
+  --color-accent-hover: #a169d4;
   --color-on-accent: #ffffff; /* texto sobre o destaque cheio */
   /* ação primária neutra (enviar, "novo") */
   --color-action: #f0f0f0;
   --color-on-action: #141414;
   /* balão do usuário (Sólido/Suave/Clássico) */
-  --color-bubble: #1968da;
+  --color-bubble: #904fcc;
   --color-on-bubble: #ffffff;
   /* estado */
   --color-success: #31cf76;

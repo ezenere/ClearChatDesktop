@@ -107,7 +107,9 @@ function Main(): React.JSX.Element {
     return (
       <div className="flex min-w-0 flex-1 flex-col">
         <ChatHeader chat={chat} session={session} />
-        <div ref={rowRef} className="relative flex min-h-0 flex-1">
+        {/* recortada na curva da folha (styles/shell.css): nada aqui dentro — o degradê do composer, os
+            painéis — pinta fora dos cantos arredondados */}
+        <div ref={rowRef} className="relative flex min-h-0 flex-1 overflow-hidden rounded-card">
           <ChatView key={view.sessionId} chat={chat} sessionId={view.sessionId} />
           {activeFile && <FileViewerPane chat={chat} file={activeFile} maxWidth={viewerMax} />}
           {panelOpen && narrow && (

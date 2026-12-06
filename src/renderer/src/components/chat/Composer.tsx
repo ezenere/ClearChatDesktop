@@ -956,7 +956,7 @@ export function Composer({
                       aria-hidden={voiceActive || undefined}
                       aria-autocomplete="list"
                       aria-expanded={mentions.open}
-                      className="relative block w-full bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-6 outline-none"
+                      className="relative block w-full bg-transparent px-4 pt-2 pb-2 text-[14px] leading-6 outline-none"
                     />
                     {/* chips das menções, por cima do texto cru (depois da textarea = pintado acima) */}
                     {!voiceActive && (
@@ -965,7 +965,7 @@ export function Composer({
                         textarea={ref}
                         known={mentions.known}
                         selection={mentions.selection}
-                        className="px-4 pt-3.5 pb-1 text-[14px] leading-6"
+                        className="px-4 pt-2 pb-2 text-[14px] leading-6"
                       />
                     )}
                   </div>

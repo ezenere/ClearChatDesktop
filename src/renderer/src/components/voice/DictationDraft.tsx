@@ -71,7 +71,7 @@ export const DictationDraft = forwardRef<
       data-state={state}
       onKeyDown={onKeyDown}
       style={{ maxHeight: MAX_HEIGHT }}
-      className="relative block min-h-[42px] w-full cursor-default overflow-y-auto px-4 pt-3.5 pb-1 text-[14px] leading-6 break-words whitespace-pre-wrap outline-none"
+      className="relative block min-h-[35px] w-full cursor-default overflow-y-auto px-4 pt-2 pb-2 text-[14px] leading-6 break-words whitespace-pre-wrap outline-none"
     >
       {p.before && <span data-testid="voice-draft-typed">{p.before}</span>}
       {p.lead}

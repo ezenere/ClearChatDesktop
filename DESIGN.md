@@ -1,7 +1,7 @@
 # DESIGN.md — design system do ClearChat Desktop
 
-Referência visual: o app desktop do **OpenBot** (openbot.run). **Divergência intencional** (pedido do usuário, 2026-12-05): o azul padrão é
-menos brilhante (`#1968da` em vez de `#007cf7`) e o texto sobre a cor do tema é sempre branco (cores
+Referência visual: o app desktop do **OpenBot** (openbot.run). **Divergência intencional** (pedido do usuário, 2026-12-05): o padrão é violeta
+(`#904fcc`; o azul da lista é `#1968da`, menos brilhante que o `#007cf7` do OpenBot) e o texto sobre a cor do tema é sempre branco (cores
 claras fecham um pouco o tom do preenchimento para manter 3:1). O design system é **só visual**: mudar estilo nunca muda opções, textos, fluxos,
 `data-testid` ou nomes acessíveis.
 
@@ -28,7 +28,7 @@ claras fecham um pouco o tom do preenchimento para manter 3:1). O design system 
 
 Fonte única: `src/shared/appearance.ts` → `themeTokens()` gera as variáveis `--color-*`, que
 `lib/theme.ts` aplica inline no `<html>`. Os valores do `@theme` em `src/renderer/src/styles.css` são o
-padrão (escuro, azul, neutro) usado até o JS aplicar a escolha. **Nunca use cor crua num componente**
+padrão (escuro, violeta, neutro) usado até o JS aplicar a escolha. **Nunca use cor crua num componente**
 (`#hex`, `rgb()`, `text-white`, `bg-black/40`, `text-emerald-400`…): use um token.
 
 ### 2.1 Cores (classes Tailwind)
@@ -46,8 +46,8 @@ padrão (escuro, azul, neutro) usado até o JS aplicar a escolha. **Nunca use co
 | `muted`                          | texto secundário (rótulos, botão ghost)          | `#c6c6c6`                         | —                                 |
 | `subtle`                         | descrições, ícones, placeholders                 | `#979797`                         | `#6b6b70`                         |
 | `faint`                          | horas, chevrons, decoração                       | `#727272`                         | —                                 |
-| `accent`                         | cor do tema (preenchimento)                      | `#1968da`                         |                                   |
-| `accent-strong`                  | cor do tema como texto/ícone legível             | `#5496fe`                         | `#0360c1`                         |
+| `accent`                         | cor do tema (preenchimento)                      | `#904fcc`                         |                                   |
+| `accent-strong`                  | cor do tema como texto/ícone legível             | `#b474f4`                         | `#7d3bb7`                         |
 | `accent-soft`                    | fundo suave da cor do tema (16% / 12%)           |                                   |                                   |
 | `accent-hover`                   | hover do preenchimento                           |                                   |                                   |
 | `on-accent`                      | texto/ícone sobre `accent`                       | `#ffffff`                         |                                   |
@@ -95,7 +95,7 @@ Setting `appearance` (local do dispositivo, **não sincroniza**: fora de `SETTIN
 
 - **Tema**: Sistema · Claro · Escuro (`mode`; "Sistema" segue `prefers-color-scheme` ao vivo).
 - **Cor do tema**: uma volta pela roda de cores, Vermelho → Rosa, mais Grafite (sem matiz: o destaque
-  é a cor do texto). Padrão Azul `#1968da`. Os ids são gravados como escritos: acrescente cores,
+  é a cor do texto). Padrão Violeta `#904fcc` (escuro + violeta, pedido do usuário 2026-12-05). Todas as cores no mesmo nível de escuro do azul (texto branco ≥ 5:1). Os ids são gravados como escritos: acrescente cores,
   nunca renomeie.
 - **Fundo tingido**: moldura, folha e superfícies com croma baixo do matiz do tema (OKLCH, mesma
   luminosidade dos neutros).
@@ -104,9 +104,9 @@ Setting `appearance` (local do dispositivo, **não sincroniza**: fora de `SETTIN
 ### 3.2 Como a paleta vira tokens
 
 `themePalette(appearance, scheme)` parte dos neutros do OpenBot (escuro/claro) e calcula:
-`accentText` com luminosidade OKLCH ≥ 0,72 no escuro e ≤ 0,50 no claro (contraste ≥ 5:1 sobre a
-folha), `onAccent` branco quando o contraste com o destaque é ≥ 3,6 (senão `#141414`, como os balões
-coloridos do OpenBot) e a tinta opcional. `themeTokens()` deriva estados translúcidos, sombras e o
+`accentText` com luminosidade OKLCH ≥ 0,68 no escuro e ≤ 0,50 no claro (legível sobre a folha), o
+preenchimento `accent` com o tom fechado até o branco ter ≥ 3:1 (`fillForWhite`), `onAccent` sempre
+branco (no Grafite, a cor da folha) e a tinta opcional. `themeTokens()` deriva estados translúcidos, sombras e o
 balão. `windowColors()` dá o fundo da janela e a cor dos botões nativos.
 
 ### 3.3 Aplicação e troca
