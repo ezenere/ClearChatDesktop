@@ -255,11 +255,23 @@ async function main(): Promise<void> {
   await step(
     'Tools: tool e aprovação por item — ★ marca o herdado; escolher ★ volta a herdar',
     async () => {
-      await openChatConfig(page, 'tools/list')
-      await panel()
-        .getByTestId('inherit-banner')
+      // herança: só o (i) ao lado de "Persona" em Geral (nada de faixa no topo das páginas)
+      await openChatConfig(page, 'general')
+      await panel().getByTestId('inherit-info').hover()
+      await page
+        .getByTestId('help-tip-content')
         .getByText(/seguem “Revisor” ao vivo/)
-        .waitFor()
+        .first()
+        .waitFor({ timeout: 5000 })
+      await shot('inherit-02a-geral-persona-info')
+      await page.mouse.move(5, 5)
+      await openChatConfig(page, 'tools/list')
+      assert(
+        (await panel()
+          .getByText(/seguem “Revisor” ao vivo/)
+          .count()) === 0,
+        'sem faixa'
+      )
       await panel().getByRole('switch', { name: 'Terminal (shell)' }).click()
       await mark('enabledTools.shell').waitFor({ timeout: 5000 })
       // a linha da subpágina mostra a marca das unidades de dentro

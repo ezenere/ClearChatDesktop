@@ -1,5 +1,5 @@
 import * as RT from '@radix-ui/react-tooltip'
-import { ChevronsLeftRightEllipsis, CircleQuestionMark } from 'lucide-react'
+import { ChevronsLeftRightEllipsis, CircleQuestionMark, Info } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { cn } from '../../lib/format'
 
@@ -146,30 +146,37 @@ export function HelpTip({
   label,
   side = 'top',
   className,
-  wide
+  wide,
+  icon = 'help',
+  testId = 'help-tip'
 }: {
   title?: ReactNode
   children: ReactNode
-  /** Nome da opção (vai no nome acessível: "Ajuda: <label>"). */
+  /** Nome da opção (vai no nome acessível: "Ajuda: <label>" / "Sobre: <label>"). */
   label?: string
   side?: Side
   className?: string
   wide?: boolean
+  /** `help` (?) = como a opção funciona; `info` (i) = o estado atual de algo (ex.: a herança da persona). */
+  icon?: 'help' | 'info'
+  testId?: string
 }): React.JSX.Element {
+  const Icon = icon === 'info' ? Info : CircleQuestionMark
+  const prefix = icon === 'info' ? 'Sobre' : 'Ajuda'
   return (
     <RT.Root delayDuration={120}>
       <RT.Trigger asChild>
         <button
           type="button"
-          aria-label={label ? `Ajuda: ${label}` : 'Ajuda'}
-          data-testid="help-tip"
+          aria-label={label ? `${prefix}: ${label}` : prefix}
+          data-testid={testId}
           onClick={(e) => e.preventDefault()}
           className={cn(
             'no-drag inline-flex size-4 shrink-0 items-center justify-center rounded-full align-middle text-faint normal-case hover:text-accent-strong focus-visible:text-accent-strong',
             className
           )}
         >
-          <CircleQuestionMark data-icon="help" className="size-3.5" strokeWidth={2} />
+          <Icon data-icon={icon} className="size-3.5" strokeWidth={2} />
         </button>
       </RT.Trigger>
       <RT.Portal>

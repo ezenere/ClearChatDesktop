@@ -8,6 +8,7 @@ import { autoTitleEnabled, normalizeAutoTitleSettings } from '@shared/autoTitle'
 import type { Chat } from '@shared/types'
 import { formatFullDateTime } from '../../lib/dates'
 import { useStore } from '../../store'
+import { InheritInfo } from '../panel/inherit'
 import { PresetIcon } from '../presets/PresetIcon'
 import { cn } from '../../lib/format'
 import { useHostInfo } from '../sync/hooks'
@@ -39,7 +40,13 @@ export function ChatGeneralSection({
       <TitleField chat={chat} />
       <SettingsGroup title="Informações">
         <dl>
-          <InfoRow label="Persona" onOpen={() => go(['chat'])} openLabel="Trocar a persona">
+          <InfoRow
+            label="Persona"
+            // acima do botão da linha inteira (o `after:` do chevron), para o hover abrir o (i)
+            labelAside={<InheritInfo className="relative z-10" />}
+            onOpen={() => go(['chat'])}
+            openLabel="Trocar a persona"
+          >
             {chat.config.presetId ? (
               <span className="flex min-w-0 items-center gap-1.5">
                 <PresetIcon icon={preset?.icon} size="sm" />
@@ -142,11 +149,14 @@ function TitleField({ chat }: { chat: Chat }): React.JSX.Element {
 
 function InfoRow({
   label,
+  labelAside,
   children,
   onOpen,
   openLabel
 }: {
   label: string
+  /** Logo depois do rótulo (ex.: o (i) da herança da persona). */
+  labelAside?: ReactNode
   children: ReactNode
   onOpen?: () => void
   openLabel?: string
@@ -157,7 +167,10 @@ function InfoRow({
     <div
       className={cn('settings-row group flex-row! items-center gap-4', onOpen && 'hover:bg-hover')}
     >
-      <dt className="shrink-0 text-[14px] leading-5 text-fg">{label}</dt>
+      <dt className="flex shrink-0 items-center gap-1.5 text-[14px] leading-5 text-fg">
+        {label}
+        {labelAside}
+      </dt>
       <dd className="flex min-w-0 flex-1 items-center justify-end text-[13px] leading-[18px] text-muted">
         {children}
       </dd>

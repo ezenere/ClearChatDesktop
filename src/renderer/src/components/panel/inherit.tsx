@@ -3,7 +3,7 @@
 // herdada, qual seria o valor herdado e como "voltar a herdar". Fora do painel de um chat que herda
 // (editor de personas, chat sem persona, chat antigo ainda não migrado) não há contexto e nada
 // aparece.
-import { Link2, RotateCcw } from 'lucide-react'
+import { RotateCcw } from 'lucide-react'
 import { useCallback, useMemo, type ReactNode } from 'react'
 import { mcpLabel } from '@shared/mcp'
 import {
@@ -59,30 +59,22 @@ export function ChatInheritProvider({
 }
 
 /**
- * Linha "Campos sem marca seguem X ao vivo" das configurações do chat (só quando o chat herda de uma
- * persona; dentro do `ChatInheritProvider`).
+ * (i) da herança ao lado de "Persona" em Configurações do chat › Geral (2026-12-06 — era a faixa
+ * "Campos sem marca seguem X ao vivo" no topo de toda página): só quando o chat herda de uma persona;
+ * dentro do `ChatInheritProvider`.
  */
-export function InheritBanner({ className }: { className?: string }): React.JSX.Element | null {
+export function InheritInfo({ className }: { className?: string }): React.JSX.Element | null {
   const value = useInherit()
   if (!value) return null
-  // alerta na coluna do conteúdo (DESIGN §5 `.alert`): nada de faixa colorida de ponta a ponta
   return (
-    <div
-      data-testid="inherit-banner"
-      className={cn('alert alert-accent items-center py-2.5 text-muted', className)}
-    >
-      <Link2 aria-hidden />
-      <span className="min-w-0 flex-1">
-        Campos sem marca seguem <span className="text-fg">“{value.personaName}”</span> ao vivo
-      </span>
-      <HelpTip label="Herança da persona">
-        Os campos que você mudou neste chat ficam marcados com{' '}
-        <Chip tone="accent" icon={<RotateCcw aria-hidden className="size-2.5" />}>
-          neste chat
-        </Chip>{' '}
-        — clique na marca para voltar a herdar.
-      </HelpTip>
-    </div>
+    <HelpTip icon="info" label="Herança da persona" testId="inherit-info" className={className}>
+      Campos sem marca seguem <span className="text-fg">“{value.personaName}”</span> ao vivo. Os que
+      você mudou neste chat ficam marcados com{' '}
+      <Chip tone="accent" icon={<RotateCcw aria-hidden className="size-2.5" />}>
+        neste chat
+      </Chip>{' '}
+      — clique na marca para voltar a herdar.
+    </HelpTip>
   )
 }
 

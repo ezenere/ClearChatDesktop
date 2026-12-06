@@ -1433,7 +1433,6 @@ async function main(): Promise<void> {
       await openChatUi(B, 'Chat que herda')
       // configurações do chat (modal) › Modelo: o system prompt fica na própria página
       const panel = await openChatConfig(B.page, 'model')
-      await panel.getByTestId('inherit-banner').waitFor({ timeout: 10_000 })
       await panel
         .locator('[data-testid="inherit-revert"][data-units="systemPrompt"]')
         .waitFor({ timeout: 10_000 })

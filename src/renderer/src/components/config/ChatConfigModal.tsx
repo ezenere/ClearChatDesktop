@@ -12,7 +12,7 @@ import { CONFIG_TABS, filterConfigNav, type ConfigTab } from '../../lib/configPa
 import { splitPath } from '../../lib/pageTree'
 import { useStore } from '../../store'
 import { Note } from '../panel/fields'
-import { ChatInheritProvider, InheritBanner } from '../panel/inherit'
+import { ChatInheritProvider } from '../panel/inherit'
 import { SettingsNav } from '../SettingsNav'
 import { Modal } from '../ui/layers'
 import { ModelLabel } from '../ui/ModelLabel'
@@ -89,8 +89,6 @@ function ChatConfigBody({
           data-page-scroll
           className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6"
         >
-          {/* herança da persona: alerta no topo da coluna, acima do título da página */}
-          <InheritBanner className="mb-4" />
           <SubsessionNote chat={chat} />
           <ConfigTree
             cfg={chat.config}
