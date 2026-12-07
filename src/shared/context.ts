@@ -74,9 +74,22 @@ export function resolveContextWindow(
   return v && v > 0 ? v : null
 }
 
+/** Fração da janela a partir da qual o app SUGERE compactar (banner/anel do medidor). */
 export function compactThreshold(cfg: Pick<ChatConfig, 'compactThreshold'>): number {
   const t = cfg.compactThreshold
   return typeof t === 'number' && t > 0 && t <= 1 ? t : DEFAULT_COMPACT_THRESHOLD
+}
+
+/**
+ * Fração da janela a partir da qual a compactação AUTOMÁTICA acontece (principal com autoCompact e
+ * os subagentes — protocolo 1.21.0, §4.3.6): `autoCompactThreshold`; ausente/null/fora de (0, 1] =
+ * o da sugestão (`compactThreshold`, o comportamento de antes).
+ */
+export function autoCompactThreshold(
+  cfg: Pick<ChatConfig, 'compactThreshold' | 'autoCompactThreshold'>
+): number {
+  const t = cfg.autoCompactThreshold
+  return typeof t === 'number' && t > 0 && t <= 1 ? t : compactThreshold(cfg)
 }
 
 /** Há algo a resumir desde a última fronteira (ao menos uma resposta do assistente)? */

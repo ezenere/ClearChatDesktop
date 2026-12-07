@@ -1,6 +1,6 @@
 # ClearChat Sync — Protocolo v1 (contrato)
 
-> **Versão do protocolo: 1.20.0** · status: contrato inicial (ainda sem implementação) · data: 2026-12-04
+> **Versão do protocolo: 1.21.0** · status: contrato inicial (ainda sem implementação) · data: 2026-12-07
 >
 > ⚠️ **AVISO — CONTRATO COMPARTILHADO ENTRE OS REPOSITÓRIOS**
 > Fonte única: `docs/SYNC_PROTOCOL.md` e `docs/test-vectors/` do repositório pai `ezenere/ClearChat`.
@@ -376,7 +376,7 @@ Todo plaintext é um objeto JSON com `sv` (versão do esquema do tipo, hoje `1`)
 `environment`/`capture`/`capturePrompts`/`thinkingTokens`/`cache` (os dois últimos desde 1.4.1), `ContextCaptureConfig.thinkingTokens`/`cache` (desde 1.4.1),
 `MessageMeta.autoTitle`/`presentFiles`/`reasoningMs`; desde 1.5.0, tipos do app com o áudio (depois do 0.9.0):
 `ChatConfig.voice` (§4.3.6), `MessageMeta.voice`/`voiceCall` e `MessageMeta.kind: 'voice-call'` (§4.3.8),
-`VoiceCallConfig.endCall`/`promptMode`; desde 1.10.0, `ChatConfig.overrides` — herança ao vivo da persona, §4.3.6; desde 1.11.0, `ChatConfig.toolsCompact`/`toolsFull` e as tools `datetime`/`search_tool`, §4.3.6; desde 1.12.0, `ApiMessage.native`, `MessageMeta.toolSearch` e a tool `tool_search` (antes `search_tool`), §4.3.6/§4.3.8; desde 1.13.0, `MessageMeta.openFile`, §4.3.8; desde 1.14.0, `ChatConfig.mcpServers`/`mcpSubagents` — conectores, §4.3.10; desde 1.15.0, as tools de agendamento e `MessageMeta.kind: 'schedule'`/`schedule`, §4.3.6/§4.3.8; desde 1.16.0, a tool `weather`, §4.3.6; desde 1.17.0, o provedor do `nearby_places`, §4.3.6; desde 1.18.0, `SmartApproveConfig.maxTokens`, a coleta do chat/persona campo a campo, as frases próprias `VoiceCallConfig.toolPhrasePool`/`fillerPool` e `MessageMeta.delegate`, §4.3.6/§4.3.8; desde 1.19.0, os tipos de provedor `claude-code`/`antigravity` — motores de assinatura, §4.3.1; desde 1.20.0, `ChatConfig.attachmentPaths` e o `attachments` da tool `delegate_task`, §4.3.6). Leitores DEVEM ignorar campos
+`VoiceCallConfig.endCall`/`promptMode`; desde 1.10.0, `ChatConfig.overrides` — herança ao vivo da persona, §4.3.6; desde 1.11.0, `ChatConfig.toolsCompact`/`toolsFull` e as tools `datetime`/`search_tool`, §4.3.6; desde 1.12.0, `ApiMessage.native`, `MessageMeta.toolSearch` e a tool `tool_search` (antes `search_tool`), §4.3.6/§4.3.8; desde 1.13.0, `MessageMeta.openFile`, §4.3.8; desde 1.14.0, `ChatConfig.mcpServers`/`mcpSubagents` — conectores, §4.3.10; desde 1.15.0, as tools de agendamento e `MessageMeta.kind: 'schedule'`/`schedule`, §4.3.6/§4.3.8; desde 1.16.0, a tool `weather`, §4.3.6; desde 1.17.0, o provedor do `nearby_places`, §4.3.6; desde 1.18.0, `SmartApproveConfig.maxTokens`, a coleta do chat/persona campo a campo, as frases próprias `VoiceCallConfig.toolPhrasePool`/`fillerPool` e `MessageMeta.delegate`, §4.3.6/§4.3.8; desde 1.19.0, os tipos de provedor `claude-code`/`antigravity` — motores de assinatura, §4.3.1; desde 1.20.0, `ChatConfig.attachmentPaths` e o `attachments` da tool `delegate_task`, §4.3.6; desde 1.21.0, `MessageMeta.modelName`/`providerName`, `MessageMeta.kind: 'interrupt-notice'`, §4.3.8, e `ChatConfig.autoCompactThreshold`, §4.3.6). Leitores DEVEM ignorar campos
 desconhecidos e DEVEM preservá-los ao regravar (merge por campo); escritores NÃO DEVEM enviar `undefined`.
 
 #### 4.3.1 `provider`
@@ -569,6 +569,13 @@ o dispositivo que fez a troca envia a nova revisão (regra determinística: todo
 turno (aceito: LWW por campo, coalescido). `config.cwd` é local do dispositivo (§4.4). `hostCwd` é escrito pelo host (quando vira host ou muda a
 raiz) só para exibir avisos ("diretório raiz /home/x/proj no PC") — nunca é aplicado como raiz local.
 
+**Compactação (`config.compactThreshold`, `autoCompact`, `autoCompactThreshold`).** `compactThreshold`
+(fração da janela, 0 < x ≤ 1) = a partir de quanto o app **sugere** compactar; `autoCompact` = a sessão
+principal compacta sozinha (subagentes compactam sempre). `autoCompactThreshold?: number | null` (desde
+1.21.0; mesma faixa) = a partir de quanto a compactação **automática** acontece; ausente/`null` = o
+`compactThreshold` (o comportamento de antes, e o que apps < 1.21.0 usam). Vale também para os
+subagentes. Na persona, o mesmo campo em `PresetConfig` (herança por chave, §4.3.6 abaixo).
+
 **`config.voice` (desde 1.5.0; antes local do dispositivo)** — a chamada de voz do chat (na persona, o
 mesmo campo em `PresetConfig`), LWW por chave da `config` como o resto:
 ```ts
@@ -650,7 +657,7 @@ ChatConfig.overrides?: { [unidade: string]: true }   // unidades próprias do ch
   | `mcpServers.<id>` | `mcpServers[<id>]` (desde 1.14.0 — cada conector é uma unidade; ausente = desligado, §4.3.10) |
   | `appSignature` | `appSignature` + `appSignatureCustom` |
   | `smartApprove`, `memory`, `skills` | a seção inteira |
-  | qualquer outra chave de `PresetConfig` (`systemPrompt`, `nativeTools`, `toolsInPrompt`, `toolsPromptText`, `envInPrompt`, `cacheEnabled`, `subagentSystemPrompt`, `acceptEditsInRoot`, `contextWindow`, `compactThreshold`, `autoCompact`, `compactPrompt`, `maxToolOutputChars`, `confineToRoot`, `sandboxBash`, `attachmentPaths` e as que vierem) | a própria chave |
+  | qualquer outra chave de `PresetConfig` (`systemPrompt`, `nativeTools`, `toolsInPrompt`, `toolsPromptText`, `envInPrompt`, `cacheEnabled`, `subagentSystemPrompt`, `acceptEditsInRoot`, `contextWindow`, `compactThreshold`, `autoCompact`, `autoCompactThreshold`, `compactPrompt`, `maxToolOutputChars`, `confineToRoot`, `sandboxBash`, `attachmentPaths` e as que vierem) | a própria chave |
 
   Ficam **fora** de `overrides`: `voice` (cada campo `null` da `voice` do chat já herda a persona ao vivo
   desde 1.5.0 — "voltar a herdar" = `null`), `cwd` (local, §4.4), `presetId` e `capturedContext`
@@ -1055,6 +1062,58 @@ native?: { v: 1, api: 'anthropic-messages', providerId: string, kind: 'anthropic
 `MessageMeta.toolSearch?: { mode: 'native-anthropic' | 'native-openrouter' | 'local', fallbackFrom?:
 'native-anthropic' | 'native-openrouter', reason?: string }` (desde 1.12.0) — só exibição: o modo de envio
 das tools em que a resposta foi gerada (e, numa queda, de qual modo nativo ela veio).
+
+**Nome do modelo (desde 1.21.0).** `MessageMeta.modelName?: string` — o nome legível de `meta.model` (o
+`name` da lista de modelos do provedor ou do motor de assinatura, como o host a conhece no momento),
+≤ `MODEL_NAME_MAX_CHARS` (64). Só exibição: nunca vai ao modelo nem muda o `model`. O host DEVERIA
+gravá-lo junto com `meta.model` quando conhece o nome (sem rede no caminho do turno: a lista em cache
+serve; sem ela, omite). Quando o id que o provedor ou o motor devolve difere do pedido (um apelido
+resolvido, ex.: `haiku` → `claude-haiku-…`, que não está na lista), vale o nome do modelo pedido.
+Leitores mostram `modelName` e, sem ele, um nome que conheçam pela lista do provedor ou o próprio
+`model` (PODEM encurtá-lo sem o prefixo do fornecedor, `anthropic/claude-x` → `claude-x`, deixando o
+id completo à mão, ex.: numa dica). Quem regrava a mensagem preserva o campo. Útil sobretudo para os
+motores de assinatura (§4.3.1), cuja lista de modelos só existe no dispositivo que tem o CLI.
+
+`MessageMeta.providerName?: string` (desde 1.21.0) — o nome do provedor que atendeu a chamada (o `name`
+do registro `provider` no momento, ≤ `MODEL_NAME_MAX_CHARS`), gravado pelo host junto com `meta.model`.
+Só exibição. Com `model`/`modelName` ele deixa os leitores mostrarem **onde o modelo ou o provedor
+mudou** numa sessão: antes da primeira resposta cujo par (modelo, provedor) difere do da resposta
+anterior da mesma sessão no caminho ativo, um separador discreto com o nome do modelo e do provedor
+novos. Compara-se o `modelName` quando as duas têm (senão o `model`); o provedor só entra quando as duas
+têm `providerName` (mensagens antigas sem o campo não geram separador por provedor). Chamadas que não
+são respostas da conversa (compactação, extração de memórias, Smart-Approve) e as respostas sem texto e
+sem `tool_calls` (inclusive o marcador de interrupção abaixo, que guarda o id pedido e não o
+respondido) não entram na comparação.
+
+**Interrupção pelo usuário (desde 1.21.0).** Uma parada manual no meio do turno (Parar, enviar agora,
+parar um subagente, o comando `stop`, o host passando o chat) fica registrada assim:
+- no meio do texto: a resposta parcial com `meta.interrupted: true` (já existia);
+- com tools em andamento: os resultados `meta.kind: 'tool-cancelled'` (já existia);
+- antes de qualquer texto (pensando, entre uma chamada e outra, compactando): um **marcador** —
+  `role: 'assistant'`, `content: '[Interrompido manualmente pelo usuário]'` (o texto exato), PODE ter
+  `reasoning`, `meta.interrupted: true` e `meta.kind: 'interrupt-notice'`.
+
+Paradas internas (nova versão, ajuste da chamada de voz, exclusão, app fechando) não gravam o marcador.
+O conteúdo do marcador é o próprio aviso de propósito: um app < 1.21.0 que hospede o chat o manda ao
+modelo como uma resposta do assistente com esse texto (nunca vazia — alguns provedores recusam conteúdo
+vazio) e o mostra como um balão com esse texto.
+
+O host ≥ 1.21.0 DEVE, só na cópia enviada ao modelo:
+- não enviar o marcador (`kind: 'interrupt-notice'`; nem uma resposta `interrupted` sem texto, sem
+  `tool_calls` e sem `native`, que escritores antigos poderiam ter gravado);
+- derivar o texto `[Interrompido manualmente pelo usuário]` no começo da 1ª mensagem `role: 'user'`
+  depois de cada **trecho interrompido** — uma resposta com `interrupted` (o marcador inclusive) ou cujos
+  resultados de tool logo depois dela têm algum `tool-cancelled`, junto com esses resultados —, de
+  qualquer `kind` exceto a fronteira de compactação. Em `content` com parts, como parte de texto
+  separada no começo; em texto, seguido de uma linha em branco. Um aviso por trecho; outra resposta do
+  assistente antes de uma mensagem do usuário anula o aviso; um trecho logo antes da fronteira de
+  compactação passa o aviso para a 1ª mensagem do usuário depois dela; um trecho no fim do histórico não
+  gera aviso (ele vai na próxima mensagem). O aviso vem antes das notas da chamada de voz; o texto do
+  arquivo selecionado continua no fim.
+
+Leitores DEVERIAM mostrar "Interrompida pelo usuário" na resposta interrompida; no marcador, só essa
+marca e o raciocínio (não o `content`). A extração de memórias, a busca e as prévias da lista PODEM
+ignorar o marcador.
 
 **Arquivo selecionado (desde 1.13.0).** Uma mensagem `role: 'user'` PODE ter
 ```ts
@@ -2714,6 +2773,7 @@ sequenceDiagram
 | `PUSH_PENDING_GRACE_S` / `AWAY_IDLE_S` / `PUSH_MAX_AGE_S` | 60 / 300 / 86400 |
 | `HOST_OFFLINE_PUSH_DELAY_S` / `HOST_OFFLINE_PUSH_COOLDOWN_S` | 120 / 1800 |
 | `LIVE_ANNOUNCE_MAX_ENV_BYTES` / `LIVE_TITLE_MAX_CHARS` / `LIVE_CWD_MAX_CHARS` (§23.4) | 2048 (JSON do envelope de cada chat) / 120 / 300 |
+| `MODEL_NAME_MAX_CHARS` (§4.3.8, §23.4; desde 1.21.0) | 64 (`MessageMeta.modelName`/`providerName` e `LiveChatInfo.model.modelName`) |
 | `LIVE_MAX_CHATS_PER_HOST` / `LIVE_MAX_CHATS_PER_USER` (§23.4) | 500 / 1000 (vínculos em memória; acima → `quota_exceeded` `kind: 'live_chats'`) |
 | `LIVE_ANNOUNCE_MIN_INTERVAL_S` (host, §23.4) | 2 por chat (coalescido; mudança de `running`/`status` vai na hora) |
 | `HISTORY_PAGE_MAX_ITEMS` / `HISTORY_PAGE_MAX_BYTES` / `HISTORY_CHUNK_BYTES` (host, §23.5) | 200 itens / 512 KiB de JSON dos itens por resultado / 512 KiB crus por pedaço (`history.item` com `piece`) |
@@ -2836,6 +2896,7 @@ gastem o limite do dono do e-mail ou o bloqueiem.
 | 1.18.0 | 2026-11-17 | Adições compatíveis (só campos opcionais em objetos que já sincronizam) — **Smart-Approve e frases por persona**: `SmartApproveConfig.maxTokens` (chat/persona) e `SmartApproveDefaults.judgeMaxTokens` (global), `number \| null`, inteiro ≥ 16, ausente/`null` = herda (chat/persona → global → 300) — o `max_tokens` da resposta do juiz deixa de ser fixo; `ContextCaptureConfig.maxTokens` sem teto (os apps prendiam em 4000); `SmartApproveConfig.capture` do chat/persona passa a ser **sobrescrita campo a campo** (`Partial<ContextCaptureConfig>`: cada campo presente vale, o ausente/`null` herda o `smartApproveDefaults.capture`; um bloco completo de antes continua valendo campo a campo — `maxTokens: null` nele agora herda o global em vez de 400; escritores gravam só os campos sobrescritos); frases próprias da persona/chat `VoiceCallConfig.toolPhrasePool` (`{ text ≤ 80, categories }[]`, máx. 40) e `fillerPool` (`{ text ≤ 80, contexts: FillerContext[] }[]`, máx. 16; `FillerContext` = `'question' \| 'command' \| 'correction' \| 'complex' \| 'generic'`), ausentes/`null` = herda (chat → persona → `voiceCallDefaults` do dispositivo → os do app) — a chamada escolhe as frases e os clipes por eles (os clipes ficam numa pasta própria por pool, detalhe local). Esforço de raciocínio próprio do subagente: a tool `delegate_task` ganha `reasoning_effort` (`'none' \| 'minimal' \| 'low' \| 'medium' \| 'high' \| 'xhigh' \| 'max'`, opcional) e a mensagem de TAREFA do subagente (a 1ª da subsessão) leva `MessageMeta.delegate` = `{ reasoningEffort?: ReasoningEffort \| null }` — o host aplica esse esforço nas requests da subsessão no lugar do `params.reasoning_effort` do chat (ajustado ao modelo como qualquer parâmetro). Apps < 1.18.0: ignoram os campos novos (juiz em 300, frases do dispositivo, subagente com o esforço do chat) e leem a coleta parcial completando com os padrões do app em vez do global. Sem mudança no servidor além da versão. |
 | 1.19.0 | 2026-12-01 | Adições compatíveis — **motores de assinatura**: `ProviderKind` ganha `claude-code` e `antigravity` (§4.3.1). O dispositivo que roda o turno dirige o CLI oficial instalado e logado nele (`claude`, `agy`), com a cota da assinatura; o registro `provider` não leva segredo (`baseUrl` = `claude-code://local`/`antigravity://local`, `apiKey` vazio), o login nunca sincroniza. Mensagens no formato de sempre (`usage` sem `cost`). Dispositivo sem o CLI não roda o turno. Apps < 1.19.0: inferem `openai` pela URL e o chat falha com erro de URL. **ChatGPT pela assinatura**: `ProviderKind` ganha `chatgpt` (Responses API com o login "Sign in with ChatGPT" feito em cada dispositivo; `baseUrl` = `https://api.openai.com/v1`, `apiKey` vazio; o login nunca sincroniza; apps < 1.19.0 inferem `openai` e recebem 401). Sem mudança no servidor além da versão. Merge do primeiro login (§12): personas e coleções **semeadas** pela instalação (ids fixos) e não alteradas não contam como dados locais e seguem o online (inclusive o tombstone) em qualquer prioridade. |
 | 1.20.0 | 2026-12-04 | Adição compatível — **caminho dos anexos para as tools** (§4.3.6): `ChatConfig.attachmentPaths` (`boolean`, ausente = ligado; unidade de herança, ausente vale `true`). Ligado, o host acrescenta na cópia enviada, depois de cada anexo de mensagem do usuário, o part `[cópia do anexo "<nome>" (<tipo>, <tamanho>) para as tools: <caminho>]` — o caminho de uma cópia numa pasta temporária do host (só leitura; liberada para as tools de leitura mesmo com `confineToRoot`; refeita a cada request; nunca sincroniza). A tool `delegate_task` ganha `attachments` (`string[]`, imagens/PDFs que o subagente recebe como anexos na mensagem de tarefa, com a decisão por capacidade do modelo dele). Apps < 1.20.0 ignoram o campo e o parâmetro. Sem mudança no servidor além da versão. |
+| 1.21.0 | 2026-12-07 | Adição compatível — **nome do modelo**: `MessageMeta.modelName` (nome legível de `meta.model`, ≤ 64 caracteres, só exibição, gravado pelo host quando conhece o nome pela lista em cache do provedor ou do motor de assinatura) e `MessageMeta.providerName` (o provedor que atendeu; com eles os leitores mostram onde o modelo/provedor mudou numa sessão) (§4.3.8); **interrupção pelo usuário**: o marcador `kind: 'interrupt-notice'` (resposta com o próprio texto do aviso, para apps antigos nunca mandarem uma resposta vazia) e o aviso `[Interrompido manualmente pelo usuário]` derivado na cópia enviada ao modelo (§4.3.8); `ChatConfig.autoCompactThreshold`/`PresetConfig.autoCompactThreshold` (limite próprio da compactação automática; ausente = o `compactThreshold`) (§4.3.6) e `LiveChatInfo.model.modelName` no anúncio dos chats só ao vivo (§23.4). Leitores sem o campo mostram o `model` como antes; apps < 1.21.0 o ignoram e o preservam. Textos de interface da §23 (sem "Ao vivo em": a seção do host é ícone + nome, "Reconectando <host>" na queda, status como indicador). Sem mudança no servidor além da versão. |
 | 1.16.0 | 2026-11-16 | Adição compatível — **previsão do tempo**: tool `weather` (`place`/`country`, `latitude`+`longitude` ou a posição do aparelho que a fornece — o celular, com a aprovação de localização dele; `days`, `hours`, `past_days`), pelo Open-Meteo (geocodificação + previsão, sem chave; crédito CC BY 4.0 na saída) ou, escolhido em "Tempo e mapas", pelo Google (Maps Experience agent tools, um pedido por momento, atribuição na saída; o que ele não cobre e as falhas dele vão ao Open-Meteo); no padrão de tools do app, em qualquer aparelho, sem aprovação; chat antigo sem ela herda (§4.3.6). Settings novos `weatherProvider` e `googleMapsApiKey` (§4.3.2; apps < 1.16.0 ignoram os ids). Apps < 1.16.0 mostram a tool como desconhecida. Sem mudança no servidor além da versão. |
 | 1.15.0 | 2026-11-15 | Adição compatível — **agendamentos**: tools `schedule` (lembrete e/ou tool num horário fixo, daqui a X ou a cada X, com `times`), `schedule_list` e `schedule_stop` (só no computador, só na sessão principal; §4.3.6), item de aprovação `schedule` (padrão perguntar; vale o mais restritivo entre ele e a tool agendada; §4.3.2), mensagens `meta.kind: 'schedule'` (disparo que acorda o agente; aviso de cancelamento que não acorda) com `MessageMeta.schedule` (§4.3.8). Estado só do host e só com o app aberto (tabela local, §4.4): fechar o app ou o chat ir para outro aparelho cancela, com aviso. Stream: `snapshot.schedules` e o evento `schedules` (§11); comando `schedule.stop` (§8.6) — o servidor passa a aceitar o tipo. Apps < 1.15.0 mostram as tools como desconhecidas e as mensagens como sintéticas genéricas (vão ao modelo). |
 | 1.14.0 | 2026-11-15 | Adição compatível — **conectores (servidores MCP)**: registro `mcp_server` (LWW por campo; cadastro da conta: transporte stdio/HTTP, OAuth, aprovação por conector/tool, teto, última lista de tools vista) e a escolha por persona/chat em `ChatConfig.mcpServers` (unidade da herança por conector) e `mcpSubagents` (§4.3.10, §4.3.6). Estado do aparelho nunca sincronizado: stdio só roda depois de "Ativar neste computador" (comando exato; muda → confirma de novo), login OAuth e tokens por aparelho (`mcpLocal`/`mcpAuth`, §4.4). Servidor: aceita o tipo e anuncia `features.mcpServers` (§6.2); clientes só enviam o tipo com a feature. Merge do primeiro login deduplica conectores pelo nome e remapeia as chaves de `mcpServers` (§12). Conector ligado conta como ferramenta local na troca de host (§8.9). Apps < 1.14.0 ignoram o tipo (opaco) e preservam os campos da config. |
@@ -3105,10 +3166,10 @@ memória enquanto o host está conectado), o histórico vem do host sob demanda 
   Salvar online é sempre opt-in — dá para entrar na conta só para usar o controle remoto sem subir nada.
 - No host: selo "Só ao vivo" no cabeçalho e na sidebar; "Salvar online" / "Tirar do servidor" no menu do
   chat (§23.8).
-- Nos outros dispositivos o chat aparece numa seção **"Ao vivo em <host>"** (§23.10) só enquanto o app do
+- Nos outros dispositivos o chat aparece numa seção **com o nome do host** (ícone + nome, §23.10) só enquanto o app do
   host estiver **aberto, conectado e com a DEK desbloqueada** — em qualquer tela, minimizado ou na bandeja;
   não depende de o chat estar aberto no host. O host fecha o app → some na hora; o host perde a conexão →
-  "reconectando…" e some depois de `HOST_DROP_GRACE_S` (10 s).
+  "Reconectando <host>" e some depois de `HOST_DROP_GRACE_S` (10 s).
 - Quem visualiza guarda o chat **só em memória** (§23.5): nada é gravado no aparelho.
 
 ### 23.2 Modo do chat (local) e detecção de suporte
@@ -3213,7 +3274,8 @@ LiveChatInfo = {
   chatId: string,                    // DEVE ser igual ao chat_id de fora
   title: string,                     // ≤ LIVE_TITLE_MAX_CHARS
   persona: { id: string, name: string, icon: string } | null,   // ChatConfig.presetId + nome/ícone atuais
-  model: { providerId: string | null, providerName: string | null, model: string | null },
+  model: { providerId: string | null, providerName: string | null, model: string | null,
+           modelName?: string | null },  // desde 1.21.0: nome legível do model (§4.3.8), ≤ MODEL_NAME_MAX_CHARS
   status: 'idle' | 'running' | 'waiting',   // waiting = aprovação, pergunta ou retry pendente
   pending: { approvals: number, questions: number, retries: number },
   usesLocalTools: boolean,           // §8.9 (só exibição)
@@ -3253,7 +3315,8 @@ LiveChat = { chat_id: string, epoch: number, arev: number, running: boolean, env
 - Decifrar: `K_stream`, AAD montada com `user_id`, `host.device_id`, `chat_id`, `epoch` e `arev` **de
   fora**; falha ou `chatId` de dentro diferente → o item é ignorado (não aparece).
 - O visualizador mostra `host.name` (vem do servidor) e o `status`; `host.status: 'grace'` =
-  "reconectando…".
+  "Reconectando <host>". Desde 1.21.0 os apps mostram o `status` como um indicador (em execução = verde
+  pulsando; `waiting` = amarelo fixo; `idle` = nada) e o modelo pelo `modelName`.
 
 ### 23.5 Abrir o chat noutro dispositivo: histórico sob demanda
 
@@ -3489,8 +3552,8 @@ Só **no host** (o dispositivo que tem — ou vai ficar com — a cópia), pelo 
 - **Celular como visualizador**: seção "Ao vivo" na lista de chats (agrupada por host, ordem `updatedAt`,
   com o `status`); abrir = §23.5; comandos = §23.7; notificações = §22.7.
 - **Site**: declara `caps: ["live_chats"]`, faz `live.list` e acompanha os `live.*`; em 1.8.0 mostra só a
-  **contagem** e uma **lista simples** (título, host, status: rodando / aguardando você / ocioso /
-  reconectando) — sem abrir, sem `history.*`, sem comandos. Decifra os anúncios com `K_stream` (a DEK já
+  **contagem** e uma **lista simples** (título, host e o status — em execução / pedindo algo / parado;
+  host em `grace` = "Reconectando <host>") — sem abrir, sem `history.*`, sem comandos. Decifra os anúncios com `K_stream` (a DEK já
   está na memória da aba).
 - **Desktop como visualizador** dos chats ao vivo de outro desktop: PODE, com as mesmas regras.
 

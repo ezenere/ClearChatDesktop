@@ -13,6 +13,9 @@
 // Fila do ClearChat: no limite das tools (o mesmo ponto em que os outros provedores a recebem),
 // as mensagens que chegaram durante o turno vão ao stdin; o CLI as toma antes da próxima chamada
 // ao modelo (ou abre um turno seguinte com elas) e só então elas entram no histórico.
+// Compactação no meio do turno: no mesmo limite (todas as tools da resposta com o resultado já no
+// histórico), `cutAtBoundary` pode cortar o turno — o CLI morre antes da próxima chamada ao modelo
+// e o runner compacta e continua com um turno novo (o histórico compactado, importado).
 import { mkdirSync, rmSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { randomUUID } from 'crypto'
@@ -88,6 +91,12 @@ export interface ClaudeTurnDeps {
   onQueuedTaken?: (id: string) => void
   /** Mensagens entregues ao CLI que ele não tomou (erro, cancelamento, recusa): voltam à fila. */
   onQueuedReturned?: (ids: string[]) => void
+  /**
+   * Limite de passo (todas as tools da última resposta com o resultado já no histórico, antes da
+   * próxima chamada ao modelo): true = encerra o turno do CLI aqui (compactação pendente) — o
+   * resultado da tool não volta a ele e o turno devolve 'yielded'. Chamada de forma síncrona.
+   */
+  cutAtBoundary?: () => boolean
 }
 
 /** Mensagem da fila do ClearChat a entregar no meio do turno. */
@@ -102,10 +111,21 @@ export interface EngineQueued {
  */
 const QUEUED_ACK_MS = 1500
 
+/**
+ * Corte no limite de passo: a chamada da ponte segura o resultado até o CLI morrer (a conexão cai)
+ * — ele nunca o vê nem começa outra chamada ao modelo. Teto da espera.
+ */
+const CUT_WAIT_MS = 5000
+
 export type ClaudeTurnResult =
   | { kind: 'final'; text: string; sessionId: string }
   | { kind: 'error'; error: string }
   | { kind: 'aborted'; partial: string }
+  /**
+   * Cortado no limite de passo (`cutAtBoundary`): o histórico do ClearChat está consistente (cada
+   * tool call com o resultado); a sessão nativa (`sessionId`) ficou sem eles e não serve mais.
+   */
+  | { kind: 'yielded'; sessionId: string }
 
 const textOf = (blocks: unknown): string =>
   Array.isArray(blocks)
@@ -157,6 +177,23 @@ class CommitGate {
   }
 }
 
+/** Até a conexão da chamada à ponte cair (o CLI morreu) — no máximo `CUT_WAIT_MS`. */
+function untilGone(sig: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (sig.aborted) return resolve()
+    const timer = setTimeout(resolve, CUT_WAIT_MS)
+    timer.unref?.()
+    sig.addEventListener(
+      'abort',
+      () => {
+        clearTimeout(timer)
+        resolve()
+      },
+      { once: true }
+    )
+  })
+}
+
 export async function runClaudeTurn(
   i: ClaudeTurnInput,
   d: ClaudeTurnDeps
@@ -177,9 +214,18 @@ export async function runClaudeTurn(
 
   let resume = i.resume
   let sessionId: string | null = null
+  let input = last.content
   if (!resume) {
     const id = randomUUID()
     const history = messages.slice(0, -1)
+    // resultados de tool no começo da última mensagem (o pedido de resumo da compactação no meio do
+    // turno, uma mensagem depois de parar com tools em andamento): ficam na sessão importada, logo
+    // depois das chamadas — o stdin leva só o que é do usuário
+    const results = input.filter((b) => b.type === 'tool_result')
+    if (results.length && results.length < input.length) {
+      history.push({ role: 'user', content: results })
+      input = input.filter((b) => b.type !== 'tool_result')
+    }
     if (history.length) {
       const dir = claudeProjectsDir(i.cwd, i.env)
       mkdirSync(dir, { recursive: true })
@@ -203,6 +249,19 @@ export async function runClaudeTurn(
   let lifecycle = false
   /** Entre turnos do CLI (depois de um `result` com mensagem nossa ainda na fila dele). */
   let between = false
+  /** Tool calls NATIVAS da última resposta ainda sem resultado no histórico (o limite espera). */
+  const nativeLeft = new Set<string>()
+  /** Corte no limite de passo: o processo morre e o que ele ainda mandar é ignorado. */
+  const cutCtl = new AbortController()
+  let cut = false
+  /** Limite de passo: corta aqui se o runner pedir (compactação pendente). */
+  const boundary = (): boolean => {
+    if (cut || d.signal.aborted || toolsLeft.size || nativeLeft.size) return false
+    if (!d.cutAtBoundary?.()) return false
+    cut = true
+    cutCtl.abort()
+    return true
+  }
   const open = (): string[] =>
     [...forwarded].filter(([, st]) => st === 'sent' || st === 'queued').map(([id]) => id)
   const take = (id: string): void => {
@@ -268,12 +327,20 @@ export async function runClaudeTurn(
             d.runTool(id, fromClaudeToolName(c.name), JSON.stringify(c.args), signal)
           )
           chain = run.catch(() => undefined)
+          let ok = false
           try {
-            return await run
+            const out = await run
+            ok = true
+            return out
           } finally {
-            // a última tool da resposta terminou: a fila do ClearChat vai junto com o resultado
+            // a última tool da resposta terminou (resultado já no histórico): limite de passo —
+            // corta o turno aqui (compactação pendente: o resultado só volta depois que o CLI
+            // morreu) ou a fila do ClearChat vai junto com o resultado
             toolsLeft.delete(id)
-            if (!toolsLeft.size) await forwardQueue().catch(() => undefined)
+            if (!toolsLeft.size) {
+              if (ok && boundary()) await untilGone(sig)
+              else await forwardQueue().catch(() => undefined)
+            }
           }
         }
       })
@@ -311,9 +378,10 @@ export async function runClaudeTurn(
         env: i.env,
         cwd: i.cwd
       },
-      [stdinUserMessage(last.content)],
+      [stdinUserMessage(input)],
       {
         onStreamEvent: (ev) => {
+          if (cut) return
           if (ev.type === 'message_start') {
             // CLI sem `command_lifecycle`: o que foi entregue entra nesta chamada (ou já entrou)
             if (!lifecycle) for (const id of open()) take(id)
@@ -341,7 +409,10 @@ export async function runClaudeTurn(
             const ids = a.toolCalls.filter(Boolean).map((t) => t.id)
             for (const id of ids) committed.add(id)
             toolsLeft.clear()
-            for (const id of ids) if (!nativeIds.has(id)) toolsLeft.add(id)
+            nativeLeft.clear()
+            for (const id of ids)
+              if (!nativeIds.has(id)) toolsLeft.add(id)
+              else if (!early.has(id)) nativeLeft.add(id)
             gate.commit(ids)
             // resultados de tools nativas que chegaram antes (o Claude Code roda a tool no meio
             // do stream): entram agora, depois da mensagem que as chamou
@@ -351,12 +422,14 @@ export async function runClaudeTurn(
               early.delete(id)
               d.onToolResult?.(id, r.name, r.text, r.isError, r.blocks)
             }
+            // só tools nativas, todas já com resultado: o limite de passo é agora
+            if (ids.length) boundary()
           } else d.onDraft(acc)
         },
         onRateLimit: d.onRateLimit,
         onCommandLifecycle: (id, state) => {
           const st = forwarded.get(id)
-          if (!st) return
+          if (!st || cut) return
           lifecycle = true
           if (state === 'queued') {
             if (st === 'sent') forwarded.set(id, 'queued')
@@ -373,6 +446,7 @@ export async function runClaudeTurn(
           }
         },
         onResult: (res: ClaudeResult) => {
+          if (cut) return 'stop'
           const left = open()
           if (!left.length) return 'close'
           // erro/cancelamento: o que ele não tomou volta à fila do ClearChat (e não roda mais lá)
@@ -384,9 +458,11 @@ export async function runClaudeTurn(
           return 'wait'
         },
         onUserMessage: (msg) => {
+          if (cut) return
           const blocks = Array.isArray(msg.content)
             ? (msg.content as Record<string, unknown>[])
             : []
+          let landed = false
           for (const b of blocks) {
             const id = typeof b.tool_use_id === 'string' ? b.tool_use_id : ''
             const name = builtin.get(id)
@@ -396,14 +472,21 @@ export async function runClaudeTurn(
             const blocks = Array.isArray(b.content)
               ? (b.content as Record<string, unknown>[])
               : undefined
-            if (committed.has(id)) d.onToolResult?.(id, name, text, b.is_error === true, blocks)
-            else early.set(id, { name, text, isError: b.is_error === true, blocks })
+            if (committed.has(id)) {
+              d.onToolResult?.(id, name, text, b.is_error === true, blocks)
+              landed = nativeLeft.delete(id) || landed
+            } else early.set(id, { name, text, isError: b.is_error === true, blocks })
           }
+          // a última tool (nativa) da resposta terminou: limite de passo — o CLI já segue para a
+          // próxima chamada (não dá para segurá-lo), então o corte, se houver, é imediato
+          if (landed) boundary()
         }
       },
-      d.signal,
+      AbortSignal.any([d.signal, cutCtl.signal]),
       stdin
     )
+    // cortado no limite de passo (Parar/⚡ ao mesmo tempo vence: 'aborted')
+    if (cut && !d.signal.aborted) return { kind: 'yielded', sessionId: resume ?? sessionId ?? '' }
     if (r.aborted || d.signal.aborted)
       return { kind: 'aborted', partial: (acc as StreamAccumulator | null)?.content ?? '' }
     if (!r.ok) return { kind: 'error', error: friendlyError(r.error ?? 'erro desconhecido') }

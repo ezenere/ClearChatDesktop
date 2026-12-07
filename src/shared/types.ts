@@ -260,6 +260,11 @@ export interface ChatConfig {
   compactThreshold: number
   /** Compacta automaticamente a sessão principal ao atingir o limite (subsessões: sempre). */
   autoCompact: boolean
+  /**
+   * Protocolo 1.21.0: fração da janela da compactação AUTOMÁTICA (principal com autoCompact e os
+   * subagentes); ausente/null = `compactThreshold` (@shared/context → `autoCompactThreshold`).
+   */
+  autoCompactThreshold?: number | null
   /** Prompt de compactação; null = DEFAULT_COMPACT_PROMPT. */
   compactPrompt: string | null
   /** Limite de caracteres do resultado de cada tool enviado ao modelo (padrão 30000). */
@@ -721,6 +726,11 @@ export interface MessageMeta {
   kind?:
     | 'queued'
     | 'forced'
+    /**
+     * Protocolo 1.21.0 (§4.3.8): marcador da parada manual antes de qualquer texto — role assistant,
+     * `content` = o aviso (@shared/interrupted → INTERRUPT_NOTICE), `interrupted`. Nunca vai à API;
+     * a tela mostra só a marca e o raciocínio.
+     */
     | 'interrupt-notice'
     | 'tool-cancelled'
     | 'error'
@@ -754,6 +764,17 @@ export interface MessageMeta {
   }
   usage?: Usage
   model?: string
+  /**
+   * Nome legível de `model` (protocolo 1.21.0): o `name` da lista de modelos do provedor ou do motor,
+   * como o host a conhecia ao gravar (≤ MODEL_NAME_MAX_CHARS). Só exibição; nunca vai ao modelo.
+   */
+  modelName?: string
+  /**
+   * Nome do provedor que atendeu a chamada (protocolo 1.21.0): o `name` do provedor no momento
+   * (≤ MODEL_NAME_MAX_CHARS). Só exibição — com `model`/`modelName`, o separador "Agora: …" onde o
+   * modelo ou o provedor mudou na sessão (@shared/models → `modelSwitchIds`).
+   */
+  providerName?: string
   durationMs?: number
   /**
    * Resposta do assistente: tempo de raciocínio (ms) — do 1º delta de raciocínio ao 1º delta de
@@ -1115,11 +1136,15 @@ export interface EngineQuotaWindow {
 }
 
 /**
- * Cota da assinatura de um motor (Claude Code / Antigravity) deste computador — só local, nunca
- * sincroniza. Vem do CLI sem gastar cota (get_usage / `agy -p /usage`) e dos avisos dos turnos.
+ * Cota da assinatura de um motor (Claude Code / Antigravity) ou da assinatura ChatGPT deste
+ * computador — só local, nunca sincroniza. Motores: do CLI sem gastar cota (get_usage / `agy -p
+ * /usage`) e dos avisos dos turnos; ChatGPT: só dos turnos (cabeçalhos de rate limit, limite
+ * atingido), por provedor (cada um é um login).
  */
 export interface EngineQuota {
-  kind: 'claude-code' | 'antigravity'
+  kind: 'claude-code' | 'antigravity' | 'chatgpt'
+  /** ChatGPT: o provedor (login) desta cota. */
+  providerId?: string
   windows: EngineQuotaWindow[]
   /** epoch ms da leitura */
   at: number

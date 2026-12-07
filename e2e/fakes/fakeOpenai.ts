@@ -25,11 +25,19 @@ export interface FakeOpenai {
     refreshError?: string
     /** Próximas N chamadas à API respondem 401 mesmo com o token certo. */
     reject401?: number
-    /** Erro HTTP da próxima chamada à API (status + corpo JSON). */
-    apiError?: { status: number; body: Obj }
+    /** Erro HTTP da próxima chamada à API (status + corpo JSON ou texto cru + cabeçalhos). */
+    apiError?: { status: number; body: Obj | string; headers?: Record<string, string> }
     /** O consentimento devolve este client_id (padrão: emite `oaiapp_teste`). */
     issuedClientId?: string
+    /** Cabeçalhos extras das respostas de `POST /v1/responses` (ex.: cota `x-codex-…`). */
+    responseHeaders?: Record<string, string>
+    /** Intervalo (ms) entre os eventos SSE — o stream chega aos pedaços, como o de verdade. */
+    eventDelayMs?: number
+    /** Recusa `reasoning.summary: "detailed"` (400 da rota, `param: reasoning.summary`). */
+    rejectDetailedSummary?: boolean
   }
+  /** Quando cada evento SSE saiu (e `end` no fim do corpo) — prova que o cliente lê aos pedaços. */
+  sent: { type: string; at: number }[]
   /** Access token válido agora. */
   accessToken: () => string
   authorize: (url: string, opts?: { deny?: boolean }) => Promise<void>
@@ -179,8 +187,22 @@ export async function startFakeOpenai(): Promise<FakeOpenai> {
       if (cfg.apiError) {
         const e = cfg.apiError
         delete cfg.apiError
-        return json(e.status, e.body)
+        res.writeHead(e.status, {
+          'content-type': typeof e.body === 'string' ? 'text/plain' : 'application/json',
+          ...(e.headers ?? {})
+        })
+        return res.end(typeof e.body === 'string' ? e.body : JSON.stringify(e.body))
       }
+      const reasoning = log[log.length - 1].body?.reasoning as Obj | undefined
+      if (cfg.rejectDetailedSummary && reasoning?.summary === 'detailed')
+        return json(400, {
+          error: {
+            type: 'invalid_request_error',
+            code: 'subscription_sharing_unsupported_capability',
+            param: 'reasoning.summary',
+            message: "Unsupported value: 'detailed'"
+          }
+        })
       if (url.pathname === '/v1/models')
         return json(200, {
           models: [
@@ -197,8 +219,13 @@ export async function startFakeOpenai(): Promise<FakeOpenai> {
         })
       if (url.pathname === '/v1/responses') {
         const events = fake.responses.shift() ?? textEvents('olá do ChatGPT')
-        res.writeHead(200, { 'content-type': 'text/event-stream' })
-        for (const ev of events) res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`)
+        res.writeHead(200, { 'content-type': 'text/event-stream', ...(cfg.responseHeaders ?? {}) })
+        for (const ev of events) {
+          res.write(`event: ${ev.type}\ndata: ${JSON.stringify(ev)}\n\n`)
+          fake.sent.push({ type: String(ev.type), at: Date.now() })
+          if (cfg.eventDelayMs) await new Promise((r) => setTimeout(r, cfg.eventDelayMs))
+        }
+        fake.sent.push({ type: 'end', at: Date.now() })
         return res.end()
       }
     }
@@ -212,6 +239,7 @@ export async function startFakeOpenai(): Promise<FakeOpenai> {
     log,
     responses: [],
     cfg,
+    sent: [],
     accessToken: () => access,
     authorize: async (u: string, opts: { deny?: boolean } = {}) => {
       const url = new URL(u)

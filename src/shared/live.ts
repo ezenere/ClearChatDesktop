@@ -2,6 +2,7 @@
 // (itens do histórico, junção por `lseq`, anúncio, status) — usadas pelo host e pelo visualizador
 // (src/main/sync/live*.ts) e pelos testes. Sem Electron nem rede.
 import type { LiveChatStatus } from './sync'
+import { MODEL_NAME_MAX_CHARS } from './models'
 
 /** §17.1 */
 export const LIVE_LIMITS = {
@@ -75,7 +76,13 @@ export interface LiveChatInfo {
   chatId: string
   title: string
   persona: { id: string; name: string; icon: string } | null
-  model: { providerId: string | null; providerName: string | null; model: string | null }
+  model: {
+    providerId: string | null
+    providerName: string | null
+    model: string | null
+    /** Nome legível de `model` (desde 1.21.0, §4.3.8), ≤ MODEL_NAME_MAX_CHARS; null = sem nome. */
+    modelName?: string | null
+  }
   status: LiveChatStatus
   pending: { approvals: number; questions: number; retries: number }
   usesLocalTools: boolean
@@ -90,12 +97,17 @@ const clipChars = (s: string, max: number): string => {
   return a.length <= max ? s : a.slice(0, max).join('')
 }
 
+/** `model.modelName` do anúncio (1.21.0): texto cortado em MODEL_NAME_MAX_CHARS; vazio/ausente → null. */
+const liveModelName = (v: unknown): string | null =>
+  typeof v === 'string' && v.trim() ? clipChars(v.trim(), MODEL_NAME_MAX_CHARS) : null
+
 /** Corta os textos do anúncio nos limites (o escritor corta, §23.4). */
 export function clampLiveInfo(i: LiveChatInfo): LiveChatInfo {
   return {
     ...i,
     title: clipChars(i.title, LIVE_LIMITS.titleMaxChars),
     hostCwd: i.hostCwd == null ? null : clipChars(i.hostCwd, LIVE_LIMITS.cwdMaxChars),
+    model: { ...i.model, modelName: liveModelName(i.model.modelName) },
     persona: i.persona
       ? {
           id: clipChars(i.persona.id, 100),
@@ -128,7 +140,8 @@ export function parseLiveInfo(p: unknown, chatId: string): LiveChatInfo | null {
     model: {
       providerId: str(model.providerId),
       providerName: str(model.providerName),
-      model: str(model.model)
+      model: str(model.model),
+      modelName: liveModelName(model.modelName)
     },
     status,
     pending: {

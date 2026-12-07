@@ -6,6 +6,14 @@ import { quotaLevel, type QuotaRingsPlan } from '../../lib/quotaRings'
 
 const LEVEL_CLASS = { ok: 'text-subtle', warn: 'text-warning', danger: 'text-danger' } as const
 
+/**
+ * Tamanho padrão só quando quem usa não passa um `size-*` (o `cn` não funde classes: com as duas, a
+ * que vence é a que vem depois no CSS, não a de quem usa). Na barra do composer os anéis têm 20 px
+ * (`size-5`, 2026-12-07 — do tamanho dos itens ao lado); o traço escala junto (viewBox).
+ */
+const sized = (className: string | undefined, fallback: string): string =>
+  cn(/(^|\s)size-/.test(className ?? '') ? null : fallback, className)
+
 function Arc({
   r,
   frac,
@@ -57,7 +65,11 @@ export function Ring({
   className?: string
 }): React.JSX.Element {
   return (
-    <svg aria-hidden viewBox="0 0 14 14" className={cn('size-3.5 shrink-0 -rotate-90', className)}>
+    <svg
+      aria-hidden
+      viewBox="0 0 14 14"
+      className={cn('shrink-0 -rotate-90', sized(className, 'size-3.5'))}
+    >
       <Arc r={5.5} frac={pct} width={2} center={7} />
     </svg>
   )
@@ -83,7 +95,7 @@ export function QuotaRings({
       aria-hidden
       viewBox="0 0 16 16"
       data-testid="quota-rings"
-      className={cn('size-4 shrink-0 -rotate-90', className)}
+      className={cn('shrink-0 -rotate-90', sized(className, 'size-4'))}
     >
       <g className={LEVEL_CLASS[quotaLevel(outer)]}>
         <Arc r={6.6} frac={outer / 100} width={1.8} center={8} />

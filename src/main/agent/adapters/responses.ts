@@ -10,7 +10,22 @@
 //   - raciocínio: `include: ["reasoning.encrypted_content"]` — com store:false o raciocínio de um
 //     passo com tools só continua no passo seguinte se o item cifrado voltar no `input`. Fica em
 //     memória (por chamada de tool e modelo; não sincroniza nem vai para o banco).
-import { CHATGPT_NAMESPACE, chatgptErrorText } from '@shared/chatgpt'
+// 2026-12-07 (uso real: o raciocínio do gpt-6.x vinha só com os títulos; um limite do plano virou
+// "erro desconhecido"): pede o resumo `detailed` (o mais completo; se a rota recusar para um modelo,
+// `auto` daí em diante — `summaryRejected`), o texto e o raciocínio são montados por pedaço (item +
+// índice) e conferidos com os eventos `.done`/`output_item.done` (delta faltando não some), o item
+// de raciocínio abre/fecha o relógio do "Pensando…" mesmo sem resumo, e os erros vêm de qualquer
+// formato (`chatgptErrorInfo`) como `ChatgptStreamError` (status numérico: nunca vira "falha de
+// conexão"). `codex.rate_limits` → cota (`takeResponsesQuota`).
+import {
+  CHATGPT_NAMESPACE,
+  chatgptErrorInfo,
+  chatgptErrorMessage,
+  chatgptLimitKind,
+  chatgptQuotaFromEvent,
+  type ChatgptErrorInfo
+} from '@shared/chatgpt'
+import type { EngineQuotaWindow } from '@shared/types'
 import type { StreamAccumulator } from '../llm'
 import type { BuiltRequest } from '../request'
 
@@ -35,9 +50,99 @@ function rememberReasoning(callId: string, model: string, items: Obj[]): void {
   }
 }
 
-/** Testes: esquece o raciocínio guardado. */
+/** Testes: esquece o raciocínio guardado (e os modelos que recusaram o resumo `detailed`). */
 export function clearResponsesReasoning(): void {
   reasoningByCall.clear()
+  summaryAuto.clear()
+}
+
+// ---------------- resumo do raciocínio ----------------
+
+/**
+ * Resumo pedido: `detailed`, o mais completo (com `auto` o gpt-6.x mandava só os títulos —
+ * a referência diz que `auto` "equivale a detailed para a maioria", não para todos). O Codex CLI
+ * manda o `model_reasoning_summary` configurado (auto|concise|detailed) quando o modelo aceita o
+ * parâmetro. Modelo que recusou `detailed` (HTTP 400 citando o resumo) → `auto` daí em diante
+ * (memória do processo).
+ */
+const summaryAuto = new Set<string>()
+export const reasoningSummaryFor = (model: string): 'detailed' | 'auto' =>
+  summaryAuto.has(model) ? 'auto' : 'detailed'
+
+/** HTTP 400 recusando o resumo do raciocínio (param `reasoning.summary` ou o texto fala dele)? */
+export function summaryRejected(status: number, body: string): boolean {
+  if (status !== 400) return false
+  let info: ChatgptErrorInfo
+  try {
+    info = chatgptErrorInfo(JSON.parse(body))
+  } catch {
+    info = chatgptErrorInfo(body)
+  }
+  return /summary/i.test(`${info.param ?? ''} ${info.message ?? ''}`)
+}
+
+/**
+ * Corpo com `reasoning.summary: "detailed"` recusado → o mesmo com `auto` (e o modelo lembra). null =
+ * o corpo não pedia `detailed` (nada a refazer).
+ */
+export function withAutoSummary(body: Obj): Obj | null {
+  const r = isObj(body.reasoning) ? body.reasoning : null
+  if (!r || r.summary !== 'detailed') return null
+  if (typeof body.model === 'string') summaryAuto.add(body.model)
+  return { ...body, reasoning: { ...r, summary: 'auto' } }
+}
+
+// ---------------- erros ----------------
+
+/**
+ * Erro da rota do plano no stream (`error`/`response.failed`). `status` numérico (429 no limite,
+ * 500 nos outros) — `isConnectionFailure` nunca o trata como falha de rede (sem card de "tentar de
+ * novo", sem repetição automática).
+ */
+export class ChatgptStreamError extends Error {
+  status: number
+  info: ChatgptErrorInfo
+  limit: 'usage' | 'rate' | null
+  /** O evento cru (sem o histórico/instruções), para o log de depuração. */
+  raw: string
+  constructor(message: string, info: ChatgptErrorInfo, raw: string) {
+    super(message)
+    this.info = info
+    this.limit = chatgptLimitKind(info)
+    this.status = this.limit ? 429 : 500
+    this.raw = raw
+  }
+}
+
+/** O que do evento de erro vale mostrar/registrar: sem `type`/`sequence_number` nem o pedido ecoado. */
+function errorPayload(ev: Obj): string {
+  if (ev.type === 'response.failed') {
+    const r = isObj(ev.response) ? ev.response : {}
+    const keep: Obj = {}
+    for (const k of ['id', 'status', 'error', 'incomplete_details', 'status_details'])
+      if (r[k] != null) keep[k] = r[k]
+    return Object.keys(keep).length ? JSON.stringify(keep) : ''
+  }
+  const rest: Obj = {}
+  for (const [k, v] of Object.entries(ev)) if (k !== 'type' && k !== 'sequence_number') rest[k] = v
+  return Object.keys(rest).length ? JSON.stringify(rest) : ''
+}
+
+function streamError(ev: Obj): ChatgptStreamError {
+  const info = chatgptErrorInfo(ev)
+  const raw = errorPayload(ev)
+  // `response.failed` só com id/status ("failed"): não é texto útil para o chat (vai para o log)
+  const r = isObj(ev.response) ? ev.response : {}
+  const bare =
+    ev.type === 'response.failed' &&
+    r.error == null &&
+    r.incomplete_details == null &&
+    r.status_details == null
+  return new ChatgptStreamError(
+    chatgptErrorMessage(info, { event: String(ev.type), ...(bare ? {} : { raw }) }),
+    info,
+    `${String(ev.type)} ${raw}`.trim()
+  )
 }
 
 // ---------------- corpo ----------------
@@ -208,7 +313,7 @@ export function toResponsesBody(
         ? chat.reasoning.effort
         : undefined
   if (effort || opts.reasoning) {
-    body.reasoning = { ...(effort ? { effort } : {}), summary: 'auto' }
+    body.reasoning = { ...(effort ? { effort } : {}), summary: reasoningSummaryFor(model) }
     body.include = ['reasoning.encrypted_content']
   }
   body.store = false
@@ -223,17 +328,90 @@ export function toResponsesBody(
 
 // ---------------- stream ----------------
 
+/**
+ * Pedaços de texto do stream (por item + índice), na ordem em que apareceram; o acumulado
+ * (`acc.content`/`acc.reasoning`) é a junção — "\n\n" entre itens diferentes (no raciocínio, entre
+ * todos os pedaços), nada entre partes do mesmo item. O delta no último pedaço só concatena; um
+ * `.done` com o texto completo diferente do que chegou por delta substitui o pedaço e remonta.
+ */
+interface Parts {
+  order: string[]
+  text: Map<string, string>
+  item: Map<string, string>
+  /** Item do último pedaço com texto (o separador do próximo). */
+  lastItem?: string
+}
+const newParts = (): Parts => ({ order: [], text: new Map(), item: new Map() })
+
+function joinParts(p: Parts, always: boolean): string {
+  let out = ''
+  p.lastItem = undefined
+  for (const k of p.order) {
+    const t = p.text.get(k) ?? ''
+    if (!t) continue
+    const it = p.item.get(k) ?? ''
+    if (out && (always || it !== p.lastItem)) out += '\n\n'
+    out += t
+    p.lastItem = it
+  }
+  return out
+}
+
+/** Delta (`append`) ou texto completo (`set`) no pedaço `key`; devolve o acumulado novo. */
+function putPart(
+  p: Parts,
+  cur: string,
+  key: string,
+  item: string,
+  text: string,
+  mode: 'append' | 'set',
+  always: boolean
+): string {
+  if (!p.text.has(key)) {
+    p.order.push(key)
+    p.text.set(key, '')
+    p.item.set(key, item)
+  }
+  const prev = p.text.get(key) ?? ''
+  const next = mode === 'append' ? prev + text : text
+  if (next === prev) return cur
+  p.text.set(key, next)
+  if (p.order[p.order.length - 1] === key && next.startsWith(prev)) {
+    const sep = !prev && cur && (always || p.lastItem !== item) ? '\n\n' : ''
+    p.lastItem = item
+    return cur + sep + next.slice(prev.length)
+  }
+  return joinParts(p, always)
+}
+
 interface StreamState {
   /** id do item function_call → índice em acc.toolCalls. */
   calls: Map<string, number>
   reasoning: Obj[]
   ended: boolean
+  content: Parts
+  thoughts: Parts
+  /** Pedaço do resumo em andamento (eventos sem item_id/summary_index). */
+  curSummary?: string
+  anon: number
+  /** Janelas de cota que chegaram no stream (`codex.rate_limits`), ainda não entregues. */
+  quota?: EngineQuotaWindow[]
+  /** Sinais para o log de depuração (ex.: retenção da saída por segurança), ainda não entregues. */
+  signals: string[]
 }
 const states = new WeakMap<StreamAccumulator, StreamState>()
 const stateOf = (acc: StreamAccumulator): StreamState => {
   let s = states.get(acc)
   if (!s) {
-    s = { calls: new Map(), reasoning: [], ended: false }
+    s = {
+      calls: new Map(),
+      reasoning: [],
+      ended: false,
+      content: newParts(),
+      thoughts: newParts(),
+      anon: 0,
+      signals: []
+    }
     states.set(acc, s)
   }
   return s
@@ -241,6 +419,92 @@ const stateOf = (acc: StreamAccumulator): StreamState => {
 
 /** O stream chegou ao fim (`response.completed`/`response.incomplete`)? */
 export const responsesEnded = (acc: StreamAccumulator): boolean => stateOf(acc).ended
+
+/** Janelas de cota vindas no stream desde a última chamada (e esquece). */
+export function takeResponsesQuota(acc: StreamAccumulator): EngineQuotaWindow[] | undefined {
+  const s = stateOf(acc)
+  const q = s.quota
+  s.quota = undefined
+  return q
+}
+
+/** Sinais do stream para o log de depuração desde a última chamada (e esquece). */
+export function takeResponsesSignals(acc: StreamAccumulator): string[] {
+  const s = stateOf(acc)
+  return s.signals.splice(0)
+}
+
+const idOf = (v: unknown): string =>
+  typeof v === 'string' || typeof v === 'number' ? String(v) : ''
+
+function addContent(
+  acc: StreamAccumulator,
+  s: StreamState,
+  ev: Obj,
+  text: unknown,
+  mode: 'append' | 'set',
+  kind = 'msg'
+): void {
+  if (typeof text !== 'string' || (mode === 'set' && !text)) return
+  const item = idOf(ev.item_id)
+  const key = `${kind}:${item}:${idOf(ev.content_index) || '0'}`
+  acc.content = putPart(s.content, acc.content, key, item, text, mode, false)
+}
+
+function summaryKey(s: StreamState, ev: Obj, fresh: boolean): string {
+  const item = idOf(ev.item_id)
+  const idx = idOf(ev.summary_index)
+  if (item && idx) s.curSummary = `sum:${item}:${idx}`
+  else if (fresh || !s.curSummary) s.curSummary = `sum::anon${s.anon++}`
+  return s.curSummary
+}
+
+function addSummary(
+  acc: StreamAccumulator,
+  s: StreamState,
+  ev: Obj,
+  text: unknown,
+  mode: 'append' | 'set'
+): void {
+  if (typeof text !== 'string' || (mode === 'set' && !text)) return
+  const key = summaryKey(s, ev, false)
+  s.curSummary = key
+  acc.reasoning = putPart(s.thoughts, acc.reasoning, key, idOf(ev.item_id), text, mode, true)
+}
+
+function addRawReasoning(
+  acc: StreamAccumulator,
+  s: StreamState,
+  ev: Obj,
+  text: unknown,
+  mode: 'append' | 'set'
+): void {
+  if (typeof text !== 'string' || (mode === 'set' && !text)) return
+  const item = idOf(ev.item_id)
+  const key = `raw:${item}:${idOf(ev.content_index) || '0'}`
+  acc.reasoning = putPart(s.thoughts, acc.reasoning, key, item, text, mode, true)
+}
+
+/** Texto das partes de um item terminado (`output_item.done`) que o delta pode não ter trazido. */
+function settleItem(acc: StreamAccumulator, s: StreamState, item: Obj): void {
+  const id = idOf(item.id)
+  const parts = (v: unknown): Obj[] => (Array.isArray(v) ? v.filter(isObj) : [])
+  if (item.type === 'message')
+    parts(item.content).forEach((c, i) => {
+      if (c.type === 'output_text')
+        addContent(acc, s, { item_id: id, content_index: i }, c.text, 'set')
+      else if (c.type === 'refusal')
+        addContent(acc, s, { item_id: id, content_index: i }, c.refusal, 'set', 'ref')
+    })
+  else if (item.type === 'reasoning') {
+    parts(item.summary).forEach((c, i) =>
+      addSummary(acc, s, { item_id: id, summary_index: i }, c.text, 'set')
+    )
+    parts(item.content).forEach((c, i) =>
+      addRawReasoning(acc, s, { item_id: id, content_index: i }, c.text, 'set')
+    )
+  }
+}
 
 /** Nome como o app conhece: sem o namespace, se vier junto. */
 const bareName = (n: unknown): string => {
@@ -275,9 +539,19 @@ function finish(acc: StreamAccumulator, s: StreamState, response: unknown): void
   s.ended = true
 }
 
-/** Aplica um evento SSE da Responses ao acumulador. Erros do stream viram exceção legível. */
+/** Aplica um evento SSE da Responses ao acumulador. Erros do stream viram `ChatgptStreamError`. */
 export function applyResponsesEvent(acc: StreamAccumulator, ev: Obj): void {
   const s = stateOf(acc)
+  // retenção da saída por segurança (o Codex mostra um aviso): só registra para o diagnóstico
+  if (
+    ev.safety_buffering != null ||
+    (ev.type === 'response.metadata' &&
+      isObj(ev.metadata) &&
+      ev.metadata.type === 'safety_buffering')
+  )
+    s.signals.push(
+      `safety_buffering ${JSON.stringify(ev.safety_buffering ?? ev.metadata).slice(0, 300)}`
+    )
   switch (ev.type) {
     case 'response.created':
     case 'response.in_progress': {
@@ -285,8 +559,15 @@ export function applyResponsesEvent(acc: StreamAccumulator, ev: Obj): void {
       if (typeof r.model === 'string') acc.model = r.model
       return
     }
+    case 'codex.rate_limits': {
+      const w = chatgptQuotaFromEvent(ev)
+      if (w.length) s.quota = w
+      return
+    }
     case 'response.output_item.added': {
       const item = isObj(ev.item) ? ev.item : {}
+      // o modelo começou a raciocinar: o relógio do "Pensando…" anda mesmo sem resumo
+      if (item.type === 'reasoning' && acc.thinking !== 'closed') acc.thinking = 'open'
       if (item.type === 'function_call') {
         // uma chamada começou: as anteriores fecharam
         for (const t of acc.toolCalls) if (t?.name) t.complete = true
@@ -323,20 +604,64 @@ export function applyResponsesEvent(acc: StreamAccumulator, ev: Obj): void {
           if (typeof item.arguments === 'string') t.arguments = item.arguments
           if (typeof item.call_id === 'string' && item.call_id) t.id = item.call_id
           t.complete = true
+        } else if (typeof item.name === 'string' && item.name) {
+          // a chamada chegou só pronta (sem `output_item.added`): não se perde
+          for (const t of acc.toolCalls) if (t?.name) t.complete = true
+          acc.toolCalls.push({
+            id: String(item.call_id ?? ''),
+            name: bareName(item.name),
+            arguments: typeof item.arguments === 'string' ? item.arguments : '',
+            complete: true
+          })
+          s.calls.set(
+            String(item.id ?? item.call_id ?? acc.toolCalls.length),
+            acc.toolCalls.length - 1
+          )
         }
-      } else if (item.type === 'reasoning' && typeof item.encrypted_content === 'string')
-        s.reasoning.push(item)
+      } else if (item.type === 'reasoning') {
+        if (typeof item.encrypted_content === 'string') s.reasoning.push(item)
+        if (acc.thinking === 'open') acc.thinking = 'closed'
+        settleItem(acc, s, item)
+      } else if (item.type === 'message') settleItem(acc, s, item)
       return
     }
     case 'response.output_text.delta':
-      if (typeof ev.delta === 'string') acc.content += ev.delta
+      addContent(acc, s, ev, ev.delta, 'append')
       return
-    case 'response.reasoning_summary_part.added':
-      if (acc.reasoning && !acc.reasoning.endsWith('\n\n')) acc.reasoning += '\n\n'
+    case 'response.output_text.done':
+      addContent(acc, s, ev, ev.text, 'set')
       return
+    case 'response.content_part.done': {
+      const part = isObj(ev.part) ? ev.part : {}
+      if (part.type === 'output_text') addContent(acc, s, ev, part.text, 'set')
+      return
+    }
+    case 'response.refusal.delta':
+      addContent(acc, s, ev, ev.delta, 'append', 'ref')
+      return
+    case 'response.refusal.done':
+      addContent(acc, s, ev, ev.refusal, 'set', 'ref')
+      return
+    case 'response.reasoning_summary_part.added': {
+      // pedaço novo do resumo (registrado vazio: o separador entra com o 1º texto)
+      const key = summaryKey(s, ev, true)
+      acc.reasoning = putPart(s.thoughts, acc.reasoning, key, idOf(ev.item_id), '', 'append', true)
+      return
+    }
     case 'response.reasoning_summary_text.delta':
+      addSummary(acc, s, ev, ev.delta, 'append')
+      return
+    case 'response.reasoning_summary_text.done':
+      addSummary(acc, s, ev, ev.text, 'set')
+      return
+    case 'response.reasoning_summary_part.done':
+      addSummary(acc, s, ev, isObj(ev.part) ? ev.part.text : undefined, 'set')
+      return
     case 'response.reasoning_text.delta':
-      if (typeof ev.delta === 'string') acc.reasoning += ev.delta
+      addRawReasoning(acc, s, ev, ev.delta, 'append')
+      return
+    case 'response.reasoning_text.done':
+      addRawReasoning(acc, s, ev, ev.text, 'set')
       return
     case 'response.completed':
       finish(acc, s, ev.response)
@@ -349,50 +674,47 @@ export function applyResponsesEvent(acc: StreamAccumulator, ev: Obj): void {
       acc.finishReason = reason === 'max_output_tokens' ? 'length' : String(reason ?? 'length')
       return
     }
-    case 'response.failed': {
-      const r = isObj(ev.response) ? ev.response : {}
-      const e = isObj(r.error) ? r.error : {}
-      throw new Error(
-        chatgptErrorText(
-          typeof e.code === 'string' ? e.code : undefined,
-          typeof e.message === 'string' ? e.message : undefined,
-          typeof e.param === 'string' ? e.param : undefined
-        )
-      )
-    }
+    case 'response.failed':
     case 'error':
-      throw new Error(
-        chatgptErrorText(
-          typeof ev.code === 'string' ? ev.code : undefined,
-          typeof ev.message === 'string' ? ev.message : undefined,
-          typeof ev.param === 'string' ? ev.param : undefined
-        )
-      )
+      throw streamError(ev)
   }
 }
 
-/** Corpo de erro HTTP da rota do plano → texto (código conhecido) ou null (o genérico serve). */
-export function responsesHttpError(status: number, body: string): string | null {
+/** `Retry-After` (segundos ou data HTTP) → epoch ms. */
+function retryAfterAt(v: string | null | undefined, now: number): number | undefined {
+  if (!v?.trim()) return undefined
+  const s = Number(v)
+  if (Number.isFinite(s) && s >= 0) return now + s * 1000
+  const t = Date.parse(v)
+  return Number.isFinite(t) ? t : undefined
+}
+
+/**
+ * Erro HTTP da rota do plano → texto pt-BR + o que foi lido (limite, quando volta). Qualquer corpo:
+ * JSON com `error`/`detail` (o Codex lê também `detail.code`) ou texto cru (encurtado no texto).
+ */
+export function responsesHttpError(
+  status: number,
+  body: string,
+  retryAfter?: string | null,
+  now = Date.now()
+): { text: string; info: ChatgptErrorInfo; limit: 'usage' | 'rate' | null } {
+  let parsed: unknown = body
   try {
-    const j = JSON.parse(body) as { error?: Obj; detail?: unknown }
-    const e = isObj(j.error) ? j.error : null
-    if (e && typeof e.code === 'string')
-      return chatgptErrorText(
-        e.code,
-        typeof e.message === 'string' ? e.message : undefined,
-        typeof e.param === 'string' ? e.param : undefined
-      )
-    if (typeof j.detail === 'string') {
-      if (status === 401)
-        return `O ChatGPT não aceitou o login (${j.detail}). Confira a conta em Configurações → Provedores.`
-      if (status === 403) return `O ChatGPT bloqueou o pedido (${j.detail}).`
-      if (status === 503)
-        return `ChatGPT indisponível agora (${j.detail}) — tente de novo em instantes.`
-    }
+    parsed = JSON.parse(body)
   } catch {
-    /* não é JSON */
+    /* texto cru */
   }
-  return null
+  const info = chatgptErrorInfo(parsed, now)
+  if (info.resetsAt == null) {
+    const at = retryAfterAt(retryAfter, now)
+    if (at != null) info.resetsAt = at
+  }
+  return {
+    text: chatgptErrorMessage(info, { status, raw: body, now }),
+    info,
+    limit: chatgptLimitKind(info, status)
+  }
 }
 
 /**

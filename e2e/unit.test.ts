@@ -1570,6 +1570,7 @@ test('persona: snapshot copia os campos de chat, sem cwd por padrão (opcional),
     contextWindow: 64000,
     compactThreshold: 0.8,
     autoCompact: true,
+    autoCompactThreshold: 0.95,
     compactPrompt: 'RESUMA',
     maxToolOutputChars: 12000,
     confineToRoot: false,
@@ -2373,6 +2374,16 @@ test('painel: resumos das seções recolhíveis mostram o que difere do padrão'
   assert.equal(
     cfgSummary.compactionSummary({ ...base, autoCompact: true, compactThreshold: 0.7 }).text,
     '2 alterados · sugere em 70% · automática'
+  )
+  // limite próprio da automática (1.21.0)
+  assert.equal(
+    cfgSummary.compactionSummary({
+      ...base,
+      autoCompact: true,
+      compactThreshold: 0.85,
+      autoCompactThreshold: 0.95
+    }).text,
+    '2 alterados · sugere em 85% · automática em 95%'
   )
   assert.deepEqual(cfgSummary.rootSummary(base, true, 'proj'), { text: 'proj', changed: false })
   assert.equal(

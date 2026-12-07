@@ -71,6 +71,8 @@ import {
   copyName,
   sanitizePresetConfig
 } from '@shared/presets'
+import { modelNameFor, providerNameFor, sessionProviderId } from '@shared/models'
+import { modelNameNow } from './providers'
 import { seedPersonas } from './seedPersonas'
 import { SEED_DATA } from './seedPersonas.data'
 
@@ -321,6 +323,18 @@ export const sessionsRepo = {
     getDb().prepare('UPDATE sessions SET model = ? WHERE id = ?').run(model, id)
     return sessionsRepo.get(id)
   },
+  /**
+   * Provedor + modelo de uma subsessão (o subagente troca de modelo pela pílula do composer). Só
+   * escreve se mudou (o trigger do sync marca a sessão a cada UPDATE).
+   */
+  setModelRef(id: string, providerId: string, model: string): Session | null {
+    getDb()
+      .prepare(
+        'UPDATE sessions SET model = ?, provider_id = ? WHERE id = ? AND (model IS NOT ? OR provider_id IS NOT ?)'
+      )
+      .run(model, providerId, id, model, providerId)
+    return sessionsRepo.get(id)
+  },
   /** Na inicialização: sessões que ficaram rodando → 'interrupted'. Retorna os ids afetados. */
   markStaleInterrupted(): string[] {
     const rows = getDb()
@@ -415,6 +429,50 @@ function nextSeq(sessionId: string): number {
   return r.m + 1
 }
 
+/**
+ * `meta.modelName` (protocolo 1.21.0, §4.3.8) de uma mensagem gravada por ESTE dispositivo — todas as
+ * escritas locais com `meta.model` passam aqui (as do sync não: chegam como estão). Nome já informado
+ * (o runner, que sabe o provedor e o modelo pedidos no turno) → fica (limpo e cortado); regravação com
+ * o mesmo `model` → preserva o nome de antes; `model` mudou → recalcula. Sem nome: o da lista em cache
+ * do provedor da sessão, sem rede (lista fria → sem o nome; a busca vai em segundo plano).
+ * `meta.providerName` (o provedor que atendeu) segue a mesma regra: o informado (o runner sabe qual
+ * atendeu — o da chamada de voz, se ela trocou), senão o preservado, senão o nome do provedor da
+ * sessão agora; limpo e cortado (`providerNameFor`).
+ */
+function withModelName(sessionId: string, meta: MessageMeta, prev?: MessageMeta): MessageMeta {
+  const model = meta.model
+  if (!model) return meta
+  const { modelName: given, providerName: givenProvider, ...rest } = meta
+  const same = !!prev && prev.model === model
+  let sessionProvider: Provider | null | undefined
+  const provider = (): Provider | null => {
+    if (sessionProvider === undefined) {
+      const s = sessionsRepo.get(sessionId)
+      const chat = s ? chatsRepo.get(s.chatId) : null
+      const pid = s && chat ? sessionProviderId(chat.config, s) : ''
+      sessionProvider = pid ? providersRepo.get(pid) : null
+    }
+    return sessionProvider
+  }
+  let name: string | undefined
+  if (same) name = given !== undefined ? given : prev!.modelName
+  // novo, ou `model` mudou: o nome que veio junto só vale se não for o que já estava gravado
+  else if (given !== undefined && (!prev || given !== prev.modelName)) name = given
+  else name = modelNameNow(provider(), model)
+  let pname: string | undefined
+  if (same) pname = givenProvider !== undefined ? givenProvider : prev!.providerName
+  else if (givenProvider !== undefined && (!prev || givenProvider !== prev.providerName))
+    pname = givenProvider
+  else pname = provider()?.name
+  name = modelNameFor(model, name)
+  pname = providerNameFor(pname)
+  return {
+    ...rest,
+    ...(name ? { modelName: name } : {}),
+    ...(pname ? { providerName: pname } : {})
+  }
+}
+
 export interface MessageRemoval {
   message: StoredMessage
   /** Filhos que passaram a apontar para o pai da apagada (já com o parentId novo). */
@@ -452,6 +510,7 @@ export const messagesRepo = {
     parentId?: string | null
   ): StoredMessage {
     const db = getDb()
+    meta = withModelName(sessionId, meta)
     const tx = db.transaction((): StoredMessage => {
       const tree = buildTree(treeNodes(sessionId))
       const sel = readSel(sessionId)
@@ -492,6 +551,7 @@ export const messagesRepo = {
     meta: MessageMeta = {}
   ): StoredMessage {
     const db = getDb()
+    meta = withModelName(sessionId, meta)
     const tx = db.transaction((): StoredMessage => {
       const nodes = treeNodes(sessionId)
       if (parentId !== null && !nodes.some((n) => n.id === parentId))
@@ -546,6 +606,7 @@ export const messagesRepo = {
     meta: MessageMeta = {}
   ): { message: StoredMessage; shifted: StoredMessage[]; selChanged: boolean } {
     const db = getDb()
+    meta = withModelName(sessionId, meta)
     const tx = db.transaction(() => {
       const tree = buildTree(treeNodes(sessionId))
       const sel = readSel(sessionId)
@@ -591,7 +652,7 @@ export const messagesRepo = {
   update(id: string, message: ApiMessage, meta?: MessageMeta): StoredMessage {
     const cur = messagesRepo.get(id)
     if (!cur) throw new Error(`Mensagem não encontrada: ${id}`)
-    const nextMeta = meta ?? cur.meta
+    const nextMeta = meta ? withModelName(cur.sessionId, meta, cur.meta) : cur.meta
     const db = getDb()
     db.transaction(() => {
       db.prepare('UPDATE messages SET message_json = ?, meta_json = ? WHERE id = ?').run(

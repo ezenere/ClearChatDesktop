@@ -32,6 +32,9 @@ import { setAttachmentsDir } from '../src/main/attachments'
 import { clampLiveInfo, liveItemWins, liveStatusLabel, parseLiveInfo } from '../src/shared/live'
 import type { AgentEvent } from '../src/shared/types'
 import { startFakeSyncServer, type FakeSyncServer } from './fakes/syncServer.ts'
+import { listModels } from '../src/main/providers'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 const VEC = resolve(import.meta.dirname, '..', 'docs', 'test-vectors')
 const vec = (f: string): any => JSON.parse(readFileSync(join(VEC, f), 'utf8'))
@@ -88,6 +91,7 @@ test('live.json: AAD live-announce, envelopes byte a byte e casos que DEVEM falh
   const parsed = parseLiveInfo(info, info.chatId)
   assert.equal(parsed?.title, 'Plano da viagem')
   assert.equal(parsed?.status, 'waiting')
+  assert.equal(parsed?.model.modelName, null, 'anúncio de antes de 1.21.0: sem o nome do modelo')
   assert.equal(parseLiveInfo(info, randomUUID()), null, 'chatId de dentro ≠ de fora → ignorado')
 })
 
@@ -117,6 +121,27 @@ test('@shared/live: maior lseq vence, textos cortados, rótulos de status', () =
   })
   assert.equal(long.title.length, 120)
   assert.equal(long.hostCwd?.length, 300)
+  assert.equal(long.model.modelName, null, 'sem nome → null')
+  // 1.21.0: model.modelName cortado em MODEL_NAME_MAX_CHARS (por caractere); vazio → null
+  const named = (modelName: unknown): any =>
+    clampLiveInfo({ ...long, model: { ...long.model, modelName: modelName as any } }).model
+  assert.equal(named('n'.repeat(100)).modelName, 'n'.repeat(64))
+  assert.equal(named('🙂'.repeat(70)).modelName, '🙂'.repeat(64))
+  assert.equal(named('  ').modelName, null)
+  assert.equal(named('Claude Sonnet 5.5').modelName, 'Claude Sonnet 5.5')
+  // leitura: campo novo lido e cortado; ausente / tipo errado → null; o resto do model intacto
+  const wire = (model: unknown): any =>
+    parseLiveInfo({ sv: 1, chatId: 'c', title: 't', model }, 'c')!.model
+  assert.deepEqual(wire({ providerId: 'p', providerName: 'P', model: 'm', modelName: 'Nome' }), {
+    providerId: 'p',
+    providerName: 'P',
+    model: 'm',
+    modelName: 'Nome'
+  })
+  assert.equal(wire({ model: 'm', modelName: 'x'.repeat(80) }).modelName, 'x'.repeat(64))
+  assert.equal(wire({ model: 'm' }).modelName, null)
+  assert.equal(wire({ model: 'm', modelName: 42 }).modelName, null)
+  assert.equal(wire({ model: 'm', modelName: '' }).modelName, null)
   assert.equal(liveStatusLabel('running', 'online'), 'rodando')
   assert.equal(liveStatusLabel('waiting', 'online'), 'aguardando você')
   assert.equal(liveStatusLabel('idle', 'online'), 'ocioso')
@@ -325,6 +350,47 @@ async function account(server: FakeSyncServer = srv): Promise<{ email: string; u
 const serverHas = (server: FakeSyncServer, userId: string, chatId: string): boolean =>
   server.records(userId).some((r) => r.id === chatId || r.scope === chatId) ||
   !!server.chatState(userId, chatId)
+
+test('anúncio (1.21.0): model.modelName pela lista em cache do provedor do chat; sem a lista → null', async () => {
+  // a lista do provedor no cache de providers.ts (como depois de um turno ou do seletor de modelos)
+  const models = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.end(JSON.stringify({ data: [{ id: 'fake/m', name: 'Fake M' }] }))
+  })
+  await new Promise<void>((r) => models.listen(0, '127.0.0.1', r))
+  try {
+    const baseUrl = `http://127.0.0.1:${(models.address() as AddressInfo).port}/v1`
+    const H = device('Host dos nomes')
+    const pid = `prov-${randomUUID()}`
+    H.conn
+      .prepare(
+        "INSERT INTO providers (id, name, base_url, api_key, headers_json, created_at, kind) VALUES (?, 'Falso', ?, '', '{}', 1, 'openai')"
+      )
+      .run(pid, baseUrl)
+    const { chatId } = addChat(H.conn, 'Com nome')
+    H.conn
+      .prepare('UPDATE chats SET config_json = ? WHERE id = ?')
+      .run(JSON.stringify({ model: 'fake/m', providerId: pid, cwd: '/tmp/host-root' }), chatId)
+    assert.deepEqual(H.eng.live.buildInfo(chatId)?.model, {
+      providerId: pid,
+      providerName: 'Falso',
+      model: 'fake/m',
+      modelName: null
+    })
+    await listModels({
+      id: pid,
+      name: 'Falso',
+      kind: 'openai',
+      baseUrl,
+      apiKey: '',
+      headers: {},
+      createdAt: 1
+    })
+    assert.equal(H.eng.live.buildInfo(chatId)?.model.modelName, 'Fake M')
+  } finally {
+    models.close()
+  }
+})
 
 test('fluxo ao vivo: anúncio, lista decifrada, histórico, rec, send com anexo, saída do host', async () => {
   const { email, userId } = await account()

@@ -49,6 +49,7 @@ const FIELD_LABELS: Record<string, string> = {
   contextWindow: 'contexto',
   compactThreshold: 'contexto',
   autoCompact: 'contexto',
+  autoCompactThreshold: 'contexto',
   compactPrompt: 'contexto',
   maxToolOutputChars: 'limites',
   confineToRoot: 'raiz',

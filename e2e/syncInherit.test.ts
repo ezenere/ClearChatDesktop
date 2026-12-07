@@ -280,6 +280,38 @@ test('persona editada em A muda o chat herdado em B sem nenhuma escrita do chat;
   assert.equal(effective(B.conn, chatId).model, 'outro/model', 'Novos chats → persona → chat')
 })
 
+test('"Compactar automaticamente em" (autoCompactThreshold, 1.21.0): persona e chat sincronizam; o chat herda e o próprio sobrevive', async () => {
+  const { A, B } = await pair()
+  const chatId = addInheritingChat(A.conn, 'P')
+  await synced(A, B)
+  // ausente = o limite da sugestão (o comportamento de antes)
+  assert.equal(effective(B.conn, chatId).autoCompactThreshold, undefined)
+  // a persona ganha o limite próprio da automática: vai ao servidor e o chat herdado em B o lê
+  setPreset(A.conn, 'P', {
+    systemPrompt: 'v1',
+    autoCompact: true,
+    compactThreshold: 0.85,
+    autoCompactThreshold: 0.95
+  })
+  await synced(A, B)
+  assert.equal(serverPlain(A, 'preset', 'P').config.autoCompactThreshold, 0.95, 'no servidor')
+  assert.equal(presetConfigOf(B.conn, 'P')!.autoCompactThreshold, 0.95, 'persona em B')
+  assert.equal(effective(B.conn, chatId).autoCompactThreshold, 0.95, 'chat herdado em B')
+  // B muda só neste chat: vira próprio, sobe e A vê; a persona mudando de novo não o toca
+  editChat(B.conn, chatId, { autoCompactThreshold: 0.9 })
+  await synced(B, A)
+  assert.equal(serverPlain(B, 'chat', chatId).config.autoCompactThreshold, 0.9, 'chat no servidor')
+  assert.equal(rawConfig(A.conn, chatId).overrides?.autoCompactThreshold, true, 'unidade própria')
+  assert.equal(effective(A.conn, chatId).autoCompactThreshold, 0.9, 'chat em A')
+  setPreset(A.conn, 'P', { systemPrompt: 'v1', autoCompact: true, autoCompactThreshold: 0.7 })
+  await synced(A, B)
+  for (const d of [A, B]) assert.equal(effective(d.conn, chatId).autoCompactThreshold, 0.9, d.name)
+  // "vazio" (null = segue a sugestão) também é um valor próprio que sincroniza
+  editChat(A.conn, chatId, { autoCompactThreshold: null })
+  await synced(A, B)
+  assert.equal(effective(B.conn, chatId).autoCompactThreshold ?? null, null, 'null chega em B')
+})
+
 test('persona apagada: A congela e envia os chats ANTES do tombstone; B recebe congelado', async () => {
   const { A, B } = await pair()
   const chatId = addInheritingChat(A.conn, 'P')

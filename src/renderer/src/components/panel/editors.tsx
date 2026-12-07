@@ -8,6 +8,7 @@ import {
   defaultToolsPrompt,
   supportsCacheControl
 } from '@shared/defaults'
+import { autoCompactThreshold } from '@shared/context'
 import type { ChatCapability } from '@shared/modelCompat'
 import {
   acceptsRequestExtras,
@@ -657,6 +658,8 @@ export function ContextSettings({
   const override = cfg.contextWindow != null && cfg.contextWindow > 0
   const prompt = cfg.compactPrompt ?? DEFAULT_COMPACT_PROMPT
   const pct = Math.round((cfg.compactThreshold ?? DEFAULT_COMPACT_THRESHOLD) * 100)
+  const autoPct =
+    cfg.autoCompactThreshold != null ? Math.round(autoCompactThreshold(cfg) * 100) : undefined
   return (
     <>
       <ToggleRow
@@ -704,12 +707,45 @@ export function ContextSettings({
           </>
         }
       />
-      <ToggleRow
-        label="Compactar automaticamente"
-        help="Sessão principal, ao atingir o limite. Subagentes: sempre."
-        checked={cfg.autoCompact}
-        onChange={(autoCompact) => patch({ autoCompact })}
-        inherit={['autoCompact']}
+      {/* limite próprio da automática (protocolo 1.21.0): vazio = o da sugestão */}
+      <OptionRow
+        label="Compactar automaticamente em"
+        help={
+          'A sessão principal compacta sozinha ao atingir este limite (com a chave ligada); os subagentes compactam sempre.\nVazio = o mesmo limite da sugestão.'
+        }
+        inherit={['autoCompactThreshold', 'autoCompact']}
+        testId="auto-compact-row"
+        control={
+          <>
+            {/* chave desligada: o campo esmaece como os outros números desabilitados (.42) */}
+            <span className="flex items-center gap-2">
+              <NumberInput
+                value={autoPct}
+                disabled={!cfg.autoCompact}
+                step={1}
+                min={10}
+                max={100}
+                int
+                label="Limite da compactação automática (%)"
+                placeholder={String(pct)}
+                onCommit={(v) =>
+                  v >= 10 && v <= 100 && patch({ autoCompactThreshold: Math.round(v) / 100 })
+                }
+                onClear={() => patch({ autoCompactThreshold: null })}
+              />
+              <span
+                className={cn('w-3 text-[13px] text-subtle', !cfg.autoCompact && 'opacity-[.42]')}
+              >
+                %
+              </span>
+            </span>
+            <Switch
+              checked={cfg.autoCompact}
+              onChange={(autoCompact) => patch({ autoCompact })}
+              label="Compactar automaticamente"
+            />
+          </>
+        }
       />
       <CollapsibleSection
         id="compact-prompt"
@@ -758,7 +794,13 @@ export function ContextSettingsSection({
       section="contexto-janela"
       title="Janela e compactação"
       summary={compactionSummary(props.cfg)}
-      inherit={['contextWindow', 'compactThreshold', 'autoCompact', 'compactPrompt']}
+      inherit={[
+        'contextWindow',
+        'compactThreshold',
+        'autoCompact',
+        'autoCompactThreshold',
+        'compactPrompt'
+      ]}
       inheritClosed
       aside={info ? <ContextWindowInfo /> : undefined}
     >

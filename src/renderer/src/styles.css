@@ -636,7 +636,11 @@
 /* Colunas pelo conteúdo (table-layout auto): nenhuma fica mais estreita que a maior palavra dela —
    o `overflow-wrap: anywhere` do .md reduziria o min-content da célula a um caractere ("Tra/jetó/ria").
    Passou da largura → o .md-table rola na horizontal. */
+/* A tabela ocupa a moldura inteira (pedido do usuário 2026-12-07: com pouco texto ela ficava no
+   tamanho do conteúdo e a moldura sobrava vazia à direita); o resto da largura vai para as colunas
+   na proporção do conteúdo delas. */
 .md table {
+  width: 100%;
   border-collapse: collapse;
   font-size: 13px;
   table-layout: auto;

@@ -1,7 +1,9 @@
 // Cota da assinatura do motor do chat (Claude Code / Antigravity) no composer, logo depois do gasto
 // do chat (2026-12-04): só os anéis — fora a sessão (5 h / dia), dentro a semana; só semanal/
 // mensal → um anel. Todas as janelas no tooltip e no aria-label. Lida do CLI sem gastar cota e atualizada pelos
-// turnos (evento `engine-quota`). Só aparece com um provedor-motor que respondeu.
+// turnos (evento `engine-quota`). Só aparece com um provedor-motor que respondeu. Assinatura
+// ChatGPT (2026-12-07): os mesmos anéis, com o que as respostas trazem (cabeçalhos de cota, limite
+// atingido) — aparece depois do 1º turno que trouxer algo.
 // `ProviderQuota`: os mesmos anéis no cabeçalho do provedor no seletor de modelo.
 import { cn } from '../../lib/format'
 import { quotaLevel, quotaRings } from '../../lib/quotaRings'
@@ -64,7 +66,16 @@ export function QuotaChip({ providerId }: { providerId: string | null }): React.
   if (!info || !plan) return null
   const worst = Math.max(plan.outer.usedPercent, plan.inner?.usedPercent ?? 0)
   return (
-    <Tip label={<QuotaDetails info={info} hint="clique para atualizar" />} side="top">
+    <Tip
+      label={
+        <QuotaDetails
+          info={info}
+          // ChatGPT: sem leitura grátis — a cota vem das respostas (o clique só relê o que há)
+          hint={info.engine === 'chatgpt' ? 'atualizada a cada resposta' : 'clique para atualizar'}
+        />
+      }
+      side="top"
+    >
       <button
         type="button"
         data-testid="quota-chip"
@@ -73,14 +84,14 @@ export function QuotaChip({ providerId }: { providerId: string | null }): React.
         aria-label={ariaText(info)}
         onClick={(e) => {
           e.stopPropagation()
-          refreshEngineQuota(info.engine)
+          refreshEngineQuota(info.engine, info.providerId)
         }}
         className={cn(
           'no-drag flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full px-1 hover:bg-hover',
           TEXT_CLASS[quotaLevel(worst)]
         )}
       >
-        <QuotaRings plan={plan} />
+        <QuotaRings plan={plan} className="size-5" />
       </button>
     </Tip>
   )

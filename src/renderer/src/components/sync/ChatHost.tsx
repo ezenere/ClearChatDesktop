@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Chat } from '@shared/types'
 import type { DivergenceDetails, DivergenceVersion } from '@shared/sync'
 import { selectionToReach, type BranchSel } from '@shared/branches'
+import { isEmptyInterrupted } from '@shared/interrupted'
 import { api, errorMessage } from '../../lib/api'
 import { cn, messageText, relativeTime } from '../../lib/format'
 import { useStore } from '../../store'
@@ -452,7 +453,10 @@ function VersionView({
             className={m.message.role === 'user' ? 'self-end' : 'self-start'}
           />
         ) : null
-        const text = messageText(m.message.content as never)
+        // marcador da interrupção (§4.3.8): a marca, não o `content` (o aviso que vai ao modelo)
+        const text = isEmptyInterrupted(m)
+          ? '_Interrompida pelo usuário_'
+          : messageText(m.message.content as never)
         const calls = m.message.role === 'assistant' ? (m.message.tool_calls ?? []) : []
         if (m.message.role === 'tool')
           return (

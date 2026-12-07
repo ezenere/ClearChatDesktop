@@ -43,6 +43,7 @@ const KEY_LABELS: Record<string, string> = {
   contextWindow: 'Janela de contexto',
   compactThreshold: 'Sugerir compactação em',
   autoCompact: 'Compactar automaticamente',
+  autoCompactThreshold: 'Compactar automaticamente em',
   compactPrompt: 'Prompt de compactação',
   maxToolOutputChars: 'Saída máx. por ferramenta',
   confineToRoot: 'Confinar ferramentas à raiz',
@@ -134,6 +135,8 @@ export function unitValueText(
         : 'a do modelo'
     case 'compactThreshold':
       return typeof value === 'number' ? `${Math.round(value * 100)}%` : '90%'
+    case 'autoCompactThreshold':
+      return typeof value === 'number' ? `${Math.round(value * 100)}%` : 'o mesmo da sugestão'
     case 'maxToolOutputChars':
       return typeof value === 'number' ? `${value.toLocaleString('pt-BR')} caracteres` : 'padrão'
     case 'toolsCompact':

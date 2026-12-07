@@ -1,6 +1,6 @@
-// Anéis da cota da assinatura (Claude Code / Antigravity — 2026-12-04, "um círculo dentro do
-// outro: dentro o da semana e fora o da sessão; só semanal/mensal → só o de fora"): qual janela vai
-// em cada anel. Puro — testes em e2e/chatUi.test.ts.
+// Anéis da cota da assinatura (Claude Code / Antigravity / ChatGPT — 2026-12-04, "um círculo dentro
+// do outro: dentro o da semana e fora o da sessão; só semanal/mensal → só o de fora"): qual janela
+// vai em cada anel. Puro — testes em e2e/chatUi.test.ts e e2e/chatgpt.test.ts.
 import type { EngineQuota, EngineQuotaWindow } from '@shared/types'
 
 /**
@@ -39,12 +39,18 @@ export function quotaLevel(usedPercent: number): 'ok' | 'warn' | 'danger' {
 
 /**
  * Leitura a guardar no estado: a mais nova (pelo `at`) e nunca uma sem janelas — o retorno do
- * pedido e o evento podem chegar em qualquer ordem. null = fica a atual.
+ * pedido e o evento podem chegar em qualquer ordem. null = fica a atual. Exceção: a assinatura
+ * ChatGPT (`providerId`) publica lista vazia de propósito (a marca de "limite" saiu e não há
+ * cabeçalhos de cota) — essa apaga.
  */
 export function newerQuota(
   cur: EngineQuota | undefined,
   q: EngineQuota | null
 ): EngineQuota | null {
-  if (!q || !q.windows.length) return null
+  if (!q || (!q.windows.length && !q.providerId)) return null
   return cur && cur.at > q.at ? null : q
 }
+
+/** Chave da cota no estado: o motor; ChatGPT por provedor (cada um é um login). */
+export const quotaKey = (q: Pick<EngineQuota, 'kind' | 'providerId'>): string =>
+  q.kind === 'chatgpt' ? `chatgpt:${q.providerId ?? ''}` : q.kind

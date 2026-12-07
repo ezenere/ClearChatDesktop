@@ -17,6 +17,7 @@ import {
   DEFAULT_CONTEXT_DERIVE_PROMPT
 } from './defaults'
 import { isTypedUserMessage } from './smartApproveContext'
+import { isEmptyInterrupted } from './interrupted'
 import {
   CACHE_BREAK_KEY,
   CACHE_BREAK_PLACEHOLDER,
@@ -219,9 +220,10 @@ export function isCaptureUserMessage(m: StoredMessage, sub: boolean): boolean {
   return sub && m.meta?.kind === 'parent-message'
 }
 
-/** Fala do agente (só o texto dele; nunca resultados de tool). */
+/** Fala do agente (só o texto dele; nunca resultados de tool nem o marcador da interrupção). */
 function agentProse(m: StoredMessage): string {
   if (m.message.role !== 'assistant' || m.meta?.kind === 'error') return ''
+  if (isEmptyInterrupted(m)) return ''
   return flat(m.message.content ?? '')
 }
 

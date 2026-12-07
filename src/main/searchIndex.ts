@@ -15,6 +15,7 @@ import type Database from 'better-sqlite3'
 import { contentText, messageAttachments } from '@shared/attachments'
 import type { ApiMessage, MessageMeta } from '@shared/types'
 import { isDisplayOnly } from '@shared/context'
+import { isEmptyInterrupted } from '@shared/interrupted'
 
 export const SEARCH_INDEX_FLAG = 'migration.searchIndex'
 /** Suba quando mudar as regras de searchableText (a migração reindexa tudo). */
@@ -57,6 +58,8 @@ export function searchableText(
   meta: MessageMeta = {}
 ): { body: string; tool: string } {
   if (isDisplayOnly(meta)) return { body: '', tool: '' } // erro / extração: só exibição
+  // marcador da interrupção (§4.3.8): o texto dele é o aviso fixo — nada a achar
+  if (isEmptyInterrupted({ message, meta })) return { body: '', tool: '' }
   if (message.role === 'assistant') {
     const calls = (message.tool_calls ?? [])
       .filter((tc) => tc.function.name !== 'read_history')

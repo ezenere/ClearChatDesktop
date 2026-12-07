@@ -54,7 +54,7 @@ import type {
   SmartApproveTestInput
 } from '@shared/ipc'
 import type { ModelInfo, Provider } from '@shared/types'
-import { sessionProviderId } from '@shared/models'
+import { providerNameFor, sessionProviderId } from '@shared/models'
 import { DEFAULT_COMPACT_PROMPT } from '@shared/defaults'
 import { clampToolOutput, LIMITS, TOOL_SPILL_SETTING } from '@shared/limits'
 import { applyVoiceCallChat } from '@shared/voice'
@@ -71,13 +71,18 @@ import {
 } from '@shared/interChat'
 import {
   activeHistory,
-  compactThreshold,
+  autoCompactThreshold,
   contextUsage,
   hasCompactableHistory,
   isContextLengthError,
   isDisplayOnly,
   resolveContextWindow
 } from '@shared/context'
+import {
+  INTERRUPT_MARKER_META,
+  interruptMarkerMessage,
+  needsInterruptMark
+} from '@shared/interrupted'
 import { parseOpenFile } from '@shared/openFile'
 import { emit } from '../events'
 import { chatsRepo, messagesRepo, providersRepo, sessionsRepo, settingsRepo } from '../repo'
@@ -144,7 +149,7 @@ import {
   siblingMessageText,
   splitSiblingText
 } from '@shared/siblings'
-import { listModels } from '../providers'
+import { listModels, modelNameNow } from '../providers'
 import { contentText, isAppPart } from '@shared/attachments'
 import { isChatProvider, providerKind } from '@shared/providerKinds'
 import {
@@ -359,6 +364,11 @@ interface CompactRequest {
   reason: 'manual' | 'auto'
   /** Depois de compactar, continua o turno ("Compactar e tentar de novo"). */
   retry?: boolean
+  /**
+   * O turno do motor (Claude Code) foi cortado no limite de passo para esta compactação: falhou →
+   * o turno termina com o erro (o CLI não retoma de um resultado de tool sem mensagem nova).
+   */
+  afterCut?: boolean
 }
 
 type CompactionResult =
@@ -374,6 +384,11 @@ interface RunState {
   depth: number
   controller: AbortController
   stopRequested: boolean
+  /**
+   * Parada que não é o usuário cortando o turno (nova versão, a chamada de voz ajustando o
+   * histórico, chat/subagente apagado ou abandonado): nada de marcador da interrupção.
+   */
+  quiet?: boolean
   forced: QueuedMessage[]
   done: Promise<LoopOutcome>
   /** Compactação pedida/agendada: roda no próximo limite de passo. */
@@ -608,6 +623,7 @@ export async function deleteSubSessionsOf(removed: StoredMessage[]): Promise<voi
   const live = doomed.map((s) => runs.get(s.id)).filter((x): x is RunState => !!x)
   for (const st of live) {
     st.stopRequested = true
+    st.quiet = true
     st.forced = []
     st.controller.abort()
   }
@@ -846,16 +862,34 @@ function autoCompactAllowed(chat: Chat, depth: number): boolean {
   return depth > 0 || !!chat.config.autoCompact
 }
 
+/** Contexto em uso desde a última fronteira, se há o que resumir (null = nada a compactar). */
+function compactableUsage(sessionId: string): number | null {
+  const history = messagesRepo.path(sessionId)
+  if (!hasCompactableHistory(history)) return null
+  return contextUsage(history)?.used ?? null
+}
+
 async function shouldAutoCompact(st: RunState): Promise<boolean> {
   const session = sessionsRepo.get(st.sessionId)
   const chat = session && chatsRepo.get(session.chatId)
   if (!session || !chat || !autoCompactAllowed(chat, session.depth)) return false
-  const history = messagesRepo.path(session.id)
-  if (!hasCompactableHistory(history)) return false
-  const usage = contextUsage(history)
-  if (!usage) return false
+  const used = compactableUsage(session.id)
+  if (used == null) return false
   const window = await contextWindowFor(chat, session)
-  return !!window && usage.used >= compactThreshold(chat.config) * window
+  return !!window && used >= autoCompactThreshold(chat.config) * window
+}
+
+/**
+ * A mesma regra de `shouldAutoCompact`, síncrona, com a janela já lida — o limite de passo dentro do
+ * turno de um motor (engineStep) decide na hora, sem soltar o CLI.
+ */
+function autoCompactDueNow(st: RunState, window: number | null): boolean {
+  if (!window) return false
+  const session = sessionsRepo.get(st.sessionId)
+  const chat = session && chatsRepo.get(session.chatId)
+  if (!session || !chat || !autoCompactAllowed(chat, session.depth)) return false
+  const used = compactableUsage(session.id)
+  return used != null && used >= autoCompactThreshold(chat.config) * window
 }
 
 /**
@@ -971,7 +1005,7 @@ async function runCompaction(st: RunState, signal: AbortSignal): Promise<Compact
       summaryOf: m.summaryOf,
       compactedCount: m.compactedCount,
       contextEstimate: m.contextEstimate,
-      model: acc.model ?? session.model,
+      ...modelMeta(provider, acc.model, session.model),
       durationMs: Date.now() - t0
     }
     const before = contextUsage(history)
@@ -1003,9 +1037,38 @@ async function runCompaction(st: RunState, signal: AbortSignal): Promise<Compact
   }
 }
 
-/** Abort (Parar/⚡) em qualquer ponto do loop: injeta forçados e continua, ou encerra. */
-function onAborted(st: RunState, partial: string): 'continue' | LoopOutcome {
+/**
+ * Parada manual que pode gravar o marcador da interrupção (@shared/interrupted): não numa
+ * parada "quieta" (`st.quiet`), num loop só de compactação nem num regenerate que ainda não gravou
+ * nada (a parada volta à versão que já existia — `clearPendingBranch`).
+ */
+function canMarkInterrupt(st: RunState): boolean {
+  if (st.quiet || st.compactOnly || shuttingDown) return false
+  const s = sessionsRepo.get(st.sessionId)
+  return !!s && !hasPendingBranch(s.branchSel)
+}
+
+/**
+ * Parada manual no meio do turno sem nada gravado que a registre (pensando — num motor de
+ * assinatura —, entre uma chamada e outra, compactando): o marcador (`kind: 'interrupt-notice'`,
+ * §4.3.8), para a request seguinte levar o aviso ao modelo (@shared/interrupted →
+ * `needsInterruptMark`).
+ */
+function markInterrupted(st: RunState): void {
+  if (!canMarkInterrupt(st)) return
+  const sent = activeHistory(messagesRepo.path(st.sessionId)).filter((m) => !isDisplayOnly(m.meta))
+  if (!needsInterruptMark(sent)) return
+  append(st.sessionId, interruptMarkerMessage(), { ...INTERRUPT_MARKER_META })
+}
+
+/**
+ * Abort (Parar/⚡) em qualquer ponto do loop: injeta forçados e continua, ou encerra. `mark` =
+ * registra a parada no histórico (`markInterrupted`); false no card de falha de conexão cancelado
+ * (o turno terminou como erro, não foi cortado).
+ */
+function onAborted(st: RunState, partial: string, mark = true): 'continue' | LoopOutcome {
   repairTail(st.sessionId)
+  if (mark) markInterrupted(st)
   if (!st.stopRequested && st.forced.length && sessionsRepo.get(st.sessionId)) {
     st.controller = new AbortController()
     st.compactOnly = false
@@ -1051,7 +1114,9 @@ async function runLoop(st: RunState): Promise<LoopOutcome> {
         const error = `Falha ao compactar: ${cr.error}`
         appendError(st.sessionId, error)
         emit({ type: 'error', sessionId: st.sessionId, error })
-        if (st.compactOnly) {
+        // motor cortado no meio do turno: sem mensagem nova (fila) não há como retomar o CLI depois
+        // de um resultado de tool — o turno termina com o erro (o histórico já está consistente)
+        if (st.compactOnly || (req.afterCut && !hasQueued(st.sessionId))) {
           finish(st, 'error')
           return { kind: 'error', error }
         }
@@ -1094,7 +1159,7 @@ async function runLoop(st: RunState): Promise<LoopOutcome> {
       appendError(st.sessionId, res.error)
       emit({ type: 'error', sessionId: st.sessionId, error: res.error })
       if (signal.aborted && !st.stopRequested && st.forced.length) {
-        const r = onAborted(st, '')
+        const r = onAborted(st, '', false)
         if (r === 'continue') continue
         return r
       }
@@ -1195,6 +1260,27 @@ function withReasoningMs(acc: StreamAccumulator): Pick<MessageMeta, 'reasoningMs
   return ms != null ? { reasoningMs: ms } : {}
 }
 
+/**
+ * `model` (o que o provedor respondeu, senão o pedido) + `modelName` (protocolo 1.21.0, §4.3.8) da
+ * resposta, pelo provedor que de fato atendeu (o da chamada de voz, se ela trocou o modelo) e com o
+ * modelo pedido como fallback do nome. Sem nome aqui, `messagesRepo` ainda tenta pelo da sessão.
+ * `providerName` = o nome desse provedor (o separador "Agora: …" da tela — @shared/models).
+ */
+function modelMeta(
+  provider: Provider | null,
+  responded: string | undefined,
+  requested: string
+): Pick<MessageMeta, 'model' | 'modelName' | 'providerName'> {
+  const model = responded ?? requested
+  const name = modelNameNow(provider, model, requested)
+  const providerName = providerNameFor(provider?.name)
+  return {
+    model,
+    ...(name ? { modelName: name } : {}),
+    ...(providerName ? { providerName } : {})
+  }
+}
+
 /** O resultado de uma tool no histórico (logo depois da mensagem do assistente, na ordem). */
 function appendToolOutcome(session: Session, call: ToolCall, r: ToolOutcome): void {
   const tmeta: MessageMeta = { toolStatus: r.status, durationMs: r.durationMs }
@@ -1291,7 +1377,7 @@ async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
   // tools voltam para cá pela ponte MCP (executeTool: aprovação, Smart-Approve, cards)
   const pk = providerKind(provider)
   if (pk === 'claude-code' || pk === 'antigravity')
-    return engineStep(st, signal, { session, chat, reqSession, req, history, kind: pk })
+    return engineStep(st, signal, { session, chat, provider, reqSession, req, history, kind: pk })
   /** Queda da busca nativa nesta chamada (o modo nativo recusado e por quê). */
   let fallback = null as { from: 'native-anthropic' | 'native-openrouter'; reason: string } | null
 
@@ -1439,12 +1525,23 @@ async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
           },
           {
             interrupted: true,
-            model: acc.model ?? reqSession.model,
+            ...modelMeta(provider, acc.model, reqSession.model),
             durationMs: Date.now() - t0,
             ...withReasoningMs(acc),
             ...voiceReplyMeta(chat, session, acc.content, true)
           }
         )
+      } else if (canMarkInterrupt(st)) {
+        // parou pensando (antes de qualquer texto): o marcador (§4.3.8) — a tela mostra só
+        // "Interrompida pelo usuário" e o raciocínio, se houve; a request seguinte leva o aviso ao
+        // modelo (@shared/interrupted); ele mesmo nunca vai como mensagem
+        append(session.id, interruptMarkerMessage(acc.reasoning), {
+          ...INTERRUPT_MARKER_META,
+          ...modelMeta(provider, acc.model, reqSession.model),
+          durationMs: Date.now() - t0,
+          ...withReasoningMs(acc),
+          ...voiceReplyMeta(chat, session, '', true)
+        })
       }
       return { kind: 'aborted', partial: acc.content }
     }
@@ -1483,7 +1580,7 @@ async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
     ...(native ? { native } : {})
   }
   const meta: MessageMeta = {
-    model: acc.model ?? reqSession.model,
+    ...modelMeta(provider, acc.model, reqSession.model),
     durationMs: Date.now() - t0,
     ...withReasoningMs(acc)
   }
@@ -1645,6 +1742,7 @@ async function engineStep(
   x: {
     session: Session
     chat: Chat
+    provider: Provider
     reqSession: Session
     req: BuiltRequest
     history: StoredMessage[]
@@ -1672,6 +1770,9 @@ async function engineStep(
       current = null
       draft.cancel()
       emit({ type: 'draft', sessionId: session.id, draft: null })
+      // chamada nova ao modelo (usage nova): a compactação automática volta a valer — como depois
+      // de um passo bem-sucedido no runLoop (`autoCompactTried`)
+      st.autoCompactTried = false
       const calls: ToolCall[] = finalizeToolCalls(acc).map((t) => ({
         id: t.id,
         type: 'function',
@@ -1685,7 +1786,7 @@ async function engineStep(
         ...(acc.reasoning.trim() ? { reasoning: acc.reasoning } : {})
       }
       const meta: MessageMeta = {
-        model: acc.model ?? x.reqSession.model,
+        ...modelMeta(x.provider, acc.model, x.reqSession.model),
         durationMs: Date.now() - t0,
         ...withReasoningMs(acc)
       }
@@ -1773,8 +1874,30 @@ async function engineStep(
     | { kind: 'final'; text: string; sessionId: string }
     | { kind: 'error'; error: string }
     | { kind: 'aborted'; partial: string }
+    | { kind: 'yielded'; sessionId: string }
   let drop: (id: string) => void
   if (kind === 'claude-code') {
+    // Compactação no meio do turno (Claude Code): o turno inteiro do CLI é UM passo daqui, então a
+    // agendada/automática só rodaria quando ele acabasse. No limite de passo do CLI (as tools de uma
+    // resposta com o resultado gravado, antes da próxima chamada ao modelo — o ponto em que um
+    // provedor de API compactaria) o turno é cortado; o runLoop compacta e chama outro engineStep
+    // com o histórico compactado (a fronteira termina em "Continue o trabalho a partir daqui").
+    // A janela é lida antes (já em cache pelo `shouldAutoCompact` do topo do loop): o limite decide
+    // na hora, sem soltar o CLI. Sem compactação automática no chat, só a agendada corta.
+    const window = autoCompactAllowed(chat, session.depth)
+      ? await contextWindowFor(chat, session)
+      : null
+    const compactDeps = {
+      cutAtBoundary: (): boolean => {
+        if (signal.aborted || st.stopRequested) return false
+        if (!st.compact && !st.autoCompactTried && autoCompactDueNow(st, window))
+          st.compact = { reason: 'auto' }
+        if (!st.compact) return false
+        st.compact = { ...st.compact, afterCut: true }
+        dbg('engine', 'corte para compactar', session.id.slice(0, 8), st.compact.reason)
+        return true
+      }
+    }
     const maxTokens = req.body.max_tokens
     const rt = await claudeRuntime({
       maxOutputTokens: typeof maxTokens === 'number' ? maxTokens : undefined
@@ -1795,7 +1918,7 @@ async function engineStep(
         resume: resumable ? cursor!.nativeSessionId : null,
         readDirs: req.engineRead
       },
-      { ...deps, ...queueDeps, onRateLimit: noteClaudeRateLimit }
+      { ...deps, ...queueDeps, ...compactDeps, onRateLimit: noteClaudeRateLimit }
     )
     // nada some: o que ficou entre a fila e o histórico volta para a fila
     if (inFlight.size) queueDeps.onQueuedReturned([...inFlight.keys()])
@@ -1840,7 +1963,34 @@ async function engineStep(
     engineCursors.delete(session.id)
     drop(cursor.nativeSessionId)
   }
-  if (r.kind === 'aborted') return { kind: 'aborted', partial: r.partial }
+  if (r.kind === 'yielded') {
+    // cortado no limite de passo para compactar (`st.compact`): o runLoop compacta e continua; a
+    // sessão nativa deste turno ficou sem os últimos resultados e não será retomada
+    if (r.sessionId && r.sessionId !== cursor?.nativeSessionId) drop(r.sessionId)
+    return { kind: 'continue' }
+  }
+  if (r.kind === 'aborted') {
+    // parou no meio do texto: o parcial fica (`interrupted`), como num passo normal — a request
+    // seguinte (reimportada) leva o aviso ao modelo; sem texto, `markInterrupted` grava o marcador
+    const a = current as StreamAccumulator | null
+    const text = a?.content ?? r.partial
+    if (text.trim())
+      append(
+        session.id,
+        {
+          role: 'assistant',
+          content: text,
+          ...(a?.reasoning.trim() ? { reasoning: a.reasoning } : {})
+        },
+        {
+          interrupted: true,
+          ...modelMeta(x.provider, a?.model, x.reqSession.model),
+          ...(a ? withReasoningMs(a) : {}),
+          ...voiceReplyMeta(chat, session, text, true)
+        }
+      )
+    return { kind: 'aborted', partial: r.partial }
+  }
   return { kind: 'error', error: r.error }
 }
 
@@ -4288,7 +4438,12 @@ async function waitDone(st: RunState, ms = 15_000): Promise<void> {
   await Promise.race([st.done.then(() => undefined), new Promise<void>((r) => setTimeout(r, ms))])
 }
 
-export async function stop(sessionId: string): Promise<void> {
+/**
+ * Parar (botão, controle remoto, host passando o chat). `quiet` = parada interna que não é o
+ * usuário cortando o turno (nova versão, ajuste da chamada de voz): sem o marcador da interrupção
+ * (`RunState.quiet`).
+ */
+export async function stop(sessionId: string, opts: { quiet?: boolean } = {}): Promise<void> {
   // Parar também cancela o resumo da coleta de contexto (nada roda até a próxima mensagem sua)
   capture.cancel(sessionId)
   const session = sessionsRepo.get(sessionId)
@@ -4297,6 +4452,7 @@ export async function stop(sessionId: string): Promise<void> {
   const st = runs.get(sessionId)
   if (!st) return
   st.stopRequested = true
+  if (opts.quiet) st.quiet = true
   if (st.forced.length) requeueFront(sessionId, st.forced.splice(0))
   st.controller.abort()
   await waitDone(st)
@@ -4334,7 +4490,8 @@ export async function amendVoiceTurn(
   sessionId: string,
   input: VoiceTurnAmend
 ): Promise<{ removed: number; truncated: number }> {
-  if (runs.has(sessionId)) await stop(sessionId)
+  // quieta: o histórico é ajustado aqui ao que foi ouvido (nada nunca falado fica)
+  if (runs.has(sessionId)) await stop(sessionId, { quiet: true })
   const spokenBy = typeof input.spoken === 'function' ? input.spoken() : input.spoken
   const path = messagesRepo.path(sessionId)
   const idx = path.findIndex((m) => m.id === input.userMessageId)
@@ -4453,6 +4610,7 @@ async function stopAbandonedSubagents(parent: Session, abandoned: StoredMessage[
   const live = ids.map((id) => runs.get(id)).filter((x): x is RunState => !!x)
   for (const st of live) {
     st.stopRequested = true
+    st.quiet = true
     if (st.forced.length) requeueFront(st.sessionId, st.forced.splice(0))
     st.controller.abort()
   }
@@ -4461,7 +4619,8 @@ async function stopAbandonedSubagents(parent: Session, abandoned: StoredMessage[
 
 /** Para o turno em andamento (como o regenerate sempre fez) antes de criar uma versão. */
 async function stopForBranch(sessionId: string): Promise<void> {
-  if (runs.has(sessionId)) await stop(sessionId)
+  // quieta: a resposta em andamento vai virar outra versão (o parcial com texto ainda fica)
+  if (runs.has(sessionId)) await stop(sessionId, { quiet: true })
   if (runs.has(sessionId)) throw new Error('A sessão ainda está parando; tente novamente.')
 }
 
@@ -4818,6 +4977,7 @@ export async function stopChat(chatId: string): Promise<void> {
   const sts = [...runs.values()].filter((s) => s.chatId === chatId)
   for (const st of sts) {
     st.stopRequested = true
+    st.quiet = true
     st.forced = []
     st.controller.abort()
   }

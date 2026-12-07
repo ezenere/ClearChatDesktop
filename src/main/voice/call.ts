@@ -32,6 +32,7 @@ import type {
 } from '@shared/types'
 import type { VoiceCallTimelineEvent } from '@shared/ipc'
 import { isDisplayOnly } from '@shared/context'
+import { isEmptyInterrupted } from '@shared/interrupted'
 import {
   DEFAULT_FILLER_DELAY_MS,
   DEFAULT_TURN_SILENCE_MS,
@@ -1329,7 +1330,10 @@ export class VoiceCallManager {
           if (tc.function.name === 'end_call') this.#endCallIds.add(tc.id)
           this.#toolNames.set(tc.id, tc.function.name)
         }
-        this.#flushMessage(typeof m.message.content === 'string' ? m.message.content : '', m.id)
+        // marcador da interrupção (§4.3.8): o texto dele é o aviso ao modelo — nunca é falado
+        const spoken =
+          typeof m.message.content === 'string' && !isEmptyInterrupted(m) ? m.message.content : ''
+        this.#flushMessage(spoken, m.id)
       } else if (
         m.message.role === 'tool' &&
         this.#endCallIds.has(m.message.tool_call_id) &&

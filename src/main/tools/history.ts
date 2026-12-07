@@ -5,6 +5,7 @@
 import { contentText, messageAttachments, toolContentText } from '@shared/attachments'
 import { LIMITS } from '@shared/limits'
 import { isDisplayOnly } from '@shared/context'
+import { isEmptyInterrupted } from '@shared/interrupted'
 import type { ApiMessage, StoredMessage } from '@shared/types'
 import {
   fail,
@@ -91,6 +92,9 @@ export function describeMessage(
       return { label: m.meta.synthetic ? 'user (app)' : 'user', text }
     }
     case 'assistant': {
+      // marcador da interrupção (§4.3.8): o `content` é o aviso, não fala do assistente
+      if (isEmptyInterrupted(m))
+        return { label: 'assistant (interrompida antes do texto)', text: '' }
       const calls = (msg.tool_calls ?? []).map((tc) => {
         const a = tc.function.arguments ?? ''
         return `→ chamou ${tc.function.name}(${a.length > 300 ? `${a.slice(0, 300)}…` : a})`
@@ -178,6 +182,7 @@ export function formatHistoryRange(
 /** Texto pesquisável de uma mensagem (inclui argumentos e resultados de tools; não as do read_history). */
 function searchable(m: StoredMessage, names: Map<string, string>): string {
   const msg = m.message
+  if (isEmptyInterrupted(m)) return '' // marcador da interrupção: nada a achar
   if (msg.role === 'assistant') {
     const calls = (msg.tool_calls ?? [])
       .filter((tc) => tc.function.name !== 'read_history')

@@ -29,6 +29,7 @@ import {
   type LiveItemType
 } from '@shared/live'
 import { REMOTE_FS_LIMITS } from '@shared/remoteFs'
+import { cachedModelName } from '../providers'
 import { aadLiveAnnounce, sealJson, type Envelope } from './crypto'
 import { buildLocal, usesLocalTools, type Plain } from './records'
 import { effectiveFromJson, presetConfigOf } from '../chatInherit'
@@ -342,6 +343,7 @@ export class LiveHost {
       ? (this.conn.prepare('SELECT name FROM providers WHERE id = ?').get(providerId) as
           { name: string } | undefined)
       : undefined
+    const model = typeof cfg.model === 'string' && cfg.model ? cfg.model : null
     const st = this.statusOf(chatId)
     let messageCount: number | undefined
     if (r.main_session_id) {
@@ -365,7 +367,9 @@ export class LiveHost {
       model: {
         providerId,
         providerName: provider?.name ?? null,
-        model: typeof cfg.model === 'string' && cfg.model ? cfg.model : null
+        model,
+        // 1.21.0 (§4.3.8): o nome pela lista em cache do provedor (a mesma do `MessageMeta.modelName`)
+        modelName: cachedModelName(providerId, model) ?? null
       },
       status: st.status,
       pending: st.pending,
@@ -495,10 +499,17 @@ export class LiveHost {
         model: {
           ...info.model,
           providerName: (info.model.providerName ?? '').slice(0, 24) || null,
-          model: (info.model.model ?? '').slice(0, 64) || null
+          model: (info.model.model ?? '').slice(0, 64) || null,
+          modelName:
+            Array.from(info.model.modelName ?? '')
+              .slice(0, 32)
+              .join('') || null
         }
       }
       env = seal(short)
+      // ainda grande: sai o nome do modelo (só exibição; o leitor mostra o `model`)
+      if (JSON.stringify(env).length > this.limits.announceMaxEnvBytes && short.model.modelName)
+        env = seal({ ...short, model: { ...short.model, modelName: null } })
       if (JSON.stringify(env).length > this.limits.announceMaxEnvBytes) return null
     }
     this.arevs.set(chatId, arev)

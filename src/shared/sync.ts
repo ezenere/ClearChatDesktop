@@ -114,7 +114,13 @@ export interface LiveChatView {
   epoch: number
   title: string
   persona: { id: string; name: string; icon: string } | null
-  model: { providerId: string | null; providerName: string | null; model: string | null }
+  model: {
+    providerId: string | null
+    providerName: string | null
+    model: string | null
+    /** Nome legível de `model` (desde 1.21.0); null/ausente = sem nome (mostra o `model`). */
+    modelName?: string | null
+  }
   status: LiveChatStatus
   pending: { approvals: number; questions: number; retries: number }
   usesLocalTools: boolean

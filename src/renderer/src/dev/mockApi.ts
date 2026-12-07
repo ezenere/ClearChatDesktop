@@ -2530,7 +2530,16 @@ export function createMockApi(scenario: string): ClearApi {
     },
     sessions: {
       list: (cid) => delay(sessions.filter((s) => s.chatId === cid)),
-      messages: (sid) => delay(messages.filter((m) => m.sessionId === sid))
+      messages: (sid) => delay(messages.filter((m) => m.sessionId === sid)),
+      // modelo de um subagente (pílula do composer na subsessão)
+      setModel: async (sid, ref) => {
+        const s = sessions.find((x) => x.id === sid)
+        if (!s || s.depth < 1) throw new Error('Só subsessões trocam o modelo por aqui.')
+        s.providerId = ref.providerId
+        s.model = ref.model
+        emit({ type: 'session-updated', session: { ...s } })
+        return delay({ ...s })
+      }
     },
     messages: {
       update: async (mid, m) => {

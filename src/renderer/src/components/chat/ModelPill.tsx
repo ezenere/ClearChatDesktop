@@ -1,14 +1,21 @@
 import { ChevronRight, Sparkles } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
+import { activePath } from '@shared/branches'
+import { subagentEffort } from '@shared/delegate'
+import { sessionProviderId } from '@shared/models'
 import { isEngineKind, providerKind } from '@shared/providerKinds'
-import type { Chat, ChatConfig } from '@shared/types'
+import { subagentModelBlock } from '@shared/subagentModel'
+import type { Chat, ChatConfig, Session } from '@shared/types'
+import { api } from '../../lib/api'
 import { useChatRequirements } from '../../lib/chatCompat'
 import { cn } from '../../lib/format'
 import { barAttrs, useBarLevel } from '../../lib/useBarCollapse'
 import { useStore } from '../../store'
 import { ModelInfoLine, ReasoningField } from '../panel/editors'
 import { ChatInheritProvider, InheritMark } from '../panel/inherit'
+import { useHostInfo } from '../sync/hooks'
 import { Popover } from '../ui/layers'
+import { ModelLabel } from '../ui/ModelLabel'
 import { ModelPicker } from '../ui/ModelPicker'
 import { Tip } from '../ui/Tooltip'
 
@@ -16,22 +23,23 @@ import { Tip } from '../ui/Tooltip'
  * Pílula "<Provedor> · <nome do modelo>" na barra do composer (antes no cabeçalho): clique →
  * popover com o seletor de modelo e o raciocínio (2026-12-04 — trocar sem abrir as configurações;
  * "Mais opções" leva a Configurações do chat › Modelo). Tooltip com o ID e o endpoint para onde vai
- * o `model`. Na subsessão mostra o par dela e o clique abre as configurações (a config é do chat
- * inteiro). Recolhe (BAR_ITEMS['model-pill']): completo → só o nome do modelo → ícone.
+ * o `model`. Na subsessão mostra o par dela e o popover troca o modelo DELE (2026-12-07 — antes
+ * abria as configurações do chat inteiro; ver SubModelQuick). Recolhe (BAR_ITEMS['model-pill']):
+ * completo → só o nome do modelo → ícone.
  */
 export function ModelPill({
   providerId,
   model,
   chat,
-  sub = false
+  session
 }: {
   providerId: string
   model: string
   chat: Chat
-  /** Subsessão aberta: mostra o par dela; o clique vai para as configurações do chat. */
-  sub?: boolean
+  /** Sessão do composer: numa subsessão (depth > 0) o popover troca o modelo dela. */
+  session?: Session
 }): React.JSX.Element {
-  const focusConfig = useStore((s) => s.focusConfig)
+  const sub = !!session && session.depth > 0
   const provider = useStore((s) => s.providers.find((p) => p.id === providerId))
   const level = useBarLevel('model-pill')
   const [open, setOpen] = useState(false)
@@ -64,7 +72,10 @@ export function ModelPill({
                     : 'o endpoint do provedor'}
                 </>
               )}{' '}
-              · {sub ? 'clique para trocar' : 'clique para trocar o modelo ou o raciocínio'}
+              ·{' '}
+              {sub
+                ? 'clique para trocar o modelo deste subagente'
+                : 'clique para trocar o modelo ou o raciocínio'}
             </span>
           </span>
         }
@@ -76,12 +87,11 @@ export function ModelPill({
           data-testid="model-pill"
           {...barAttrs('model-pill', level)}
           aria-label={`Modelo: ${provider?.name ?? 'provedor removido'} · ${label || 'sem modelo'}`}
-          aria-haspopup={sub ? undefined : 'dialog'}
-          aria-expanded={sub ? undefined : open}
+          aria-haspopup="dialog"
+          aria-expanded={open}
           onClick={(e) => {
             e.stopPropagation()
-            if (sub) focusConfig('modelo')
-            else setOpen((v) => !v)
+            setOpen((v) => !v)
           }}
           className={cn(
             'no-drag flex h-7 min-w-0 shrink-0 items-center gap-1.5 rounded-full bg-hover text-[12px] whitespace-nowrap text-subtle hover:bg-active hover:text-fg',
@@ -114,14 +124,18 @@ export function ModelPill({
         </button>
       </Tip>
       <Popover
-        open={open && !sub}
+        open={open}
         onClose={() => setOpen(false)}
         anchor={anchor}
         width={340}
         align="end"
         maxHeight={480}
       >
-        <ModelQuick chat={chat} onClose={() => setOpen(false)} />
+        {sub && session ? (
+          <SubModelQuick chat={chat} session={session} onClose={() => setOpen(false)} />
+        ) : (
+          <ModelQuick chat={chat} onClose={() => setOpen(false)} />
+        )}
       </Popover>
     </>
   )
@@ -155,7 +169,7 @@ function ModelQuick({ chat, onClose }: { chat: Chat; onClose: () => void }): Rea
         role="dialog"
         aria-label="Modelo e raciocínio do chat"
         data-testid="model-quick"
-        className="space-y-3 overflow-y-auto p-3"
+        className="space-y-3 overflow-x-hidden overflow-y-auto p-3"
       >
         <div>
           <div className="mb-1.5 flex items-center gap-1.5">
@@ -188,5 +202,115 @@ function ModelQuick({ chat, onClose }: { chat: Chat; onClose: () => void }): Rea
         </button>
       </div>
     </ChatInheritProvider>
+  )
+}
+
+/**
+ * Popover da pílula numa SUBSESSÃO (2026-12-07): o modelo DESTE subagente — grava o par na sessão
+ * (`api.sessions.setModel`; sincroniza como conteúdo) e vale a partir da próxima chamada dele,
+ * inclusive rodando ou dormindo; o agente principal e os outros subagentes não mudam. O raciocínio
+ * fica só como informação: o do subagente foi escolhido pelo agente ao delegar (`meta.delegate` da
+ * mensagem de tarefa, 1.18.0) e trocá-lo seria reescrever essa mensagem; sem ele, vale o do chat.
+ * Chat executado em outro dispositivo (controle remoto, host offline, divergente, ao vivo de outro):
+ * sem seletor, com o motivo (`subagentModelBlock`). "Mais opções" = configurações do chat inteiro.
+ */
+function SubModelQuick({
+  chat,
+  session,
+  onClose
+}: {
+  chat: Chat
+  session: Session
+  onClose: () => void
+}): React.JSX.Element {
+  const run = useStore((s) => s.run)
+  const openChatConfig = useStore((s) => s.openChatConfig)
+  const block = subagentModelBlock(useHostInfo(chat.id))
+  const requires = useChatRequirements(session)
+  const providerId = sessionProviderId(chat.config, session)
+  const msgs = useStore((s) => s.messages[session.id])
+  const own = useMemo(
+    () => (msgs ? subagentEffort(activePath(msgs, session.branchSel)) : null),
+    [msgs, session.branchSel]
+  )
+  const chatEffort = chat.config.params?.reasoning_effort ?? null
+  return (
+    <div
+      role="dialog"
+      aria-label="Modelo do subagente"
+      data-testid="model-quick"
+      data-scope="subagent"
+      className="space-y-3 overflow-x-hidden overflow-y-auto p-3"
+    >
+      <div>
+        <div className="mb-1.5 text-[13px] text-subtle">Modelo deste subagente</div>
+        {block ? (
+          <div
+            data-testid="sub-model-blocked"
+            className="rounded-lg bg-hover px-2.5 py-2 text-[13px] leading-[18px]"
+          >
+            <ModelLabel providerId={providerId} model={session.model} className="text-fg" />
+            <p className="mt-1 text-[12px] text-subtle">{block}</p>
+          </div>
+        ) : (
+          <ModelPicker
+            value={{ providerId, model: session.model }}
+            onChange={(ref) =>
+              void run(
+                () => api.sessions.setModel(session.id, ref),
+                'Não foi possível trocar o modelo do subagente'
+              )
+            }
+            requires={requires}
+            testId="sub-model-picker"
+            label="Modelo deste subagente"
+          />
+        )}
+        <div className="mt-1.5 empty:hidden">
+          <ModelInfoLine providerId={providerId} model={session.model} />
+        </div>
+        {!block && (
+          <p className="mt-1.5 text-[12px] leading-[17px] text-subtle">
+            Vale a partir da próxima chamada dele — também se estiver rodando ou esperando. O agente
+            principal e os outros subagentes continuam como estão.
+          </p>
+        )}
+      </div>
+      <p data-testid="sub-model-effort" className="text-[12px] leading-[17px] text-subtle">
+        Raciocínio:{' '}
+        {own ? (
+          <>
+            <span className="font-mono text-muted">{own}</span> — escolhido pelo agente ao delegar
+            (só este subagente)
+          </>
+        ) : (
+          <>
+            o do chat
+            {chatEffort ? (
+              <>
+                {' '}
+                (<span className="font-mono text-muted">{chatEffort}</span>)
+              </>
+            ) : (
+              ' (padrão do modelo)'
+            )}
+          </>
+        )}
+      </p>
+      <button
+        type="button"
+        data-testid="model-quick-more"
+        onClick={() => {
+          onClose()
+          openChatConfig(chat.id, 'model')
+        }}
+        className="-mx-1.5 -mb-1.5 flex h-8 w-[calc(100%+12px)] items-center gap-2 rounded-lg px-2.5 text-left text-[13px] text-muted hover:bg-hover hover:text-fg"
+      >
+        <span className="min-w-0 flex-1 truncate">
+          Configurações do chat (valem para todas as sessões)
+        </span>
+        <ChevronRight className="size-4 shrink-0 text-faint" />
+      </button>
+    </div>
   )
 }

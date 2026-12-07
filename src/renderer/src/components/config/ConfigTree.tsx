@@ -289,7 +289,13 @@ export function ConfigTree(props: ConfigTreeProps): React.JSX.Element {
     'chat/compaction': {
       description: 'Tamanho da janela, quando sugerir e como compactar',
       summary: compactionSummary(cfg),
-      inherit: ['contextWindow', 'compactThreshold', 'autoCompact', 'compactPrompt'],
+      inherit: [
+        'contextWindow',
+        'compactThreshold',
+        'autoCompact',
+        'autoCompactThreshold',
+        'compactPrompt'
+      ],
       render: () => (
         <Flat value={{}}>
           {chat ? (

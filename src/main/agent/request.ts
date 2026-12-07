@@ -36,6 +36,7 @@ import { activeHistory, isDisplayOnly } from '@shared/context'
 import { withOpenFiles } from '@shared/openFile'
 import { withCallNotes } from '@shared/voiceCallMarks'
 import { withoutCallAudioTags } from '@shared/audioTags'
+import { INTERRUPT_NOTICE, interruptPending, withInterruptNotices } from '@shared/interrupted'
 import { bwrapAvailable, shellLabel } from '../tools/bash'
 import { expandAttachments, hoistToolMedia } from '../attachments'
 import { attachmentCopyDir, withAttachmentPaths } from '../attachmentCopies'
@@ -176,10 +177,35 @@ export const nativeHostsForTests = (): string[] => [...nativeTestHosts]
  * compactação, pré-visualização da request). Os marcadores da chamada saem como mensagem e deixam a
  * nota deles na mensagem seguinte do usuário (`withCallNotes`); as tags de voz das respostas da
  * chamada só ficam num turno de chamada com elas ligadas (`keepCallTags` — `withoutCallAudioTags`).
+ * Parada manual (@shared/interrupted): o aviso "[Interrompido manualmente pelo usuário]" no começo
+ * da mensagem do usuário seguinte ao trecho interrompido (a resposta vazia interrompida não vai).
  */
 export const sentMessages = (history: StoredMessage[], keepCallTags = false): StoredMessage[] => {
-  const sent = withCallNotes(activeHistory(history)).filter((m) => !isDisplayOnly(m.meta))
+  const active = activeHistory(history)
+  const sent = withInterruptNotices(
+    withCallNotes(active).filter((m) => !isDisplayOnly(m.meta)),
+    interruptedBeforeBoundary(history, active)
+  )
   return withOpenFiles(keepCallTags ? sent : withoutCallAudioTags(sent))
+}
+
+/**
+ * O trecho interrompido ficou logo antes da fronteira de compactação (parou, compactou e só então
+ * mandou a próxima): o aviso passa para a 1ª mensagem do usuário depois dela.
+ */
+function interruptedBeforeBoundary(history: StoredMessage[], active: StoredMessage[]): boolean {
+  if (active.length === history.length) return false
+  const before = history.slice(0, history.length - active.length)
+  return interruptPending(before.filter((m) => !isDisplayOnly(m.meta)))
+}
+
+/** O histórico termina num trecho interrompido: o aviso vai na próxima mensagem (nota da prévia). */
+export function interruptNoticeAhead(history: StoredMessage[]): boolean {
+  const active = activeHistory(history)
+  return interruptPending(
+    active.filter((m) => !isDisplayOnly(m.meta)),
+    interruptedBeforeBoundary(history, active)
+  )
 }
 
 /** Turno de chamada de voz com as tags de voz valendo (pedidas E a voz as interpreta)? */
@@ -933,7 +959,12 @@ export function buildRequest(
   const notes = [
     ...toolSearchNotes(toolSearch, plan.full.length),
     ...support.notes,
-    ...attachmentNotes
+    ...attachmentNotes,
+    ...(interruptNoticeAhead(history)
+      ? [
+          `A última resposta foi interrompida por você: a sua próxima mensagem vai ao modelo com "${INTERRUPT_NOTICE}" no começo.`
+        ]
+      : [])
   ]
   const extras = { ...(notes.length ? { notes } : {}), toolSearch }
 

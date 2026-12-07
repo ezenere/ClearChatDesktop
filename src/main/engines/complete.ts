@@ -63,7 +63,8 @@ export async function engineComplete(
     }
   )
   if (r.kind === 'error') throw new Error(r.error)
-  if (r.kind === 'aborted') throw new Error('Cancelado.')
+  // 'yielded' não acontece aqui (sem `cutAtBoundary`)
+  if (r.kind !== 'final') throw new Error('Cancelado.')
   if (!acc.content && r.text) acc.content = r.text
   acc.completed = true
   return acc

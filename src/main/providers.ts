@@ -11,6 +11,7 @@ import { listElevenLabsModels } from './voice/elevenlabs'
 import { claudeAccountProblem, type ClaudeModelOption } from './engines/claudeCode'
 import type { ReasoningEffort } from '@shared/types'
 import { parseChatgptModels } from '@shared/chatgpt'
+import { modelNameFor } from '@shared/models'
 
 const CACHE_MS = 5 * 60_000
 const cache = new Map<string, { at: number; key: string; models: ModelInfo[] }>()
@@ -303,4 +304,51 @@ export async function testProvider(p: ProviderTestInput): Promise<ProviderTestRe
  */
 export function cachedModelInfo(providerId: string, model: string): ModelInfo | undefined {
   return cache.get(providerId)?.models.find((m) => m.id === model)
+}
+
+/**
+ * Nome legível de `model` para `MessageMeta.modelName` e o anúncio ao vivo (protocolo 1.21.0,
+ * §4.3.8): o `name` da lista em cache do provedor (sem rede, qualquer idade), limpo e cortado
+ * (`modelNameFor`). Id fora da lista com `requested` (o modelo pedido no turno) → o nome do pedido:
+ * os motores de assinatura respondem com o id resolvido do apelido (`haiku` → `claude-haiku-…`).
+ */
+export function cachedModelName(
+  providerId: string | null | undefined,
+  model: string | null | undefined,
+  requested?: string | null
+): string | undefined {
+  const list = providerId ? cache.get(providerId)?.models : undefined
+  if (!list || !model) return undefined
+  const own = (id: string): string | undefined =>
+    modelNameFor(id, list.find((m) => m.id === id)?.name)
+  return modelNameFor(
+    model,
+    own(model) ?? (requested && requested !== model ? own(requested) : undefined)
+  )
+}
+
+/** Busca da lista só para os nomes: no máximo 1 tentativa por provedor neste intervalo. */
+const NAME_WARM_MS = 10 * 60_000
+const nameWarm = new Map<string, number>()
+
+/**
+ * `cachedModelName` com o provedor; sem a lista dele em cache, dispara a busca em segundo plano
+ * (`listModels`, no máximo 1 tentativa por provedor a cada 10 min; falha engolida) para as próximas
+ * mensagens saírem com o nome — o turno nunca espera a rede.
+ */
+export function modelNameNow(
+  provider: Provider | null | undefined,
+  model: string | null | undefined,
+  requested?: string | null
+): string | undefined {
+  if (!provider || !model) return undefined
+  if (!cache.has(provider.id)) {
+    const last = nameWarm.get(provider.id)
+    if (last === undefined || Date.now() - last >= NAME_WARM_MS) {
+      nameWarm.set(provider.id, Date.now())
+      void listModels(provider).catch(() => undefined)
+    }
+    return undefined
+  }
+  return cachedModelName(provider.id, model, requested)
 }

@@ -54,6 +54,7 @@ export const PRESET_FIELDS = [
   'contextWindow',
   'compactThreshold',
   'autoCompact',
+  'autoCompactThreshold',
   'compactPrompt',
   'maxToolOutputChars',
   'confineToRoot',

@@ -18,7 +18,14 @@ import {
   type PickerModels,
   type PickerRow
 } from '../src/renderer/src/lib/modelPicker.ts'
-import { defaultModelRef, resolvePresetModel, sessionProviderId } from '../src/shared/models.ts'
+import {
+  MODEL_NAME_MAX_CHARS,
+  defaultModelRef,
+  modelLabel,
+  modelNameFor,
+  resolvePresetModel,
+  sessionProviderId
+} from '../src/shared/models.ts'
 import type { ModelInfo } from '../src/shared/types.ts'
 
 const OR = { id: 'or', name: 'OpenRouter' }
@@ -278,4 +285,43 @@ test('subsessão fica no seu provedor; principal segue o do chat', () => {
   assert.equal(sessionProviderId(cfg, { depth: 1, providerId: 'or' }), 'or')
   assert.equal(sessionProviderId(cfg, { depth: 2, providerId: null }), 'an') // antiga
   assert.equal(sessionProviderId(cfg, null), 'an')
+})
+
+test('modelNameFor (1.21.0): nome limpo e cortado; vazio ou igual ao id não grava', () => {
+  assert.equal(
+    modelNameFor('anthropic/claude-sonnet-5.5', 'Anthropic: Claude Sonnet 5.5'),
+    'Anthropic: Claude Sonnet 5.5'
+  )
+  assert.equal(modelNameFor('m', '  Meu   modelo\n x '), 'Meu modelo x', 'espaços normalizados')
+  assert.equal(modelNameFor('m', ''), undefined)
+  assert.equal(modelNameFor('m', '   '), undefined)
+  assert.equal(modelNameFor('m', null), undefined)
+  assert.equal(modelNameFor('m', undefined), undefined)
+  assert.equal(modelNameFor('gpt-4o', 'gpt-4o'), undefined, 'igual ao id: nada a acrescentar')
+  assert.equal(modelNameFor(' gpt-4o ', ' gpt-4o'), undefined, 'igual ao id depois de limpar')
+  assert.equal(modelNameFor(null, 'Nome'), 'Nome', 'sem id: o nome vale')
+  const long = modelNameFor('m', 'x'.repeat(100))
+  assert.equal(long?.length, MODEL_NAME_MAX_CHARS)
+  assert.equal(MODEL_NAME_MAX_CHARS, 64)
+  // corta por caractere (code point), sem partir um emoji no meio
+  const emoji = modelNameFor('m', '🙂'.repeat(70))!
+  assert.equal(Array.from(emoji).length, 64)
+  assert.equal(emoji, '🙂'.repeat(64))
+})
+
+test('modelLabel (1.21.0): o gravado, senão o da lista, senão o id sem o fornecedor', () => {
+  const id = 'anthropic/claude-sonnet-5.5'
+  assert.equal(modelLabel(id, 'Claude Sonnet 5.5', 'Lista'), 'Claude Sonnet 5.5')
+  assert.equal(
+    modelLabel(id, undefined, 'Anthropic: Claude Sonnet 5.5'),
+    'Anthropic: Claude Sonnet 5.5'
+  )
+  assert.equal(modelLabel(id, '  ', null, ''), 'claude-sonnet-5.5', 'sem nome: id sem o prefixo')
+  assert.equal(modelLabel(id, id), 'claude-sonnet-5.5', 'nome igual ao id não conta')
+  assert.equal(modelLabel(id), 'claude-sonnet-5.5')
+  assert.equal(modelLabel('gpt-4o'), 'gpt-4o', 'sem fornecedor: o id')
+  assert.equal(modelLabel('/x'), '/x', 'barra no início não é fornecedor')
+  assert.equal(modelLabel('a/b/c'), 'b/c', 'só o 1º segmento sai')
+  assert.equal(modelLabel(null), '')
+  assert.equal(modelLabel(undefined, 'Nome'), 'Nome')
 })

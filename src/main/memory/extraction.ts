@@ -8,6 +8,7 @@ import { DEFAULT_APP_SIGNATURE, resolveAppSignatureHeaders } from '@shared/appSi
 import { activeHistory, isDisplayOnly } from '@shared/context'
 import { contentText } from '@shared/attachments'
 import { withStoredOpenFile } from '@shared/openFile'
+import { isEmptyInterrupted } from '@shared/interrupted'
 import { DEFAULT_MEMORY_EXTRACTION_PROMPT } from '@shared/defaults'
 import { MEMORY_LIMITS as ML } from '@shared/limits'
 import type { MemoryExtractionResult } from '@shared/memory'
@@ -69,6 +70,8 @@ export function extractionConversation(
       const t = contentText(withStoredOpenFile(m).message.content as never).trim()
       if (t) blocks.push(`${m.meta.synthetic ? '[app]' : 'Usuário'}: ${t}`)
     } else if (msg.role === 'assistant') {
+      // marcador da interrupção (§4.3.8): o texto dele é o aviso, não fala do assistente
+      if (isEmptyInterrupted(m)) continue
       const t = (msg.content ?? '').trim()
       const calls = (msg.tool_calls ?? []).map(
         (c) => `(chamou ${c.function.name} ${clip(c.function.arguments ?? '', 200)})`

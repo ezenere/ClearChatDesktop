@@ -45,12 +45,13 @@ import { setToolShellInfo } from '@shared/shellInfo'
 import { normalizeApprovalSettings, type ApprovalItemDecision } from '@shared/approvalPolicy'
 import { touchedUnits, withoutUnits } from '@shared/chatInherit'
 import { trackFailure, type SubFailure } from '../lib/subFailures'
+import { dropComposerDrafts } from '../lib/composerDrafts'
 import type { UpdateStatus } from '@shared/updates'
 import type { VoiceMessageMeta } from '@shared/voiceCallMarks'
 import { createBranchSelects } from '../lib/branchSelects'
 import { loadVoiceSettings } from '../lib/voice/voiceSettings'
 import { canAutoOpen } from '../lib/fileSources'
-import { newerQuota } from '../lib/quotaRings'
+import { newerQuota, quotaKey } from '../lib/quotaRings'
 import { nextReasoningClock, type ReasoningClock } from '../lib/reasoning'
 import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, parsePanelWidth } from '../lib/panelLayout'
 import { VOICE_CALL_INACTIVE, type VoiceCallState } from '@shared/voice'
@@ -272,7 +273,7 @@ interface State {
   /** Incrementado a cada `memory-changed` (listas e preview recarregam). */
   memoryTick: number
   /** Cota da assinatura dos motores deste computador (chip ao lado do modelo). */
-  engineQuota: Partial<Record<EngineQuota['kind'], EngineQuota>>
+  engineQuota: Partial<Record<string, EngineQuota>> // chave: `quotaKey` (ChatGPT por provedor)
   /** Coleção/memória a abrir em Configurações → Memórias. */
   memoryFocus: MemoryFocus | null
   /** Incrementado a cada `skills-changed` (listas de skills recarregam). */
@@ -562,6 +563,31 @@ function patchedConfig(cfg: ChatConfig, patch: Partial<ChatConfig>): ChatConfig 
 function withPending(chat: Chat): Chat {
   const p = pending.get(chat.id)
   return p ? { ...chat, config: patchedConfig(chat.config, p.patch) } : chat
+}
+
+/** Sessões do chat que o store conhece (as que tiveram composer montado estão aqui). */
+function sessionIdsOf(sessions: Record<string, Session>, chatId: string): string[] {
+  return Object.values(sessions)
+    .filter((ss) => ss.chatId === chatId)
+    .map((ss) => ss.id)
+}
+
+/**
+ * Sessões apagadas (chat apagado, subagente removido): o que o composer delas guardava sai junto —
+ * o rascunho do texto (lib/composerDrafts, apagado aqui) e os anexos/skills pendentes (o patch).
+ */
+function dropComposerState(
+  s: Pick<State, 'pendingAttachments' | 'pendingSkills'>,
+  sessionIds: string[]
+): Pick<State, 'pendingAttachments' | 'pendingSkills'> {
+  dropComposerDrafts(sessionIds)
+  const drop = <T>(rec: Record<string, T>): Record<string, T> => {
+    if (!sessionIds.some((id) => id in rec)) return rec
+    const next = { ...rec }
+    for (const id of sessionIds) delete next[id]
+    return next
+  }
+  return { pendingAttachments: drop(s.pendingAttachments), pendingSkills: drop(s.pendingSkills) }
 }
 
 /** Settings de "Novos chats" que a herança lê (mudá-las muda os chats que herdam). */
@@ -1100,6 +1126,7 @@ export const useStore = create<Store>()((set, get) => ({
         subFailures: Object.fromEntries(
           Object.entries(s.subFailures).filter(([, f]) => f.chatId !== chatId)
         ),
+        ...dropComposerState(s, sessionIdsOf(s.sessions, chatId)),
         view
       }
     })
@@ -1726,6 +1753,7 @@ function applyEvent(e: AgentEvent): void {
           questions: s.questions.filter((q) => q.sessionId !== e.sessionId),
           retries: s.retries.filter((r) => r.sessionId !== e.sessionId),
           subFailures: drop(s.subFailures),
+          ...dropComposerState(s, [e.sessionId]),
           view
         }
       })
@@ -1944,8 +1972,9 @@ function applyEvent(e: AgentEvent): void {
       break
     case 'engine-quota': {
       // a mais nova e nunca vazia (o retorno do pedido em useEngineQuota segue a mesma regra)
-      const q = newerQuota(useStore.getState().engineQuota[e.quota.kind], e.quota)
-      if (q) set((s) => ({ engineQuota: { ...s.engineQuota, [q.kind]: q } }))
+      const key = quotaKey(e.quota)
+      const q = newerQuota(useStore.getState().engineQuota[key], e.quota)
+      if (q) set((s) => ({ engineQuota: { ...s.engineQuota, [key]: q } }))
       break
     }
     case 'mcp-elicit':
@@ -1980,6 +2009,7 @@ function applyEvent(e: AgentEvent): void {
           approvals: s.approvals.filter((a) => a.chatId !== e.chatId),
           questions: s.questions.filter((q) => q.chatId !== e.chatId),
           retries: s.retries.filter((r) => r.chatId !== e.chatId),
+          ...dropComposerState(s, sessionIdsOf(s.sessions, e.chatId)),
           view
         }
       })

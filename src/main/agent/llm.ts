@@ -3,9 +3,19 @@
 // de tools), POST {baseUrl}/messages (SSE nativo — adapters/anthropic.ts).
 import type { StreamDraft, Usage } from '@shared/types'
 import { engineElsewhereText, isEngineKind } from '@shared/providerKinds'
+import { chatgptQuotaFromHeaders, redactSecrets, type ChatgptQuotaUpdate } from '@shared/chatgpt'
 import type { BuiltRequest } from './request'
 import { applyAnthropicEvent, applyAnthropicMessage } from './adapters/anthropic'
-import { applyResponsesEvent, responsesEnded, responsesHttpError } from './adapters/responses'
+import {
+  applyResponsesEvent,
+  ChatgptStreamError,
+  responsesEnded,
+  responsesHttpError,
+  summaryRejected,
+  takeResponsesQuota,
+  takeResponsesSignals,
+  withAutoSummary
+} from './adapters/responses'
 
 export interface AccToolCall {
   id: string
@@ -238,6 +248,44 @@ export function setChatgptTokenSource(fn: ChatgptTokenSource | null): void {
 }
 
 /**
+ * Assinatura ChatGPT: quem recebe o que os turnos dizem da cota (engines/quota.ts — cabeçalhos/
+ * eventos de rate limit, limite atingido, turno ok) e o log de depuração (chatgpt/debugLog.ts —
+ * corpos de erro crus, cabeçalhos da 1ª resposta, sinais do stream; nunca o token). Registrado no
+ * início do app; sem registro, só o console com CLEARCHAT_DEBUG.
+ */
+export interface ChatgptObserver {
+  quota?: (providerId: string, update: ChatgptQuotaUpdate) => void
+  log?: (line: string) => void
+}
+let chatgptObserver: ChatgptObserver = {}
+export function setChatgptObserver(o: ChatgptObserver | null): void {
+  chatgptObserver = o ?? {}
+}
+const DEBUG = !!process.env['CLEARCHAT_DEBUG']
+function chatgptLog(line: string): void {
+  const safe = redactSecrets(line).slice(0, 8000)
+  try {
+    chatgptObserver.log?.(safe)
+  } catch {
+    /* log nunca derruba a chamada */
+  }
+  if (DEBUG) console.log('[clearchat:chatgpt]', new Date().toISOString(), safe)
+}
+function chatgptQuota(providerId: string | undefined, u: ChatgptQuotaUpdate): void {
+  if (!providerId) return
+  try {
+    chatgptObserver.quota?.(providerId, u)
+  } catch (e) {
+    console.error('[clearchat] chatgpt quota', e)
+  }
+}
+/** Provedores cujos cabeçalhos já foram para o log nesta execução (um registro por provedor). */
+const headersLogged = new Set<string>()
+/** Cabeçalhos que valem o registro: rate limit/cota, retenção, ids do pedido, modelo servido. */
+const LOGGED_HEADER =
+  /ratelimit|rate-limit|primary|secondary|credits|reset|retry-after|buffering|request-id|^openai-|^x-codex|^x-reasoning|content-type|content-encoding/i
+
+/**
  * Faz a chamada streaming. Atualiza `acc` à medida que chegam deltas e chama `onUpdate`.
  * Lança erro legível em HTTP != 2xx, erro no stream ou abort (o parcial fica em `acc`).
  */
@@ -290,12 +338,15 @@ async function doStream(
     const token = await chatgptToken(req.chatgptProviderId, force ? { force } : undefined)
     return { ...req.headers, Authorization: `Bearer ${token}` }
   }
-  const send = async (headers: Record<string, string>): Promise<Response> => {
+  const send = async (
+    headers: Record<string, string>,
+    body: Record<string, unknown> = req.body
+  ): Promise<Response> => {
     try {
       return await fetch(req.url, {
         method: 'POST',
         headers,
-        body: JSON.stringify(req.body),
+        body: JSON.stringify(body),
         signal: sig
       })
     } catch (e) {
@@ -307,24 +358,45 @@ async function doStream(
       )
     }
   }
+  const t0 = Date.now()
   let res = await send(await auth())
   if (res.status === 401 && responses && req.chatgptProviderId) {
     // token recusado: renova uma vez e tenta de novo (persistindo, o erro do servidor aparece)
     await res.body?.cancel().catch(() => {})
     res = await send(await auth(true))
   }
-  if (!res.ok) {
-    let text = ''
+  const providerId = responses ? req.chatgptProviderId : undefined
+  const readText = async (r: Response): Promise<string> => {
     try {
-      text = await res.text()
+      return await r.text()
     } catch {
-      /* ignora */
+      return ''
     }
-    throw new LlmHttpError(
-      (responses ? responsesHttpError(res.status, text) : null) ??
-        readableError(res.status, res.statusText, text),
-      res.status
-    )
+  }
+  let errText: string | null = null
+  if (!res.ok && responses) {
+    errText = await readText(res)
+    // resumo `detailed` recusado para este modelo: o mesmo pedido com `auto`, uma vez
+    const retry = summaryRejected(res.status, errText) ? withAutoSummary(req.body) : null
+    if (retry) {
+      chatgptLog(`resumo "detailed" recusado (${String(req.body.model)}) → "auto": ${errText}`)
+      res = await send(await auth(), retry)
+      errText = res.ok ? null : await readText(res)
+    }
+  }
+  if (providerId) observeChatgptHeaders(providerId, res)
+  if (!res.ok) {
+    const text = errText ?? (await readText(res))
+    if (responses) {
+      const e = responsesHttpError(res.status, text, res.headers.get('retry-after'))
+      chatgptLog(`HTTP ${res.status} ${req.url}: ${text || '(corpo vazio)'}`)
+      if (e.limit === 'usage')
+        chatgptQuota(providerId, {
+          limitReached: e.info.resetsAt ? { resetsAt: e.info.resetsAt } : {}
+        })
+      throw new LlmHttpError(e.text, res.status)
+    }
+    throw new LlmHttpError(readableError(res.status, res.statusText, text), res.status)
   }
 
   const ctype = res.headers.get('content-type') ?? ''
@@ -334,8 +406,11 @@ async function doStream(
   const anthropic = !responses && (req.kind === 'anthropic' || req.api === 'messages')
   const apply = responses ? applyResponsesEvent : anthropic ? applyAnthropicEvent : applyChunk
   if (ctype.includes('application/json')) {
-    if (responses)
-      throw new Error(`O ChatGPT respondeu sem stream: ${(await res.text()).slice(0, 300)}`)
+    if (responses) {
+      const text = await readText(res)
+      chatgptLog(`resposta sem stream (${ctype}): ${text}`)
+      throw new Error(`O ChatGPT respondeu sem stream: ${text.slice(0, 300)}`)
+    }
     // Provider ignorou stream:true — resposta completa em JSON.
     const j = (await res.json()) as Record<string, unknown>
     if (anthropic) applyAnthropicMessage(acc, j)
@@ -353,12 +428,16 @@ async function doStream(
     void reader.cancel().catch(() => {})
   }
   sig.addEventListener('abort', onAbort, { once: true })
+  // assinatura ChatGPT: linha do tempo do stream para o log (tipos de evento, quantos, quando o 1º
+  // chegou e quantas leituras do corpo) — diz se o servidor mandou aos pedaços ou tudo no fim
+  const timeline = responses ? new StreamTimeline(t0) : null
   try {
     while (!done) {
       const { value, done: rdone } = await reader.read()
       kick()
       if (sig.aborted) throw new DOMException('Aborted', 'AbortError')
       if (rdone) break
+      timeline?.read()
       buf += decoder.decode(value, { stream: true })
       let nl: number
       let changed = false
@@ -378,7 +457,10 @@ async function doStream(
         } catch {
           continue
         }
-        apply(acc, chunk)
+        if (responses) {
+          timeline?.event(chunk.type)
+          applyChatgptEvent(acc, chunk, providerId)
+        } else apply(acc, chunk)
         changed = true
         if (anthropic && chunk.type === 'message_stop') {
           done = true
@@ -393,14 +475,108 @@ async function doStream(
     }
     if (sig.aborted) throw new DOMException('Aborted', 'AbortError')
     // Responses: só `response.completed`/`incomplete` diz que acabou — fim do body antes = falha
-    if (responses && !responsesEnded(acc))
+    if (responses && !responsesEnded(acc)) {
+      chatgptLog(
+        `stream sem conclusão (${buf.trim() ? `sobra: ${buf.slice(0, 2000)}` : 'sem sobra'})`
+      )
       throw new Error('A resposta do ChatGPT foi cortada antes de terminar (stream sem conclusão).')
+    }
+    if (responses) chatgptQuota(providerId, { ok: true })
     acc.completed = true
     return acc
   } finally {
     sig.removeEventListener('abort', onAbort)
     if (done) void reader.cancel().catch(() => {})
+    if (timeline)
+      chatgptLog(
+        `stream ${responsesEnded(acc) ? 'concluído' : sig.aborted ? 'interrompido' : 'com falha'} (${String(req.body.model)}): ${timeline.summary()}`
+      )
   }
+}
+
+/**
+ * Linha do tempo de um stream da assinatura ChatGPT (só tipos, contagens e tempos — nada do
+ * conteúdo): "1ª leitura +0,4 s · 37 leituras · response.output_text.delta×120 (+2,1 s…+9,8 s) …".
+ * Tudo chegando numa leitura só, no fim, = o servidor segurou a saída.
+ */
+class StreamTimeline {
+  private reads = 0
+  private firstRead = 0
+  private types = new Map<string, { n: number; first: number; last: number }>()
+  private t0: number
+  constructor(t0: number) {
+    this.t0 = t0
+  }
+  read(): void {
+    if (!this.reads++) this.firstRead = Date.now()
+  }
+  event(type: unknown): void {
+    const k = typeof type === 'string' ? type.slice(0, 80) : '(sem tipo)'
+    const now = Date.now()
+    const s = this.types.get(k)
+    if (s) {
+      s.n++
+      s.last = now
+    } else if (this.types.size < 40) this.types.set(k, { n: 1, first: now, last: now })
+  }
+  summary(): string {
+    const at = (t: number): string => `+${((t - this.t0) / 1000).toFixed(1).replace('.', ',')} s`
+    const evs = [...this.types].map(
+      ([k, s]) => `${k}×${s.n} (${at(s.first)}${s.n > 1 ? `…${at(s.last)}` : ''})`
+    )
+    return `${this.reads ? `1ª leitura ${at(this.firstRead)}` : 'sem leitura'} · ${this.reads} leituras · ${evs.join(' · ') || 'nenhum evento'}`
+  }
+}
+
+/**
+ * Assinatura ChatGPT: cabeçalhos da resposta → cota (família `x-<limite>-primary-…` do Codex) e,
+ * na 1ª resposta de cada provedor nesta execução, o registro dos cabeçalhos que interessam ao
+ * diagnóstico (cota/retenção/ids — nunca Authorization, que é do pedido).
+ */
+function observeChatgptHeaders(providerId: string, res: Response): void {
+  const h: Record<string, string> = {}
+  res.headers.forEach((v, k) => (h[k.toLowerCase()] = v))
+  const windows = chatgptQuotaFromHeaders(h)
+  if (windows.length) chatgptQuota(providerId, { windows })
+  // retenção da saída por segurança (`x-codex-safety-buffering-*` no Codex): toda vez
+  const buffering = Object.entries(h).filter(([k]) => k.includes('safety-buffering'))
+  if (buffering.length)
+    chatgptLog(
+      `safety_buffering (cabeçalho) ${buffering.map(([k, v]) => `${k}: ${v}`).join(' | ')}`
+    )
+  if (!headersLogged.has(providerId)) {
+    headersLogged.add(providerId)
+    const shown = Object.entries(h)
+      .filter(([k]) => LOGGED_HEADER.test(k))
+      .map(([k, v]) => `${k}: ${v.slice(0, 200)}`)
+    const others = Object.keys(h).filter((k) => !LOGGED_HEADER.test(k))
+    chatgptLog(
+      `HTTP ${res.status} cabeçalhos — ${shown.join(' | ') || '(nenhum de cota)'}${others.length ? ` · outros: ${others.join(', ')}` : ''}`
+    )
+  }
+}
+
+/** Evento SSE da assinatura ChatGPT: aplica, entrega a cota/sinais e registra o erro cru. */
+function applyChatgptEvent(
+  acc: StreamAccumulator,
+  ev: Record<string, unknown>,
+  providerId: string | undefined
+): void {
+  try {
+    applyResponsesEvent(acc, ev)
+  } catch (e) {
+    if (e instanceof ChatgptStreamError) {
+      chatgptLog(`erro no stream: ${e.raw || '(sem corpo)'}`)
+      if (e.limit === 'usage')
+        chatgptQuota(providerId, {
+          limitReached: e.info.resetsAt ? { resetsAt: e.info.resetsAt } : {}
+        })
+    }
+    throw e
+  }
+  const windows = takeResponsesQuota(acc)
+  if (windows) chatgptQuota(providerId, { windows })
+  for (const s of takeResponsesSignals(acc)) chatgptLog(s)
 }
 
 /**

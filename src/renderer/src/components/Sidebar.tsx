@@ -25,7 +25,7 @@ import { UpdateNotice } from './UpdateNotice'
 
 export function Sidebar(): React.JSX.Element {
   const allChats = useStore((s) => s.chats)
-  // chats ao vivo de outros dispositivos ficam na seção "Ao vivo em <host>" (só memória, §23)
+  // chats ao vivo de outros dispositivos ficam na seção deles, por host (só memória, §23)
   const chats = useMemo(() => allChats.filter((c) => !c.liveViewer), [allChats])
   const view = useStore((s) => s.view)
   const goNew = useStore((s) => s.goNew)

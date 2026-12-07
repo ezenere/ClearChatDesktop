@@ -233,6 +233,14 @@ balão. `windowColors()` dá o fundo da janela e a cor dos botões nativos.
   mensagem (ou sobre a faixa, entre chamadas) ou o foco nela (`meta-reveal` dentro de `group/msg`;
   `.step-meta` — diretório do shell — dentro de `.chat-step`). O espaço fica reservado — nada pula.
 - **Separador de dia**: 13 px `text-subtle`, centralizado, sem linhas laterais.
+- **Troca de modelo/provedor** (pedido do usuário 2026-12-07; `ModelSwitch` no `MessageList.tsx`,
+  regra `modelSwitchIds` em `@shared/models`): marcador de sistema (`.chat-marker`) antes da 1ª
+  resposta do modelo/provedor novo — ícone `ArrowRightLeft` 14 + "Agora: **<modelo>** · <provedor>"
+  (13 px `subtle`, o nome do modelo 500 `muted`; o id completo na dica, mono). Fica dentro da linha da
+  resposta (como o do dia) e fecha o trecho do trilho — a linha nunca passa por cima dele.
+- **Resposta interrompida**: "× Interrompida pelo usuário" (12 px `subtle`) depois do texto; no
+  marcador da parada antes do texto (`kind: 'interrupt-notice'`), só o raciocínio e a marca — nunca
+  o `content`. Dica com o aviso exato que vai ao modelo.
 - **Código**: **nunca moldura dentro de moldura.** Dentro de um balão o bloco não tem borda nem
   raio próprios: vira uma faixa de ponta a ponta do balão, um tom mais fundo (`bg` 60% sobre
   `surface`), com o cabeçalho (linguagem em pílula · Copiar) e o código alinhados ao texto; o

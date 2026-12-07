@@ -1,7 +1,7 @@
 // Chats só ao vivo na UI (docs/SYNC_PROTOCOL.md §23): ícone na barra do composer com o popover de
 // onde o chat fica e "Salvar online" / "Tirar do servidor" (§23.8; o "Tirar do servidor" de um chat
-// online fica no popover do host) e a seção "Ao vivo em <host>" da sidebar com os chats ao vivo de
-// OUTROS dispositivos (só memória, §23.5).
+// online fica no popover do host) e a seção da sidebar com os chats ao vivo de OUTROS dispositivos,
+// agrupados por host com o ícone e o nome dele (só memória, §23.5).
 import { Radio } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import type { Chat } from '@shared/types'
@@ -17,7 +17,7 @@ import { useHostInfo, useStorageAction } from './hooks'
 /**
  * Ícone de chat só ao vivo na barra do composer (no lugar do ícone do host): neutro, como o do
  * computador de um chat salvo online. Clique → popover com onde o chat fica e, no host, "Salvar
- * online" (com a confirmação de antes). No visualizador ("Ao vivo em <host>"), só o estado.
+ * online" (com a confirmação de antes). No visualizador (rótulo = o nome do host), só o estado.
  */
 export function LiveIndicator({
   chat,
@@ -33,20 +33,18 @@ export function LiveIndicator({
   const live = info?.live
   if (!info || !live) return null
   const viewer = live.role === 'viewer'
+  // no visualizador o rótulo é só o nome do dispositivo (o ícone já diz "ao vivo")
   const label = viewer
     ? live.status === 'online'
-      ? `Ao vivo em ${live.hostName}`
+      ? live.hostName
       : `Reconectando a ${live.hostName}…`
     : live.unsupported
       ? 'Só neste dispositivo — o servidor não suporta chats ao vivo'
       : live.announced
         ? 'Só ao vivo: os outros dispositivos o veem enquanto este app estiver aberto'
         : 'Só ao vivo (ainda não visível nos outros dispositivos)'
-  const title = viewer
-    ? `Ao vivo em ${live.hostName}`
-    : live.unsupported
-      ? 'Só neste dispositivo'
-      : 'Só ao vivo'
+  const ariaLabel = viewer && live.status === 'online' ? `Chat ao vivo: ${live.hostName}` : label
+  const title = viewer ? live.hostName : live.unsupported ? 'Só neste dispositivo' : 'Só ao vivo'
   const text = viewer
     ? live.status === 'online'
       ? `Este chat fica só em ${live.hostName}; você o vê ao vivo (nada é gravado aqui).`
@@ -62,7 +60,7 @@ export function LiveIndicator({
           type="button"
           data-testid="live-indicator"
           data-role={live.role}
-          aria-label={label}
+          aria-label={ariaLabel}
           aria-expanded={open}
           onClick={(e) => {
             e.stopPropagation()
@@ -103,17 +101,19 @@ export function LiveIndicator({
   )
 }
 
-/** Seção "Ao vivo em <host>" da sidebar (chats ao vivo de outros dispositivos). */
+/** Seção da sidebar com os chats ao vivo de outros dispositivos: um grupo por host (ícone + nome). */
 export function LiveChatsSection(): React.JSX.Element | null {
   const list = useStore((s) => s.liveChats)
   const view = useStore((s) => s.view)
   const opening = useStore((s) => s.liveOpening)
   const openLiveChat = useStore((s) => s.openLiveChat)
   const groups = useMemo(() => {
-    const m = new Map<string, { name: string; items: LiveChatView[] }>()
+    const m = new Map<string, { name: string; away: boolean; items: LiveChatView[] }>()
     for (const c of list) {
-      const g = m.get(c.host.deviceId) ?? { name: c.host.name, items: [] }
+      const g = m.get(c.host.deviceId) ?? { name: c.host.name, away: false, items: [] }
       g.items.push(c)
+      // host em queda (ou a lista assentando depois do reinício do servidor): "Reconectando <host>"
+      if (c.host.status !== 'online' || c.settling) g.away = true
       m.set(c.host.deviceId, g)
     }
     return [...m.values()]
@@ -123,13 +123,22 @@ export function LiveChatsSection(): React.JSX.Element | null {
     <div data-testid="live-section">
       {groups.map((g) => (
         <div key={g.name} className="mb-1">
-          <div className="flex h-8 items-center gap-1.5 px-2.5 text-[13px] text-subtle">
+          <div
+            data-testid="live-host"
+            className={cn(
+              'flex h-8 items-center gap-1.5 px-2.5 text-[13px]',
+              g.away ? 'text-faint' : 'text-subtle'
+            )}
+          >
             <Radio className="size-3 text-faint" />
-            <span className="truncate">Ao vivo em {g.name}</span>
+            <span className="truncate">{g.away ? `Reconectando ${g.name}` : g.name}</span>
           </div>
           {g.items.map((c) => {
             const active = view.kind === 'chat' && view.chatId === c.chatId
             const status = liveStatusLabel(c.status, c.settling ? 'grace' : c.host.status)
+            // a bolinha é o estado do CHAT (= celular): em execução = verde pulsando, pedindo algo =
+            // amarela; host reconectando = nada (o aviso vai no nome do host)
+            const away = c.host.status !== 'online' || c.settling
             return (
               <div
                 key={c.chatId}
@@ -147,17 +156,14 @@ export function LiveChatsSection(): React.JSX.Element | null {
                 <span className="min-w-0 flex-1 truncate">{c.title || 'Novo chat'}</span>
                 {opening[c.chatId] ? (
                   <Spinner className="size-3" />
-                ) : c.status !== 'idle' || c.host.status !== 'online' || c.settling ? (
+                ) : !away && c.status !== 'idle' ? (
                   <Tip label={status}>
                     <span
                       data-testid="live-chat-status"
+                      data-status={c.status}
                       className={cn(
                         'size-1.5 shrink-0 rounded-full',
-                        c.host.status !== 'online' || c.settling
-                          ? 'bg-faint'
-                          : c.status === 'waiting'
-                            ? 'bg-warning'
-                            : 'animate-pulse-soft bg-accent-strong'
+                        c.status === 'waiting' ? 'bg-warning' : 'animate-pulse-soft bg-success'
                       )}
                     />
                   </Tip>

@@ -1,7 +1,8 @@
 // Registro dos handlers IPC (ipcMain.handle) — um para cada canal em `IPC` (src/shared/ipc.ts).
 // Handlers recebem os argumentos posicionais na mesma ordem da API do preload.
 import { scheduler } from './schedule/service'
-import { isEngineKind } from '@shared/providerKinds'
+import { isChatProvider, isEngineKind } from '@shared/providerKinds'
+import { parseSubagentModelRef, subagentModelBlock } from '@shared/subagentModel'
 import { withoutStaleNative } from '@shared/toolSearch'
 import * as mcpApi from './mcp/api'
 import * as mcpOAuth from './mcp/oauth'
@@ -873,7 +874,12 @@ export function registerIpc(): void {
     },
 
     // ---- motores de assinatura: cota (sem gastar cota) ----
-    [IPC.engines.quota]: async (kind: unknown, force?: unknown) => {
+    [IPC.engines.quota]: async (kind: unknown, force?: unknown, providerId?: unknown) => {
+      // assinatura ChatGPT: só o que os turnos trouxeram (não há leitura grátis para refazer)
+      if (kind === 'chatgpt')
+        return typeof providerId === 'string'
+          ? (await import('./engines/quota')).chatgptQuota(providerId)
+          : null
       if (!isEngineKind(kind)) return null
       const { engineQuota } = await import('./engines/quota')
       return engineQuota(kind, force === true)
@@ -979,6 +985,40 @@ export function registerIpc(): void {
       const v = syncEngine()?.liveViewer
       if (v?.chatOfSession(sessionId) && !sessionsRepo.get(sessionId)) return v.messages(sessionId)
       return messagesRepo.listAll(sessionId)
+    },
+    // modelo de um subagente (pílula do composer na subsessão): grava provider_id + model da
+    // subsessão (o trigger do sync a marca; `session-updated` atualiza a tela). O runner relê a
+    // sessão a cada chamada → vale na próxima, inclusive rodando ou dormindo. Sessão é conteúdo:
+    // só onde o chat executa (sem comando remoto para isso — `subagentModelBlock`).
+    [IPC.sessions.setModel]: (sessionId: string, ref: unknown) => {
+      const next = parseSubagentModelRef(ref)
+      if (!next) throw new Error('Modelo inválido.')
+      const e = syncEngine()
+      const cur = sessionsRepo.get(sessionId)
+      const chatId = cur?.chatId ?? chatOfSession(sessionId)
+      if (chatId && e && (e.active || e.host.isViewerChat(chatId))) {
+        const block = subagentModelBlock(e.chatInfo(chatId))
+        if (block) throw new Error(block)
+      }
+      if (!cur) throw new Error('Sessão não encontrada.')
+      if (cur.depth < 1)
+        throw new Error(
+          'A sessão principal usa o modelo do chat — troque nas configurações do chat.'
+        )
+      const provider = providersRepo.get(next.providerId)
+      if (!provider || !isChatProvider(provider)) throw new Error('Provedor não encontrado.')
+      return gateChat(
+        cur.chatId,
+        'session.model',
+        { sessionId, ...next },
+        () => {
+          const s = sessionsRepo.setModelRef(sessionId, next.providerId, next.model)
+          if (!s) throw new Error('Sessão não encontrada.')
+          emit({ type: 'session-updated', session: s })
+          return s
+        },
+        { purpose: 'edit' }
+      )
     },
 
     // ---- messages ----

@@ -13,6 +13,7 @@ import {
   normalizeAppSignatureId
 } from '@shared/appSignatures'
 import { ITEM_LABEL, normalizeChatModes } from '@shared/approvalPolicy'
+import { autoCompactThreshold } from '@shared/context'
 import { LIMITS } from '@shared/limits'
 import type { MemoryConfig } from '@shared/memory'
 import type { SkillsConfig } from '@shared/skills'
@@ -118,7 +119,9 @@ export function compactionSummary(cfg: ChatConfig): SectionSummary {
     changes.push(`janela ${num(cfg.contextWindow)}`)
   const pct = Math.round((cfg.compactThreshold ?? DEFAULT_COMPACT_THRESHOLD) * 100)
   if (pct !== Math.round(DEFAULT_COMPACT_THRESHOLD * 100)) changes.push(`sugere em ${pct}%`)
-  if (cfg.autoCompact) changes.push('automática')
+  // limite próprio da automática (1.21.0); sem ele, o da sugestão
+  const auto = cfg.autoCompactThreshold != null ? Math.round(autoCompactThreshold(cfg) * 100) : pct
+  if (cfg.autoCompact) changes.push(auto !== pct ? `automática em ${auto}%` : 'automática')
   if (cfg.compactPrompt != null) changes.push('prompt personalizado')
   return changedSummary(changes, `padrão · sugere em ${pct}%`)
 }

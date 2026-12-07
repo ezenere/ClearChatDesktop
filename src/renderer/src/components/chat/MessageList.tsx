@@ -2,6 +2,7 @@ import {
   AlarmClock,
   AlarmClockOff,
   ArrowDown,
+  ArrowRightLeft,
   Bot,
   Brain,
   ChevronRight,
@@ -39,6 +40,8 @@ import { isSiblingKind, splitSiblingText } from '@shared/siblings'
 import { isContextLengthError, isDisplayOnly, latestBoundaryIndex } from '@shared/context'
 import { isBranchEditable, selectionToReach, selEquals, type BranchSel } from '@shared/branches'
 import { messageAttachments, messageSkills } from '@shared/attachments'
+import { modelLabel, modelSwitchIds, sessionProviderId } from '@shared/models'
+import { INTERRUPT_NOTICE, isEmptyInterrupted } from '@shared/interrupted'
 import {
   memo,
   useCallback,
@@ -374,13 +377,32 @@ function ToolSearchChips({ native }: { native?: NativeTurn }): React.JSX.Element
   )
 }
 
+/**
+ * Modelo de uma chamada nas informações dela: o nome legível (`meta.modelName`, gravado pelo host —
+ * protocolo 1.21.0 —, senão `listed`, o da lista em cache do provedor da sessão, senão o id sem o
+ * fornecedor), com o id completo na dica.
+ */
+function ModelName({ msg, listed }: { msg: StoredMessage; listed?: string }): React.JSX.Element {
+  const model = msg.meta.model ?? ''
+  return (
+    <Tip label={<span className="font-mono">{model}</span>}>
+      <span data-testid="msg-model" className="truncate">
+        {modelLabel(model, msg.meta.modelName, listed)}
+      </span>
+    </Tip>
+  )
+}
+
 function UsageFooter({
   msg,
   judge,
+  listed,
   reveal = true
 }: {
   msg: StoredMessage
   judge?: JudgeTotals | null
+  /** Nome do modelo da chamada na lista em cache do provedor da sessão. */
+  listed?: string
   /** Só aparece no hover da mensagem (rodapé); false = sempre (dentro do tooltip da hora do trilho). */
   reveal?: boolean
 }): React.JSX.Element | null {
@@ -391,7 +413,7 @@ function UsageFooter({
   if (msg.meta.model)
     parts.push({
       truncate: true,
-      node: <span className="truncate">{msg.meta.model}</span>
+      node: <ModelName msg={msg} listed={listed} />
     })
   if (u) {
     parts.push({
@@ -516,6 +538,30 @@ function DaySeparator({ ts, now }: { ts: number; now: number }): React.JSX.Eleme
   )
 }
 
+/**
+ * Troca de modelo/provedor na conversa (protocolo 1.21.0, §4.3.8 — `modelSwitchIds`): antes da 1ª
+ * resposta do par novo, "Agora: <modelo> · <provedor>" como marcador de sistema (DESIGN §6); o id
+ * completo na dica. `listed` = o nome na lista em cache do provedor da sessão.
+ */
+function ModelSwitch({ msg, listed }: { msg: StoredMessage; listed?: string }): React.JSX.Element {
+  const model = msg.meta.model ?? ''
+  const provider = msg.meta.providerName
+  return (
+    <div data-testid="model-switch" className="chat-marker select-none">
+      <ArrowRightLeft className="size-3.5 shrink-0" aria-hidden />
+      <Tip label={<span className="font-mono">{model}</span>}>
+        <span data-testid="model-switch-label" className="min-w-0 cursor-default truncate">
+          Agora:{' '}
+          <span className="font-medium text-muted">
+            {modelLabel(model, msg.meta.modelName, listed)}
+          </span>
+          {provider && ` · ${provider}`}
+        </span>
+      </Tip>
+    </div>
+  )
+}
+
 /** "Agora" que muda à meia-noite local (e ao voltar o foco, p/ cobrir suspensão) — Hoje → Ontem. */
 function useToday(): number {
   const [now, setNow] = useState(() => Date.now())
@@ -566,7 +612,9 @@ function MessageActions({
 }): React.JSX.Element {
   const run = useStore((s) => s.run)
   const [confirm, setConfirm] = useState(false)
-  const text = messageText(msg.message.content)
+  // marcador da interrupção (§4.3.8): nada a copiar nem a editar (o texto dele é o aviso)
+  const marker = isEmptyInterrupted(msg)
+  const text = marker ? '' : messageText(msg.message.content)
   return (
     <div
       className={cn(
@@ -578,7 +626,7 @@ function MessageActions({
     >
       <MessageInfo msg={msg} />
       {text && <CopyButton text={text} label="" className="w-6 justify-center" />}
-      {canEdit && (
+      {canEdit && !marker && (
         <ActionBtn label="Editar" onClick={onEdit}>
           <Pencil className="size-3.5" />
         </ActionBtn>
@@ -844,17 +892,25 @@ function SyntheticMessage({
   )
 }
 
+/**
+ * Barra vermelha do erro. `enter` = entra com o deslize (só o erro que CHEGOU agora): antes ela
+ * deslizava a cada montagem — abrir/voltar à conversa, a janela de mensagens remontando ao rolar —,
+ * e a barra subia 8 px sozinha logo depois de aparecer (2026-12-07, "eu rolo para baixo para ver a
+ * barra vermelha e ele lentamente sobe um pouco"). Mesma regra das mensagens (`useEnter`).
+ */
 function ErrorRow({
   text,
   onDismiss,
-  action
+  action,
+  enter = false
 }: {
   text: string
   onDismiss?: () => void
   action?: ReactNode
+  enter?: boolean
 }): React.JSX.Element {
   return (
-    <div className="alert alert-danger my-2 animate-slide-up">
+    <div className={cn('alert alert-danger my-2', enter && 'animate-slide-up')}>
       <CircleAlert />
       <div className="min-w-0 flex-1">
         <div className="font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap text-danger">
@@ -880,10 +936,13 @@ function ErrorMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React.JSX
   // erro que fecha o caminho: "Tentar de novo" (resposta só com erros → o runner substitui)
   const isLast = msg.id === ctx.trailingErrorId
   const ctxError = isLast && !ctx.readOnly && !ctx.busy && isContextLengthError(text)
+  // desliza só se chegou ao vivo agora (remontar não anima — ver ErrorRow)
+  const enter = useEnter(msg.id)
   return (
     <div className="group/msg py-1">
       <ErrorRow
         text={text}
+        enter={!!enter}
         action={ctxError ? <CompactRetryButton sessionId={ctx.sessionId} /> : undefined}
       />
       <div className="-mt-1 flex min-h-6 items-center gap-0.5">
@@ -938,10 +997,13 @@ function summaryOf(text: string): string {
 function CompactionCard({
   msg,
   canEdit,
-  stale
+  stale,
+  listed
 }: {
   msg: StoredMessage
   canEdit: boolean
+  /** Nome do modelo do resumo na lista em cache do provedor da sessão. */
+  listed?: string
   /** Fronteira antiga (antes da mais recente): também não é mais enviada. */
   stale?: boolean
 }): React.JSX.Element {
@@ -1010,7 +1072,7 @@ function CompactionCard({
             {meta.model && (
               <>
                 <span>·</span>
-                <span className="truncate">{meta.model}</span>
+                <ModelName msg={msg} listed={listed} />
               </>
             )}
             {cost && (
@@ -1426,6 +1488,8 @@ interface Ctx {
   editHints: (m: StoredMessage) => ReactNode[]
   /** Trilho do agente: o lugar de cada chamada (id da mensagem; o rascunho em `DRAFT_RAIL_ID`). */
   rail: Map<string, CallRail>
+  /** Nomes da lista em cache do provedor da sessão (id → nome): o modelo de cada chamada (1.21.0). */
+  modelNames: ReadonlyMap<string, string>
 }
 
 /**
@@ -1553,7 +1617,11 @@ function CallFoot({
     >
       <div className="flex min-h-6 items-center gap-3">
         {ctx.switcher(msg)}
-        <UsageFooter msg={msg} judge={judgeTotals(msg, ctx.results)} />
+        <UsageFooter
+          msg={msg}
+          judge={judgeTotals(msg, ctx.results)}
+          listed={ctx.modelNames.get(msg.meta.model ?? '')}
+        />
         <MessageActions
           msg={msg}
           canEdit={canEdit}
@@ -1578,7 +1646,9 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
   const [editing, setEditing] = useState(false)
   if (msg.message.role !== 'assistant') return <></>
   const m = msg.message
-  const content = m.content ?? ''
+  // marcador da parada antes do texto (§4.3.8): só a marca e o raciocínio, nunca o `content`
+  const marker = isEmptyInterrupted(msg)
+  const content = marker ? '' : (m.content ?? '')
   const canEdit = !ctx.readOnly && !ctx.busy
   // última resposta de um turno: regenerar cria uma nova versão (a atual continua salva)
   const canRegen = canEdit && ctx.depth === 0 && ctx.regenTargets.has(msg.id)
@@ -1607,8 +1677,15 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
     </div>
   ) : (
     msg.meta.interrupted && (
-      <div className="mt-1.5 flex items-center gap-1 pl-1 text-[12px] text-subtle">
-        <X className="size-3" /> Interrompida pelo usuário
+      // o aviso que o modelo recebe (@shared/interrupted) fica à vista na dica — nada escondido
+      <div className="mt-1.5 flex items-center pl-1 text-[12px] text-subtle">
+        <Tip
+          label={`O modelo recebe "${INTERRUPT_NOTICE}" no começo da mensagem seguinte a esta resposta.`}
+        >
+          <span data-testid="interrupted-mark" className="flex cursor-default items-center gap-1">
+            <X className="size-3" /> Interrompida pelo usuário
+          </span>
+        </Tip>
       </div>
     )
   )
@@ -1714,7 +1791,7 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
         contributeCtx(e, {
           copy: { copyMessage: () => markdownToPlainText(content), copyMarkdown: content },
           run: {
-            ...(canEdit ? { editMessage: () => setEditing(true) } : {}),
+            ...(canEdit && !marker ? { editMessage: () => setEditing(true) } : {}),
             ...(canRegen
               ? { regenerate: () => void useStore.getState().regenerate(ctx.sessionId, msg.id) }
               : {})
@@ -1961,7 +2038,20 @@ export function MessageList({
   const runs = useStore(selectRuns(sessionId))
   const allApprovals = useStore((s) => s.approvals)
   const sessions = useStore((s) => s.sessions)
+  // nomes da lista em cache do provedor da sessão: o modelo de cada chamada (meta.modelName antes, 1.21.0)
+  const providerId = useStore((s) => {
+    const chat = s.chats.find((c) => c.id === chatId)
+    return chat ? sessionProviderId(chat.config, session) : ''
+  })
+  const modelList = useStore((s) => (providerId ? s.models[providerId]?.list : undefined))
+  const modelNames = useMemo(() => {
+    const m = new Map<string, string>()
+    for (const x of modelList ?? []) if (x.name) m.set(x.id, x.name)
+    return m
+  }, [modelList])
   const error = useStore((s) => s.errors[sessionId])
+  /** Erro transitório que já estava lá ao abrir a conversa: não desliza de novo (ver ErrorRow). */
+  const [errorAtMount] = useState(error)
   const dismissError = useStore((s) => s.dismissError)
   const compaction = useStore((s) => s.compactions[sessionId])
   const [showOld, setShowOld] = useState(true)
@@ -2135,7 +2225,8 @@ export function MessageList({
       regenTargets: regenerateTargets(messages),
       trailingErrorId: trailingErrorId(messages),
       switcher,
-      editHints
+      editHints,
+      modelNames
     }
   }, [
     messages,
@@ -2151,13 +2242,17 @@ export function MessageList({
     boundary,
     localSwitch,
     session.depth,
-    onSelectBranch
+    onSelectBranch,
+    modelNames
   ])
 
   // Trilho do agente (lib/rail): o plano olha a conversa inteira (não só a janela montada) — cada linha
   // que aparece é uma chamada ou quebra o trecho; o rascunho entra como a última chamada.
   const draftSig = draft ? draftBlocks(draft).join(' ') : null
   const results = baseCtx.results
+  // troca de modelo/provedor (@shared/models, 1.21.0): o separador "Agora: …" antes dessas respostas
+  // — sobre o caminho inteiro (a 1ª ativa compara com a última compactada)
+  const switches = useMemo(() => modelSwitchIds(messages), [messages])
   const railPlan = useMemo(() => {
     const known = new Set<string>()
     for (const m of messages)
@@ -2169,6 +2264,8 @@ export function MessageList({
       // o divisor da compactação fica entre as compactadas e as ativas
       if (showOld && boundary > 0 && i === boundary)
         entries.push({ id: '', blocks: null, tools: false })
+      // o separador da troca de modelo também fecha o trecho (a linha não passa por cima dele)
+      if (switches.has(m.id)) entries.push({ id: '', blocks: null, tools: false })
       // resultado de tool conhecida: aparece dentro do card, não é linha própria
       if (m.message.role === 'tool' && known.has(m.message.tool_call_id)) return
       if (!isRailCall(m)) {
@@ -2189,7 +2286,7 @@ export function MessageList({
         draft: true
       })
     return planRail(entries, busy && draftSig == null)
-  }, [messages, showOld, boundary, results, draftSig, busy])
+  }, [messages, showOld, boundary, results, draftSig, busy, switches])
   const ctx = useMemo<Ctx>(() => ({ ...baseCtx, rail: railPlan }), [baseCtx, railPlan])
 
   // Tool calls conhecidas (para não duplicar resultados/aprovações).
@@ -2682,7 +2779,15 @@ export function MessageList({
     // extração de memórias: só exibição (não vai à API), qualquer role
     if (isExtractionMessage(m.meta)) return <ExtractionCard key={m.id} msg={m} canEdit={canEdit} />
     if (m.meta.kind === 'compaction')
-      return <CompactionCard key={m.id} msg={m} canEdit={canEdit} stale={old} />
+      return (
+        <CompactionCard
+          key={m.id}
+          msg={m}
+          canEdit={canEdit}
+          stale={old}
+          listed={ctx.modelNames.get(m.meta.model ?? '')}
+        />
+      )
     if (m.meta.kind === 'error') return <ErrorMessage key={m.id} msg={m} ctx={ctx} />
     // marcador de início/fim da chamada de voz (só exibição)
     if (m.meta.kind === 'voice-call') return <CallMarker key={m.id} msg={m} />
@@ -2739,6 +2844,10 @@ export function MessageList({
     return (
       <div key={m.id} data-row={m.id}>
         {starts.has(m.id) && <DaySeparator ts={m.createdAt} now={now} />}
+        {/* dentro da linha (como o do dia): a âncora da janela e o trilho não mudam */}
+        {switches.has(m.id) && (
+          <ModelSwitch msg={m} listed={ctx.modelNames.get(m.meta.model ?? '')} />
+        )}
         {row && <div className="flex justify-start pt-1">{row}</div>}
         {el}
       </div>
@@ -2815,6 +2924,7 @@ export function MessageList({
           {view.attached && error && !persistedError && (
             <ErrorRow
               text={error}
+              enter={error !== errorAtMount}
               onDismiss={() => dismissError(sessionId)}
               action={
                 !readOnly && !busy && isContextLengthError(error) ? (

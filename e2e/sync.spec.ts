@@ -59,7 +59,14 @@ async function startLlm(): Promise<void> {
         res.writeHead(200, { 'Content-Type': 'application/json' })
         res.end(
           JSON.stringify({
-            data: [{ id: 'fake/agent', context_length: 64000, supported_parameters: ['tools'] }]
+            data: [
+              {
+                id: 'fake/agent',
+                name: 'Fake Agent',
+                context_length: 64000,
+                supported_parameters: ['tools']
+              }
+            ]
           })
         )
         return
@@ -1603,7 +1610,7 @@ async function main(): Promise<void> {
   )
 
   await step(
-    '§23 chat criado em A aparece em B ("Ao vivo em <host>"), sem nada no servidor',
+    '§23 chat criado em A aparece em B (grupo com o nome do host), sem nada no servidor',
     async () => {
       liveChat = await api(L1, 'chats.create', {
         title: 'Plano só ao vivo',
@@ -1626,7 +1633,20 @@ async function main(): Promise<void> {
       await L2.page
         .locator('[data-testid="live-chat-item"]', { hasText: 'Plano só ao vivo' })
         .waitFor({ timeout: 20_000 })
-      await L2.page.getByText('Ao vivo em PC ao vivo').waitFor()
+      // o grupo da sidebar é o ícone + o nome do dispositivo (sem "Ao vivo em")
+      const hostGroup = L2.page.getByTestId('live-host')
+      await hostGroup.waitFor()
+      assert(
+        (await hostGroup.innerText()).trim() === 'PC ao vivo',
+        `grupo do host: ${await hostGroup.innerText()}`
+      )
+      assert(
+        (await L2.page
+          .getByTestId('live-section')
+          .getByText(/Ao vivo em/)
+          .count()) === 0,
+        'sem "Ao vivo em"'
+      )
       assert(liveRows(liveChat.id).length === 0, 'zero registros do chat ao vivo no servidor')
       assert(!srvLive.chatState(live.userId, liveChat.id), 'sem chat_states')
       await openChatUi(L1, 'Plano só ao vivo')
@@ -1658,7 +1678,18 @@ async function main(): Promise<void> {
       await L2.page
         .getByText('primeira mensagem ao vivo', { exact: true })
         .waitFor({ timeout: 20_000 })
-      await L2.page.locator('[data-testid="live-indicator"][data-role="viewer"]').waitFor()
+      const viewerInd = L2.page.locator('[data-testid="live-indicator"][data-role="viewer"]')
+      await viewerInd.waitFor()
+      assert(
+        (await viewerInd.getAttribute('aria-label')) === 'Chat ao vivo: PC ao vivo',
+        `rótulo do ícone: ${await viewerInd.getAttribute('aria-label')}`
+      )
+      await viewerInd.click()
+      assert(
+        (await L2.page.getByTestId('storage-popover-title').innerText()) === 'PC ao vivo',
+        'popover do visualizador: só o nome do dispositivo'
+      )
+      await L2.page.keyboard.press('Escape')
       const info = await L2.page.evaluate(
         ([cid]) =>
           (window as any).api.sync.liveAttach(
@@ -1686,6 +1717,23 @@ async function main(): Promise<void> {
         'B recebeu a resposta (rec)'
       )
       await L2.page.getByText(/^ok: <file name=/).waitFor({ timeout: 10_000 })
+      // 1.21.0: o host grava o nome do modelo (lista em cache dele) e B o recebe no histórico
+      const reply = (await api<any[]>(L2, 'sessions.messages', liveChat.mainSessionId))
+        .filter((m) => m.message.role === 'assistant')
+        .at(-1)
+      assert(
+        reply?.meta.model === 'fake/agent' && reply.meta.modelName === 'Fake Agent',
+        `nome do modelo na resposta: ${JSON.stringify(reply?.meta)}`
+      )
+      // e as informações da chamada mostram o nome (o id completo fica na dica)
+      const modelEl = L2.page.getByTestId('msg-model').last()
+      const shown = await modelEl.innerText()
+      assert(shown === 'Fake Agent', `modelo nas informações da chamada: ${shown}`)
+      await modelEl.hover()
+      await L2.page
+        .getByRole('tooltip')
+        .filter({ hasText: 'fake/agent' })
+        .waitFor({ timeout: 5000 })
       await shot(L2, '42-visualizador-ao-vivo')
       assert(liveRows(liveChat.id).length === 0, 'continua sem registros no servidor')
       assert(!dbHas(L2, 'Plano só ao vivo') && !dbHas(L2, 'resuma o anexo'), 'nada no banco de B')

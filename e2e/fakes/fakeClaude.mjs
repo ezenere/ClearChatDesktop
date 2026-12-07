@@ -8,8 +8,18 @@
 //   completed; no cenário 'tool', o que chegou durante a tool é absorvido depois do resultado dela
 //   (`absorb: false` = não absorve: vira um turno seguinte); `toolDelayMs` atrasa a chamada da tool;
 //   `toolError: true` = o turno termina com erro depois da tool.
+// - 'tools' (compactação no meio do turno): `rounds` respostas com uma tool da ponte cada
+//   (`toolu_T1`, `toolu_T2`…; `tokens[k]` = input_tokens da resposta k) e depois o texto final; se
+//   a conversa (stdin ou sessão importada) já tem um `<conversation_summary>`, `roundsAfterSummary`
+//   (padrão 1, ids `toolu_S…`) e "terminei depois do resumo". `textDelayMs` (cenário 'text') atrasa
+//   a resposta.
+// - Pedido de resumo (o prompt de compactação no stdin, chamada avulsa): responde `summary` (padrão
+//   "resumo do fake"); `compactDelayMs` atrasa, `compactHang: true` não responde, `compactError:
+//   true` termina com erro.
+// - Cada execução registra também a sessão importada (`--resume`): `transcript` = [{role, types,
+//   text}] das linhas do JSONL.
 /* eslint-disable */
-import { appendFileSync, readFileSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { createInterface } from 'node:readline'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
@@ -63,7 +73,7 @@ function textMessage(text, id) {
   se({ type: 'message_stop' })
 }
 
-async function callBridge(path) {
+async function callBridge(path, toolUseId = 'toolu_A') {
   const cfg = JSON.parse(flag('--mcp-config'))
   const s = cfg.mcpServers.tools
   const client = new Client({ name: 'claude-code', version: '0' })
@@ -74,7 +84,7 @@ async function callBridge(path) {
   const r = await client.callTool({
     name: fileCfg.toolName || 'read_file',
     arguments: fileCfg.toolArgs || { path },
-    _meta: { 'claudecode/toolUseId': 'toolu_A' }
+    _meta: { 'claudecode/toolUseId': toolUseId }
   })
   await client.close()
   return {
@@ -84,15 +94,98 @@ async function callBridge(path) {
   }
 }
 
+/** Sessão importada (`--resume`): as linhas do JSONL que o ClearChat escreveu, resumidas. */
+function readTranscript() {
+  const id = flag('--resume')
+  if (!id) return null
+  const config = process.env.CLAUDE_CONFIG_DIR || join(process.env.HOME || '', '.claude')
+  const file = join(config, 'projects', process.cwd().replace(/[^A-Za-z0-9]/g, '-'), `${id}.jsonl`)
+  if (!existsSync(file)) return null
+  return readFileSync(file, 'utf8')
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l).message)
+    .map((m) => ({
+      role: m.role,
+      types: (m.content ?? []).map((b) => b.type),
+      text: (m.content ?? [])
+        .filter((b) => b.type === 'text')
+        .map((b) => b.text)
+        .join('\n')
+    }))
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+
+/** Resposta com UMA tool da ponte (input_tokens = `tokens`): grava e espera o resultado. */
+async function toolRound(id, toolUseId, tokens) {
+  se({
+    type: 'message_start',
+    message: { id, model: `claude-${model}`, usage: { input_tokens: tokens } }
+  })
+  se({
+    type: 'content_block_start',
+    index: 0,
+    content_block: {
+      type: 'tool_use',
+      id: toolUseId,
+      name: `mcp__tools__${fileCfg.toolName || 'read_file'}`,
+      input: {}
+    }
+  })
+  se({
+    type: 'content_block_delta',
+    index: 0,
+    delta: {
+      type: 'input_json_delta',
+      partial_json: JSON.stringify(fileCfg.toolArgs || { path: 'a.txt' })
+    }
+  })
+  se({ type: 'content_block_stop', index: 0 })
+  se({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } })
+  se({ type: 'message_stop' })
+  if (fileCfg.toolDelayMs) await sleep(fileCfg.toolDelayMs)
+  const { result } = await callBridge('a.txt', toolUseId)
+  log({ bridgeResult: result, toolUseId })
+}
+
 async function turn(msg, followUp) {
+  const transcript = readTranscript()
   log({
     args,
     stdin: msg,
+    transcript,
     cwd: process.cwd(),
     env: Object.keys(process.env).sort(),
     pid: process.pid
   })
   out({ type: 'system', subtype: 'init', session_id: sessionId, model, tools: [] })
+  if (textOf(msg).includes('RESUMO DENSO')) {
+    // chamada avulsa de compactação
+    if (fileCfg.compactHang) return new Promise(() => {})
+    if (fileCfg.compactDelayMs) await sleep(fileCfg.compactDelayMs)
+    if (fileCfg.compactError) {
+      out({
+        type: 'result',
+        subtype: 'error_during_execution',
+        is_error: true,
+        result: 'o resumo falhou',
+        session_id: sessionId
+      })
+      return
+    }
+    const summary = fileCfg.summary || 'resumo do fake'
+    textMessage(summary, 'mc')
+    out({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: summary,
+      session_id: sessionId,
+      usage: {}
+    })
+    return
+  }
   if (followUp) {
     // turno seguinte com uma mensagem da fila: responde ecoando
     textMessage(`recebi: ${textOf(msg)}`, `mf-${msg.uuid}`)
@@ -118,11 +211,58 @@ async function turn(msg, followUp) {
     })
     return
   }
+  const resumed = [textOf(msg), ...(transcript ?? []).map((t) => t.text)].some((t) =>
+    t.includes('<conversation_summary>')
+  )
+  if (scenario === 'tools') {
+    const rounds = resumed ? (fileCfg.roundsAfterSummary ?? 1) : (fileCfg.rounds ?? 3)
+    const tokens = (resumed ? fileCfg.tokensAfterSummary : fileCfg.tokens) ?? []
+    for (let k = 1; k <= rounds; k++) {
+      await toolRound(`m${k}`, `toolu_${resumed ? 'S' : 'T'}${k}`, tokens[k - 1] ?? 10)
+      // como o real: o que chegou durante a tool entra antes da próxima chamada ao modelo
+      if (queue.length) {
+        const got = queue.splice(0)
+        for (const q of got) lifecycle(q.uuid, 'started')
+        absorbed.push(...got)
+        log({ absorbed: got.map(textOf) })
+      }
+    }
+    const extra = absorbed.length ? ` | absorvi: ${absorbed.map(textOf).join(' / ')}` : ''
+    const final = `terminei${resumed ? ' depois do resumo' : ''}${extra}`
+    textMessage(final, 'mf')
+    for (const q of absorbed.splice(0)) lifecycle(q.uuid, 'completed')
+    out({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: final,
+      session_id: sessionId,
+      usage: {}
+    })
+    return
+  }
+  if (scenario === 'builtin' && resumed) {
+    // depois da compactação no meio do turno: só termina
+    textMessage('terminei depois do resumo', 'mf')
+    out({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: 'terminei depois do resumo',
+      session_id: sessionId,
+      usage: {}
+    })
+    return
+  }
   if (scenario === 'builtin') {
     // o próprio Claude Code roda o Read (PDF salvo de um resultado de tool) e emite o resultado
     se({
       type: 'message_start',
-      message: { id: 'm1', model: `claude-${model}`, usage: { input_tokens: 10 } }
+      message: {
+        id: 'm1',
+        model: `claude-${model}`,
+        usage: { input_tokens: fileCfg.tokens?.[0] ?? 10 }
+      }
     })
     se({
       type: 'content_block_start',
@@ -248,6 +388,7 @@ async function turn(msg, followUp) {
     })
     return
   }
+  if (fileCfg.textDelayMs) await sleep(fileCfg.textDelayMs)
   textMessage('olá do fake', 'm1')
   out({
     type: 'result',

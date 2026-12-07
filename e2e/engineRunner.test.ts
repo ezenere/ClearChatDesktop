@@ -180,6 +180,23 @@ test('motor no runner: 1º turno abre sessão nova e grava o cursor; o 2º retom
   )
 })
 
+test('motor no runner: nome do modelo (1.21.0) — lista fria: sem nome e a lista do motor em segundo plano; depois o nome do apelido pedido', async () => {
+  scenario('text')
+  const { repo } = await load()
+  const providers = await import('../src/main/providers.ts')
+  const sid = await newChat()
+  const pid = repo.chatsRepo.get(repo.sessionsRepo.get(sid)!.chatId)!.config.providerId
+  let last = (await turn(sid, 'oi')).at(-1)
+  assert.equal(last.meta.model, 'claude-haiku', 'o id que o CLI respondeu')
+  assert.equal(last.meta.modelName, undefined, 'lista do motor ainda não buscada: sem o nome')
+  // a busca (initialize do `claude`, sem gastar cota) foi em segundo plano
+  await waitFor(() => providers.cachedModelName(pid, 'haiku'), 'lista do Claude Code em cache')
+  last = (await turn(sid, 'de novo')).at(-1)
+  assert.equal(last.meta.model, 'claude-haiku')
+  assert.equal(last.meta.modelName, 'Haiku', 'id resolvido fora da lista → o nome do pedido')
+  assert.equal(repo.messagesRepo.get(last.id)!.meta.modelName, 'Haiku', 'gravado no banco')
+})
+
 test('motor no runner: tool pela ponte roda no executeTool — chamada e resultado no histórico do ClearChat', async () => {
   scenario('tool', { toolName: 'list_dir', toolArgs: { path: '.' } })
   writeFileSync(join(TMP, 'a.txt'), 'conteúdo do arquivo A')

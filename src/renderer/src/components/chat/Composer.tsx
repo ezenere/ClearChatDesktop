@@ -27,6 +27,7 @@ import {
 } from '../../store'
 import { normalizeOpenFilePath, openFileText } from '@shared/openFile'
 import { chatRootOf } from '../../lib/chatPaths'
+import { composerDraft, draftSelection, saveComposerDraft } from '../../lib/composerDrafts'
 import { useMentions } from '../../lib/useMentions'
 import { fileIcon } from '../viewer/fileIcons'
 import { MentionHighlight, MentionPopup } from './MentionPopup'
@@ -204,17 +205,6 @@ function ComposerFileChip({
   )
 }
 
-/**
- * Rascunhos dos composers escondidos pela chamada de voz quando o usuário troca de chat no meio
- * dela (o composer desmonta): voltam intactos ao reabrir o chat.
- */
-const callDrafts = new Map<string, string>()
-function takeCallDraft(sessionId: string): string {
-  const t = callDrafts.get(sessionId) ?? ''
-  callDrafts.delete(sessionId)
-  return t
-}
-
 /** Arquivo colado com o nome de `pastedFileName` (sem nome de verdade → `colado-HHMMSS.ext`). */
 function pastedName(file: File, i: number): File {
   const name = pastedFileName(file.name, file.type, new Date(), i)
@@ -328,8 +318,12 @@ export function Composer({
   const mentionShown = mention
     ? (chat && normalizeOpenFilePath(mention.path, chatRootOf(chat, host))) || mention.path
     : null
-  // rascunho guardado enquanto a chamada escondia o composer (trocar de chat no meio da chamada)
-  const [text, setText] = useState(() => takeCallDraft(session.id))
+  /**
+   * Rascunho desta sessão guardado ao sair dela (trocar de chat/sessão desmonta o composer — também
+   * no meio de uma chamada de voz): o campo volta como estava. Ver lib/composerDrafts.
+   */
+  const [saved] = useState(() => composerDraft(session.id))
+  const [text, setText] = useState(() => saved?.text ?? '')
   const ref = useRef<HTMLTextAreaElement>(null)
   const [barRef, barLevels] = useBarCollapse<HTMLDivElement>()
   const pending = useStore(selectPendingAttachments(session.id))
@@ -366,17 +360,6 @@ export function Composer({
   useEffect(() => {
     textRef.current = text
   })
-  // composer desmontado com a chamada ativa (troca de chat): o rascunho espera a chamada acabar
-  const callHereRef = useRef(callHere)
-  useEffect(() => {
-    callHereRef.current = callHere
-  }, [callHere])
-  useEffect(
-    () => () => {
-      if (callHereRef.current && textRef.current) callDrafts.set(session.id, textRef.current)
-    },
-    [session.id]
-  )
   /** Cursor/seleção quando o ditado começou: o texto final entra AÍ. */
   const anchorRef = useRef<DictationAnchor | null>(null)
   /** Card do composer (foco "dentro do composer" ao começar/terminar o ditado). */
@@ -395,10 +378,47 @@ export function Composer({
    * O campo tem texto ditado (o desfecho do ditado inseriu algo): a mensagem enviada leva
    * `meta.voice = { source: 'dictation' }` (mic discreto no balão). Zera quando o campo esvazia.
    */
-  const dictatedRef = useRef(false)
+  const dictatedRef = useRef(saved?.dictated ?? false)
   useEffect(() => {
     if (!text.trim()) dictatedRef.current = false
   }, [text])
+  // volta à sessão: cursor e rolagem do campo como estavam (a altura já veio do AutoTextarea, cujo
+  // layout effect roda antes deste; o foco do autoFocus mantém o cursor). Seleção volta como cursor
+  // — o preedit vazio do IME no foco apagaria o trecho selecionado (ver draftSelection)
+  useLayoutEffect(() => {
+    const ta = ref.current
+    const sel = ta && draftSelection(saved, ta.value)
+    if (!ta || !sel) return
+    ta.setSelectionRange(sel.start, sel.end, sel.direction)
+    if (saved?.scrollTop) ta.scrollTop = saved.scrollTop
+  }, [saved])
+  // sai da sessão (o composer desmonta): guarda o rascunho — texto, ditado, cursor e rolagem; campo
+  // vazio (ex.: acabou de enviar) apaga o guardado. Layout effect: a textarea ainda está no DOM.
+  useLayoutEffect(() => {
+    const id = session.id
+    return () => {
+      // sessão apagada (chat apagado, subagente removido): o store já descartou o rascunho dela
+      if (!useStore.getState().sessions[id]) return
+      const t = textRef.current
+      // a textarea de AGORA (a desmontagem roda este cleanup antes de o React soltar o ref)
+      // eslint-disable-next-line react-hooks/exhaustive-deps -- de propósito: o valor na saída
+      const ta = ref.current
+      saveComposerDraft(id, {
+        text: t,
+        dictated: dictatedRef.current,
+        ...(ta && ta.value === t
+          ? {
+              selection: {
+                start: ta.selectionStart,
+                end: ta.selectionEnd,
+                direction: ta.selectionDirection ?? 'none'
+              },
+              scrollTop: ta.scrollTop
+            }
+          : {})
+      })
+    }
+  }, [session.id])
   /** Aviso do desfecho (final falhou/demorou depois do "Enviar"). */
   const [voiceNote, setVoiceNote] = useState<string | null>(null)
   /** Região viva (leitor de tela) depois do ditado: "Transcrição pronta" / "Ditado cancelado". */
@@ -568,8 +588,12 @@ export function Composer({
   }, [commitTick, voiceActive])
 
   useEffect(() => {
-    if (autoFocus) ref.current?.focus()
-  }, [autoFocus, session.id])
+    const ta = ref.current
+    if (!autoFocus || !ta) return
+    ta.focus()
+    // rascunho restaurado: o foco revela o cursor no meio do campo — a rolagem volta a ser a de antes
+    if (saved?.scrollTop && draftSelection(saved, ta.value)) ta.scrollTop = saved.scrollTop
+  }, [autoFocus, session.id, saved])
 
   /**
    * `@` no campo: popup com os arquivos/pastas da raiz do chat (lib/useMentions). Aceitar troca o
@@ -1189,7 +1213,7 @@ export function Composer({
                               )}
                               model={session.depth > 0 ? session.model : chat.config.model}
                               chat={chat}
-                              sub={session.depth > 0}
+                              session={session}
                             />
                           )}
                           {chat && <ContextMeter chat={chat} session={session} className="-ml-1" />}

@@ -95,7 +95,8 @@ export const IPC = {
   },
   sessions: {
     list: 'sessions:list',
-    messages: 'sessions:messages'
+    messages: 'sessions:messages',
+    setModel: 'sessions:setModel'
   },
   messages: {
     update: 'messages:update',
@@ -1159,10 +1160,14 @@ export interface ClearApi {
     test(p: ProviderTestInput): Promise<ProviderTestResult>
   }
   engines: {
-    /** Cota da assinatura de um motor deste computador (sem gastar cota). null = indisponível. */
+    /**
+     * Cota da assinatura de um motor deste computador (sem gastar cota) ou da assinatura ChatGPT
+     * de um provedor (`providerId`; só o que os turnos trouxeram). null = indisponível.
+     */
     quota(
-      kind: import('./providerKinds').EngineKind,
-      force?: boolean
+      kind: import('./providerKinds').EngineKind | 'chatgpt',
+      force?: boolean,
+      providerId?: string
     ): Promise<import('./types').EngineQuota | null>
   }
   /** ChatGPT (assinatura): login deste computador, por provedor (os tokens nunca saem do main). */
@@ -1193,6 +1198,12 @@ export interface ClearApi {
   sessions: {
     list(chatId: string): Promise<Session[]>
     messages(sessionId: string): Promise<StoredMessage[]>
+    /**
+     * Troca o provedor/modelo de uma SUBSESSÃO (subagente; a principal segue o chat): vale a partir
+     * da próxima chamada dele, inclusive rodando ou dormindo. Só onde o chat executa (a sessão é
+     * conteúdo — sincroniza pelo caminho normal); chat executado em outro dispositivo → erro.
+     */
+    setModel(sessionId: string, ref: import('./models').ModelRef): Promise<Session>
   }
   /** Edição livre do histórico (mensagem digitada da principal → `agent.editBranch`). */
   messages: {

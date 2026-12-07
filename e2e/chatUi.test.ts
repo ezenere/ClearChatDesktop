@@ -1,6 +1,7 @@
-// Chat: tempo/tokens do raciocínio, gasto do chat e recolhimento do cabeçalho/composer — lógica
-// pura (src/renderer/src/lib/reasoning.ts, chatSpend.ts, responsiveBar.ts e o relógio do stream em
-// src/main/agent/llm.ts). Rodar: node --import ./e2e/ts-hooks.mjs --test e2e/chatUi.test.ts
+// Chat: tempo/tokens do raciocínio, gasto do chat, recolhimento do cabeçalho/composer e rascunho do
+// composer por sessão — lógica pura (src/renderer/src/lib/reasoning.ts, chatSpend.ts,
+// responsiveBar.ts, composerDrafts.ts e o relógio do stream em src/main/agent/llm.ts).
+// Rodar: node --import ./e2e/ts-hooks.mjs --test e2e/chatUi.test.ts
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Chat, EngineQuota, Session, StoredMessage, StreamDraft } from '../src/shared/types.ts'
@@ -30,6 +31,14 @@ import {
   quotaLevel,
   quotaRings
 } from '../src/renderer/src/lib/quotaRings.ts'
+import {
+  composerDraft,
+  draftSelection,
+  dropComposerDrafts,
+  saveComposerDraft,
+  type ComposerDraft
+} from '../src/renderer/src/lib/composerDrafts.ts'
+import { parseSubagentModelRef, subagentModelBlock } from '../src/shared/subagentModel.ts'
 
 // ---------------- raciocínio ----------------
 
@@ -646,4 +655,91 @@ test('cota da assinatura: sessão no anel de fora, semana no de dentro; só sema
   assert.equal(newerQuota(at(9), at(5)), null, 'mais velha não volta por cima')
   assert.equal(newerQuota(at(5), at(9, 0)), null, 'vazia não apaga')
   assert.equal(newerQuota(at(5), null), null)
+})
+
+// ---------------- rascunho do composer (por sessão) ----------------
+
+test('rascunho do composer: guarda por sessão, campo vazio apaga, ditado só com texto', () => {
+  saveComposerDraft('s-a', { text: 'olá\nmundo', dictated: true })
+  saveComposerDraft('s-b', { text: 'outro chat', dictated: false })
+  assert.deepEqual(composerDraft('s-a'), { text: 'olá\nmundo', dictated: true })
+  assert.equal(composerDraft('s-b')?.text, 'outro chat')
+  assert.equal(composerDraft('s-c'), undefined, 'sessão sem rascunho')
+  // enviou (campo vazio) e saiu: o guardado sai
+  saveComposerDraft('s-a', { text: '', dictated: true })
+  assert.equal(composerDraft('s-a'), undefined)
+  assert.equal(composerDraft('s-b')?.text, 'outro chat', 'a outra sessão fica')
+  // só espaços: o texto fica (é o que foi digitado), o ditado não (o envio exige texto)
+  saveComposerDraft('s-a', { text: '  ', dictated: true })
+  assert.deepEqual(composerDraft('s-a'), { text: '  ', dictated: false })
+  // chat/sessão apagados: só os ids pedidos saem
+  dropComposerDrafts(['s-a', 's-x'])
+  assert.equal(composerDraft('s-a'), undefined)
+  assert.equal(composerDraft('s-b')?.text, 'outro chat')
+  dropComposerDrafts(new Set(['s-b']))
+  assert.equal(composerDraft('s-b'), undefined)
+})
+
+test('rascunho do composer: cursor volta só se o texto é o mesmo, dentro dos limites', () => {
+  type Sel = NonNullable<ComposerDraft['selection']>
+  const sel = (start: number, end: number, direction: Sel['direction'] = 'none'): Sel => ({
+    start,
+    end,
+    direction
+  })
+  const d = { text: 'abcdef', dictated: false, selection: sel(2, 4, 'backward'), scrollTop: 30 }
+  // seleção volta como CURSOR na ponta dele (o preedit vazio do IME no foco apagaria o trecho)
+  assert.deepEqual(draftSelection(d, 'abcdef'), sel(2, 2), 'para trás → no início')
+  assert.deepEqual(draftSelection({ ...d, selection: sel(1, 3, 'forward') }, 'abcdef'), sel(3, 3))
+  assert.deepEqual(draftSelection({ ...d, selection: sel(4, 4) }, 'abcdef'), sel(4, 4))
+  assert.equal(draftSelection(d, 'abcdefg'), null, 'texto mudou → cursor no fim')
+  assert.equal(draftSelection(undefined, ''), null)
+  assert.equal(draftSelection({ text: 'abc', dictated: false }, 'abc'), null, 'sem seleção')
+  // limites: fora do texto → fim; fim antes do início → cursor no início
+  assert.deepEqual(draftSelection({ ...d, selection: sel(-3, 99) }, 'abcdef'), sel(6, 6))
+  assert.deepEqual(draftSelection({ ...d, selection: sel(5, 1) }, 'abcdef'), sel(5, 5))
+  assert.deepEqual(draftSelection({ ...d, selection: sel(NaN, 3) }, 'abcdef'), sel(3, 3))
+  assert.deepEqual(draftSelection({ ...d, selection: sel(-3, 2, 'backward') }, 'abcdef'), sel(0, 0))
+})
+
+// ---------------- modelo do subagente (pílula do composer na subsessão) ----------------
+
+test('modelo do subagente: só onde o chat executa (controle remoto/offline/divergente/ao vivo → motivo)', () => {
+  const host = { deviceId: 'd2', name: 'Notebook', status: 'online' as const, self: false }
+  assert.equal(subagentModelBlock(undefined), null, 'sync desligado')
+  assert.equal(subagentModelBlock({ mode: 'off', host: null }), null)
+  assert.equal(subagentModelBlock({ mode: 'local', host: null }), null, 'este é o host')
+  assert.equal(subagentModelBlock({ mode: 'offline', host }), null, 'sem conexão: roda aqui')
+  assert.match(subagentModelBlock({ mode: 'remote', host }) ?? '', /roda em Notebook/)
+  assert.match(subagentModelBlock({ mode: 'host-offline', host }) ?? '', /Notebook.*offline/)
+  assert.match(subagentModelBlock({ mode: 'diverged', host: null }) ?? '', /divergente/)
+  assert.match(
+    subagentModelBlock({
+      mode: 'remote',
+      host,
+      live: {
+        role: 'viewer',
+        announced: true,
+        unsupported: false,
+        hostName: 'PC',
+        status: 'online'
+      }
+    }) ?? '',
+    /ao vivo de PC/
+  )
+  assert.match(subagentModelBlock({ mode: 'remote', host: null }) ?? '', /outro dispositivo/)
+})
+
+test('modelo do subagente: o par vindo do renderer é validado', () => {
+  assert.deepEqual(parseSubagentModelRef({ providerId: ' p1 ', model: ' gpt-x ' }), {
+    providerId: 'p1',
+    model: 'gpt-x'
+  })
+  assert.equal(parseSubagentModelRef(null), null)
+  assert.equal(parseSubagentModelRef('p1'), null)
+  assert.equal(parseSubagentModelRef({ providerId: 'p1' }), null, 'sem modelo')
+  assert.equal(parseSubagentModelRef({ providerId: '', model: 'm' }), null, 'sem provedor')
+  assert.equal(parseSubagentModelRef({ providerId: 'p1', model: '   ' }), null)
+  assert.equal(parseSubagentModelRef({ providerId: 1, model: 'm' }), null)
+  assert.equal(parseSubagentModelRef({ providerId: 'p', model: 'x'.repeat(301) }), null, 'longo')
 })

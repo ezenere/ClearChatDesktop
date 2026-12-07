@@ -15,7 +15,9 @@ import { closeDb, getDb, getDbPath } from './db'
 import { registerIpc, resetVoiceForWebContents, shutdownGpuVoice, shutdownVoiceCall } from './ipc'
 import { initMcp, shutdownMcp } from './mcp'
 import { chatgptAccessToken, configureChatgptAuth } from './chatgpt/auth'
-import { setChatgptTokenSource } from './agent/llm'
+import { chatgptDebugLog } from './chatgpt/debugLog'
+import { setChatgptObserver, setChatgptTokenSource } from './agent/llm'
+import { noteChatgptQuota } from './engines/quota'
 import { shutdownSttWorker } from './voice/sttWorkerHost'
 import { shutdownTtsWorker } from './voice/ttsWorkerHost'
 import { registerEventWindow } from './events'
@@ -297,6 +299,8 @@ app.whenReady().then(() => {
     openUrl: (url) => shell.openExternal(url)
   })
   setChatgptTokenSource(chatgptAccessToken)
+  // cota da assinatura ChatGPT (cabeçalhos/limite dos turnos → chip) e o log de depuração
+  setChatgptObserver({ quota: noteChatgptQuota, log: chatgptDebugLog })
   initRunner()
   // agendamentos: os que sobraram de um fechamento abrupto viram cancelados (aviso no chat)
   initScheduler()

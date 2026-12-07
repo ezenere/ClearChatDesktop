@@ -56,11 +56,13 @@ export function ContextMeter({
       {window && (
         <div className="text-subtle">
           Sugere compactar a partir de {Math.round(threshold * 100)}%
-          {session.depth > 0
-            ? ' (subagente: automático)'
-            : chat.config.autoCompact
-              ? ' (automático)'
-              : ''}
+          {session.depth > 0 || chat.config.autoCompact
+            ? ` (${session.depth > 0 ? 'subagente: ' : ''}automático${
+                info.autoThreshold !== threshold
+                  ? ` em ${Math.round(info.autoThreshold * 100)}%`
+                  : ''
+              })`
+            : ''}
         </div>
       )}
     </div>
@@ -90,7 +92,8 @@ export function ContextMeter({
           className
         )}
       >
-        <Ring pct={pct} />
+        {/* anel de 20 px (2026-12-07 — "do tamanho dos itens ao lado"; era 14) no botão de 28 */}
+        <Ring pct={pct} className="size-5" />
       </button>
     </Tip>
   )

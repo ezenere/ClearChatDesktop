@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react'
 import {
+  autoCompactThreshold,
   compactThreshold,
   contextUsage,
   hasCompactableHistory,
@@ -17,7 +18,10 @@ export interface ContextInfo {
   /** De onde veio a janela. */
   source: 'override' | 'model' | null
   pct: number | null
+  /** Limite da sugestão (banner/anel). */
   threshold: number
+  /** Limite da compactação automática (1.21.0; sem o próprio = o da sugestão). */
+  autoThreshold: number
   canCompact: boolean
 }
 
@@ -54,6 +58,7 @@ export function useContextInfo(chat: Chat, session: Session): ContextInfo {
       source,
       pct: usage && window ? usage.used / window : null,
       threshold: compactThreshold(chat.config),
+      autoThreshold: autoCompactThreshold(chat.config),
       canCompact: hasCompactableHistory(messages)
     }
   }, [messages, models, chat.config, session])

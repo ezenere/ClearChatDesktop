@@ -43,7 +43,7 @@ const api: FullClearApi = {
     test: (p) => invoke(IPC.providers.test, p)
   },
   engines: {
-    quota: (kind, force) => invoke(IPC.engines.quota, kind, force)
+    quota: (kind, force, providerId) => invoke(IPC.engines.quota, kind, force, providerId)
   },
   chatgpt: {
     status: (providerId) => invoke(IPC.chatgpt.status, providerId),
@@ -65,7 +65,8 @@ const api: FullClearApi = {
   },
   sessions: {
     list: (chatId) => invoke(IPC.sessions.list, chatId),
-    messages: (sessionId) => invoke(IPC.sessions.messages, sessionId)
+    messages: (sessionId) => invoke(IPC.sessions.messages, sessionId),
+    setModel: (sessionId, ref) => invoke(IPC.sessions.setModel, sessionId, ref)
   },
   messages: {
     update: (id, message) => invoke(IPC.messages.update, id, message),
