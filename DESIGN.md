@@ -201,7 +201,8 @@ balão. `windowColors()` dá o fundo da janela e a cor dos botões nativos.
     resposta, sem tool nenhuma, fica sem trilho). O resto do texto e dos arquivos não tem bolinha.
   - **Linha** (1 px `border-strong`) da **primeira à última bolinha** do trecho: o texto e os arquivos
     entre elas ficam com a linha ao lado; o que vem depois da última — o resto da **resposta
-    final** — fica sem linha. Rodando (sem rascunho ainda), a linha segue para baixo.
+    final** — fica sem linha. A linha e o tracejado só descem da última tool quando já há algo
+    abaixo dela: rodando, sem a próxima chamada ainda, a faixa (hora) aparece sem linha nem tracejado.
   - **Faixa entre chamadas** (`.ri-gap`, `data-testid="call-gap"`): depois de cada chamada que não
     fecha o trecho, as **informações dela** (modelo · tokens · cache · custo · tempo · envio das tools ·
     juiz) e as opções (‹ i/n ›, (i), Copiar o texto, Editar, Apagar, Regenerar quando der) no hover

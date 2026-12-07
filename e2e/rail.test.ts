@@ -73,10 +73,13 @@ test('chamada que começa com texto: vazada no texto, a linha começa nele; text
   assert.equal(draw(['reasoning', 'text'], p, 'b'), '^• . =')
 })
 
-test('rodando: a faixa da última chamada gravada já aparece e a linha segue para baixo', () => {
+test('rodando: a faixa da última chamada já aparece, sem linha nem tracejado até a próxima chegar', () => {
   const a: BlockKind[] = ['reasoning', 'tool']
   const p = planRail([brk('u'), call('a', a)], true)
-  assert.equal(draw(a, p, 'a'), '•v ^•v ┊')
+  assert.equal(draw(a, p, 'a'), '•v ^• _')
+  // a próxima chamada começou (rascunho): a linha desce da tool e a faixa vira tracejada
+  const d = planRail([brk('u'), call('a', a), call('draft', ['reasoning'], { draft: true })], false)
+  assert.equal(draw(a, d, 'a'), '•v ^•v ┊')
   // parado / turno terminou sem resposta final: rodapé do fim, a linha termina na última tool
   const q = planRail([brk('u'), call('a', a)], false)
   assert.equal(draw(a, q, 'a'), '•v ^• =')

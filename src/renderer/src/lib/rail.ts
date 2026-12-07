@@ -33,7 +33,10 @@ export interface CallRail {
   marked: boolean
   /** Há bolinha antes desta chamada no trecho: a linha chega de cima. */
   into: boolean
-  /** Há bolinha depois desta chamada no trecho, ou a próxima chamada está vindo: a linha segue. */
+  /**
+   * Há bolinha depois desta chamada no trecho: a linha segue. Só o que já está na tela conta — com o
+   * agente rodando e nada ainda abaixo da última tool, a linha não desce (pedido do usuário 2026-12-06).
+   */
   out: boolean
   /**
    * Depois da chamada: `gap` = faixa entre ela e a próxima do trecho (informações da chamada);
@@ -69,7 +72,8 @@ const hasDot = (kinds: readonly BlockKind[], marked: boolean): boolean =>
 
 /**
  * Plano do trilho de uma conversa. `pending` = o agente segue depois da última chamada gravada (a
- * sessão está rodando e ainda não há rascunho): a faixa dela aparece e a linha continua para baixo.
+ * sessão está rodando e ainda não há rascunho): a faixa dela (hora, informações) já aparece — nada
+ * pula depois —, mas sem linha nem tracejado até a próxima chamada chegar.
  */
 export function planRail(entries: readonly RailEntry[], pending: boolean): Map<string, CallRail> {
   const out = new Map<string, CallRail>()
@@ -85,7 +89,7 @@ export function planRail(entries: readonly RailEntry[], pending: boolean): Map<s
       out.set(c.id, {
         marked,
         into: dots.slice(0, i).some(Boolean),
-        out: dots.slice(i + 1).some(Boolean) || (lastOne && goesOn),
+        out: dots.slice(i + 1).some(Boolean),
         after: c.draft ? 'none' : !lastOne || goesOn ? 'gap' : 'end'
       })
     })
