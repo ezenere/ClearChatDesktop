@@ -772,10 +772,13 @@ async function main(): Promise<void> {
       assert((await chip.innerText()).trim() === 'buscou tools: datetime', await chip.innerText())
       await chip.scrollIntoViewIfNeeded()
       await chip.hover()
-      // resposta só de passos (trilho): as informações ficam no corpo aberto do passo
+      // as informações da chamada ficam na faixa entre chamadas (ou no rodapé do fim do trecho)
       const meta = page.getByTestId('tool-search-meta').last()
-      if (!(await meta.isVisible().catch(() => false)))
-        await chip.locator('xpath=ancestor::*[@data-row][1]').locator('.step-head').first().click()
+      await chip
+        .locator('xpath=ancestor::*[@data-row][1]')
+        .locator('[data-testid="call-gap"], [data-testid="call-foot"]')
+        .first()
+        .hover()
       await meta.waitFor({ timeout: 5000 })
       await shot('toolsearch-02-transcript-chip')
     }

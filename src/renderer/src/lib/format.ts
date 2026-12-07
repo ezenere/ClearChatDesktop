@@ -1,3 +1,4 @@
+import type { CSSProperties } from 'react'
 import type { ApiMessage, ContentPart, ModelInfo, Session } from '@shared/types'
 import { contentText, isAppPart } from '@shared/attachments'
 
@@ -124,4 +125,10 @@ export const isMac = typeof navigator !== 'undefined' && /Mac/.test(navigator.us
 
 export function sessionLabel(s: Session): string {
   return s.depth === 0 ? 'Principal' : s.title || s.task?.slice(0, 40) || 'Subagente'
+}
+
+/** Quanto do slider (`input[type=range]`, styles.css) fica preenchido com a cor do tema. */
+export function rangeFill(value: number, min = 0, max = 100): CSSProperties {
+  const pct = max > min ? Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100)) : 0
+  return { '--range-fill': `${pct}%` } as CSSProperties
 }

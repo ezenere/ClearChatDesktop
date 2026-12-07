@@ -8,7 +8,7 @@ import { Mic, Square } from 'lucide-react'
 import { ACTIVATION_DB_RANGE, DEFAULT_ACTIVATION_DB, rmsToDb } from '@shared/speechGate'
 import { AudioCapture } from '../../lib/audio/capture'
 import { captureErrorText } from '../../lib/voice/dictation'
-import { cn } from '../../lib/format'
+import { cn, rangeFill } from '../../lib/format'
 import { Button } from '../ui/controls'
 import { OptionRow } from '../panel/fields'
 
@@ -158,7 +158,8 @@ export function MicActivationLevel({
           if (draft != null && draft !== value) onChange(draft)
           setDraft(null)
         }}
-        className="mt-1.5 w-full accent-accent-strong"
+        style={rangeFill(shown, ACTIVATION_DB_RANGE.min, ACTIVATION_DB_RANGE.max)}
+        className="mt-1.5 w-full"
       />
       {testing && level != null && (
         <p className="text-[12px] text-subtle" data-testid="mic-activation-status">

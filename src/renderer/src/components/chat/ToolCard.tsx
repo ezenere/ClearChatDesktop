@@ -8,11 +8,9 @@ import {
   Clock,
   CloudSun,
   Brain,
-  Check,
   CircleX,
   Cog,
   ShieldCheck,
-  X,
   Cpu,
   FilePen,
   FilePlus,
@@ -52,7 +50,7 @@ import type { ApprovalRequest, MessageMeta, Session, StoredMessage, ToolName } f
 import { TOOL_ALIASES } from '@shared/types'
 import { scheduleArgsSummary, scheduleIdsArg } from '@shared/schedule'
 import { weatherToolSummary } from '@shared/weather'
-import { cn, formatTokens, prettyJson } from '../../lib/format'
+import { cn, prettyJson } from '../../lib/format'
 import { useStore, type ToolRun } from '../../store'
 import { MessageInfo, TaskInfo } from '../apiDocs'
 import { ApiInfo, C, Tip } from '../ui/Tooltip'
@@ -295,21 +293,29 @@ type Status =
   | 'cancelled'
   | 'pending'
 
-function StatusChip({
-  status,
-  outcome,
-  meta
-}: {
-  status: Status
-  /** Chamada aprovada: o selo abre os detalhes da aprovação (ApprovalBadge). */
-  outcome?: ApprovalOutcome | null
-  meta?: MessageMeta
-}): React.JSX.Element | null {
-  // `iconOnly`: só o ícone (o texto vai no tooltip) — os estados de rotina (gerando, Smart-Approve,
-  // executando, pronta, ok, erro); os que pedem algo do usuário seguem com o texto
-  const map: Record<Status, { label: string; cls: string; icon: ReactNode; iconOnly?: boolean }> = {
+/** Rótulo de cada estado (leitor de tela / e2e na bolinha; texto do selo da direita). */
+const STATUS_LABEL: Record<Status, string> = {
+  streaming: 'gerando',
+  judging: 'Smart-Approve avaliando',
+  running: 'executando',
+  ready: 'pronta — o resultado entra quando a resposta terminar',
+  approval: 'aguardando aprovação',
+  input: 'aguardando sua resposta',
+  ok: 'ok',
+  error: 'erro',
+  denied: 'negada',
+  cancelled: 'interrompida',
+  pending: 'pendente'
+}
+
+/**
+ * Selo à direita do cabeçalho — só o que está acontecendo ou pede algo (2026-12-06: a bolinha do
+ * trilho já diz ok/erro, então pronta/ok/erro não têm selo). Gerando, Smart-Approve e executando
+ * só com o ícone (o texto vai no tooltip); aprovação, pergunta, negada e interrompida com o texto.
+ */
+function StatusChip({ status }: { status: Status }): React.JSX.Element | null {
+  const map: Partial<Record<Status, { cls: string; icon: ReactNode; iconOnly?: boolean }>> = {
     streaming: {
-      label: 'gerando',
       cls: 'text-subtle',
       icon: (
         <>
@@ -320,7 +326,6 @@ function StatusChip({
       iconOnly: true
     },
     judging: {
-      label: 'Smart-Approve avaliando',
       cls: 'text-accent-strong',
       icon: (
         <>
@@ -331,7 +336,6 @@ function StatusChip({
       iconOnly: true
     },
     running: {
-      label: 'executando',
       cls: 'text-subtle',
       icon: (
         <>
@@ -341,35 +345,20 @@ function StatusChip({
       ),
       iconOnly: true
     },
-    ready: {
-      label: 'pronta — o resultado entra quando a resposta terminar',
-      cls: 'text-subtle',
-      icon: <Check className="size-3.5" />,
-      iconOnly: true
-    },
-    approval: {
-      label: 'aguardando aprovação',
-      cls: 'text-warning',
-      icon: <Hand className="size-3" />
-    },
-    input: {
-      label: 'aguardando sua resposta',
-      cls: 'text-warning',
-      icon: <MessageCircleQuestion className="size-3" />
-    },
-    ok: { label: 'ok', cls: 'text-success', icon: <Check className="size-3.5" />, iconOnly: true },
-    error: { label: 'erro', cls: 'text-danger', icon: <X className="size-3.5" />, iconOnly: true },
-    denied: { label: 'negada', cls: 'text-danger', icon: <Ban className="size-3" /> },
-    cancelled: { label: 'interrompida', cls: 'text-subtle', icon: <Ban className="size-3" /> },
-    pending: { label: 'pendente', cls: 'text-faint', icon: null }
+    approval: { cls: 'text-warning', icon: <Hand className="size-3" /> },
+    input: { cls: 'text-warning', icon: <MessageCircleQuestion className="size-3" /> },
+    denied: { cls: 'text-danger', icon: <Ban className="size-3" /> },
+    cancelled: { cls: 'text-subtle', icon: <Ban className="size-3" /> }
   }
   const s = map[status]
-  const chip = s.iconOnly ? (
-    <Tip label={s.label}>
+  if (!s) return null
+  const label = STATUS_LABEL[status]
+  return s.iconOnly ? (
+    <Tip label={label}>
       <span
         role="img"
-        aria-label={s.label}
-        data-status={status}
+        aria-label={label}
+        data-chip={status}
         className={cn('inline-flex shrink-0 items-center gap-1', s.cls)}
       >
         {s.icon}
@@ -377,20 +366,48 @@ function StatusChip({
     </Tip>
   ) : (
     <span
-      data-status={status}
+      data-chip={status}
       className={cn('inline-flex shrink-0 items-center gap-1 text-[12px]', s.cls)}
     >
       {s.icon}
-      {s.label}
+      {label}
     </span>
   )
+}
+
+/**
+ * A bolinha do passo no trilho (DESIGN §6): a cor diz o estado (CSS pelo `data-step-status` do card)
+ * e, numa chamada aprovada, ela é o gatilho dos detalhes da aprovação (hover/foco; clique fixa).
+ * Fica no card (posição absoluta na coluna do trilho) para o card ser dono do próprio estado; fora do
+ * trilho não aparece. `data-status` = o estado (leitor de tela e e2e).
+ */
+function StepDot({
+  status,
+  outcome,
+  meta
+}: {
+  status: Status
+  outcome?: ApprovalOutcome | null
+  meta?: MessageMeta
+}): React.JSX.Element {
+  const dot = <span className="rail-dot" aria-hidden />
   if (outcome?.kind === 'approved' && meta)
     return (
-      <ApprovalBadge outcome={outcome} meta={meta}>
-        {chip}
+      <ApprovalBadge
+        outcome={outcome}
+        meta={meta}
+        status={status}
+        align="start"
+        triggerClassName="step-dot step-dot-button"
+      >
+        {dot}
       </ApprovalBadge>
     )
-  return chip
+  return (
+    <span role="img" aria-label={STATUS_LABEL[status]} data-status={status} className="step-dot">
+      {dot}
+    </span>
+  )
 }
 
 function Section({
@@ -445,8 +462,7 @@ export function ToolCard({
   streaming,
   subSession,
   chatId,
-  anchor,
-  footer
+  anchor
 }: {
   call: ToolCallView
   result?: StoredMessage
@@ -463,8 +479,6 @@ export function ToolCard({
   chatId: string
   /** Id de âncora (lib/approvalAnchors): visível → as aprovações ficam aqui; fora da tela → na fila do composer. */
   anchor?: string
-  /** No trilho: informações e opções da resposta (modelo · tokens · hora · Copiar · Apagar), no corpo aberto. */
-  footer?: ReactNode
 }): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const anchorRef = useAnchor<HTMLDivElement>(anchor ?? null)
@@ -704,7 +718,6 @@ export function ToolCard({
             info={<MessageInfo msg={result} side="left" />}
           />
         )}
-        {open && footer}
       </div>
     )
   if (subRetry && subId)
@@ -773,18 +786,10 @@ export function ToolCard({
             </span>
           </Tip>
         )}
-        {result && (
-          <Tip
-            label={`Enviado ao modelo: ${resultText.length.toLocaleString('pt-BR')} caracteres ≈ ${approxTokens(resultText.length).toLocaleString('pt-BR')} tokens (caracteres ÷ 4)${resultMedia.length ? ` + ${resultMedia.length} ${resultMedia.every((p) => p._attachment?.kind === 'image') ? 'imagem(ns)' : 'arquivo(s)'} (tokens de imagem/PDF contados pelo provider no uso da resposta)` : ''}`}
-          >
-            <span data-testid="tool-size" className="step-meta">
-              ~{formatTokens(approxTokens(resultText.length))} tok
-              {resultMedia.length ? ' + mídia' : ''}
-            </span>
-          </Tip>
-        )}
-        <StatusChip status={status} outcome={outcome} meta={result?.meta} />
+        <StatusChip status={status} />
       </div>
+      {/* a bolinha do trilho (posição absoluta): depois do cabeçalho, que segue o 1º foco do card */}
+      <StepDot status={status} outcome={outcome} meta={result?.meta} />
 
       {body.length > 0 && <div className="step-body">{body}</div>}
       {onScreen && approval && <ApprovalPrompt request={approval} />}

@@ -154,7 +154,7 @@ balão. `windowColors()` dá o fundo da janela e a cor dos botões nativos.
 | `Switch`                                                     | 36×20 (thumb 16) · sm 28×16; desligado `bg-active` + anel `border-strong`, thumb `fg`; ligado `bg-accent`, thumb `on-accent`.                                                                                                                                                                 |
 | Popover / menu                                               | `rounded-xl`, `bg-elevated/90` + `backdrop-blur-2xl`, `shadow-popover`, padding 6, itens 32 px raio 8, hover `bg-hover`, separador 1 px `border` sangrando até a borda.                                                                                                                       |
 | `Modal`                                                      | `rounded-card`, fundo `bg`, `shadow-modal`, véu `bg-overlay` + blur 4 px; título 16 px 600; rodapé com divisor `border`.                                                                                                                                                                      |
-| Tooltip                                                      | raio 6, `bg-elevated/90` + blur, 12 px 500; ajuda (?) em card `rounded-card` 12,5 px; o mesmo card com (i) (`HelpTip icon="info"`) para o estado de algo, ex.: a herança da persona em Configurações do chat › Geral. |
+| Tooltip                                                      | raio 6, `bg-elevated/90` + blur, 12 px 500; ajuda (?) em card `rounded-card` 12,5 px; o mesmo card com (i) (`HelpTip icon="info"`) para o estado de algo, ex.: a herança da persona em Configurações do chat › Geral.                                                                         |
 | Toast                                                        | `rounded-card`, `bg-elevated`, `shadow-popover`, 13 px; erro com anel `danger`.                                                                                                                                                                                                               |
 | `Chip`                                                       | pílula, fundo suave do tom (`bg-hover`, `bg-success/12`…), 10,5 px 500, sem borda.                                                                                                                                                                                                            |
 | `Kbd`                                                        | 18 px, raio 4, `bg-hover`, sem borda; só em listas de atalhos.                                                                                                                                                                                                                                |
@@ -165,6 +165,7 @@ balão. `windowColors()` dá o fundo da janela e a cor dos botões nativos.
 | Alerta (`.alert` + `.alert-{accent,warning,danger,success}`) | raio 12, padding 12×16, 13 px, ícone 16 na cor do tom como 1º filho, fundo do tom a 12%, **sem borda**. Substitui faixas coloridas de largura total e caixas de aviso com anel.                                                                                                               |
 | Tile de ícone (`.icon-tile`)                                 | 32 px raio 8 (`data-size="lg"`: 36 px raio 12), `bg-hover`, ícone 16 `subtle`, sem borda.                                                                                                                                                                                                     |
 | Checkbox / rádio (`.check-box`, `.radio-dot`)                | indicador de 16 px dentro do próprio botão/label (`data-checked="true"`): caixa raio 4 / círculo, anel `border-strong`; marcado = `accent` com ✓ / miolo `on-accent`.                                                                                                                         |
+| Slider (`input[type=range]`, styles.css)                     | sem a trilha nativa (que tinha borda cinza no escuro): trilha 4 px pílula `active`, preenchida até o valor com `accent-strong` (`rangeFill` em `lib/format.ts` põe `--range-fill`); bolinha 12 branca com sombra leve, anel `hover` no hover e anel do tema no foco.                          |
 | Confirmação destrutiva                                       | uma forma só: inline = texto 13 px `muted` "Apagar …?" + `Button sm ghost` "Cancelar" + `Button sm danger` "Apagar" (à direita, gap 6); em menu = item "Apagar" `text-danger`. Nunca bloco vermelho preenchido.                                                                               |
 | Selos e metadados                                            | sempre `<Chip>` (pílula); nada de selo retangular feito à mão nem chip mono com borda. Metadado sem estado = texto 12 px `subtle` com " · ". Mono só no que o usuário copia (caminho, comando, id).                                                                                           |
 | Atalho de teclado                                            | no tooltip do botão (`shortcut`), ou texto 12 px `faint` "Ctrl+Enter" sem caixa. `Kbd` só em listas de atalhos.                                                                                                                                                                               |
@@ -187,25 +188,49 @@ balão. `windowColors()` dá o fundo da janela e a cor dos botões nativos.
   `subtle`; nada de divisores internos. Só o passo que **pede algo** (aprovação, pergunta) tem
   moldura: `.chat-step-warning` (fundo `warning` 8% + anel 30%), e dentro dela o conteúdo também
   não repete bordas.
-- **Trilho do agente** (pedido do usuário 2026-12-06; `assistantBlocks`/`railEdges`/`RailNode` em
-  `MessageList.tsx`, `.rail*` em `styles/chat.css`): o **raciocínio** e as **chamadas de tool** são
-  nós — bolinha · passo — numa grade `16px 1fr`, ligados por uma linha de 1 px `border-strong`;
-  respostas seguidas do turno que terminam/começam num passo continuam a **mesma linha** (atributos
-  `data-rail-in`/`data-rail-out` no `[data-row]`): 4 px entre nós da mesma resposta, 16 px entre
-  respostas. **Texto do agente** (de passagem ou final) e **arquivos apresentados** (present_file)
-  ficam fora do trilho, "normais", na largura toda, com o rodapé da resposta logo depois. Sem hora
-  à esquerda: num passo de tool, **clicar no passo** (no trilho não há chevron: a bolinha e o ícone bastam, e o hover indica que abre — pedido do usuário 2026-12-06) mostra no fim do corpo as informações da resposta
-  (modelo · tokens · cache · custo · tempo · envio das tools · juiz · hora) e só **Copiar** (o passo:
-  nome, argumentos e resultado) e **Apagar** (`StepFooter`); resposta só de passos não tem rodapé
-  (‹ i/n › e "Regenerar" aparecem no último nó quando existem). Bolinha: raciocínio `faint`, rodando
-  `accent-strong` pulsando, ok `success`, erro/negada `danger`, pedindo algo `warning`. No trilho o
-  corpo aberto do passo perde a linha lateral própria (a do trilho segue ao lado dele).
+- **Trilho do agente** (pedido do usuário 2026-12-06; regras puras em `lib/rail.ts` — o celular usa
+  o mesmo arquivo, vendorado —, desenho em `RailItem`/`CallFoot` do `MessageList.tsx` e `.ri*` em
+  `styles/chat.css`). Cada resposta do agente é uma **chamada** ao modelo (raciocínio · texto · tools,
+  nessa ordem, cada parte opcional); as chamadas seguidas de um turno formam um **trecho** (uma
+  chamada sem tools, ou qualquer outra coisa na conversa — mensagem sua, cartão, erro —, fecha o
+  trecho).
+  - **Bolinha** (7 px) **cheia** no raciocínio e nas tools; **toda chamada começa numa bolinha**: a
+    que começa com a fala (texto ou arquivos, sem raciocínio) ganha uma bolinha **vazada** nesse
+    primeiro bloco — inclusive a resposta final (contorno 1,5 px `faint`, miolo `bg`; centrada na 1ª
+    linha do texto ou do 1º arquivo). Tudo isso só quando o trecho tem alguma tool (raciocínio +
+    resposta, sem tool nenhuma, fica sem trilho). O resto do texto e dos arquivos não tem bolinha.
+  - **Linha** (1 px `border-strong`) da **primeira à última bolinha** do trecho: o texto e os arquivos
+    entre elas ficam com a linha ao lado; o que vem depois da última — o resto da **resposta
+    final** — fica sem linha. Rodando (sem rascunho ainda), a linha segue para baixo.
+  - **Faixa entre chamadas** (`.ri-gap`, `data-testid="call-gap"`): depois de cada chamada que não
+    fecha o trecho, as **informações dela** (modelo · tokens · cache · custo · tempo · envio das tools ·
+    juiz) e as opções (‹ i/n ›, (i), Copiar o texto, Editar, Apagar, Regenerar quando der) no hover
+    **da faixa**, e a **hora sempre** à direita; tracejada (traço 3 px `border-strong` — a cor da linha —, espaço 3) quando a
+    linha passa por ali; 6 px em cima e embaixo. A **última chamada** do trecho tem o rodapé de
+    sempre (`call-foot`: as mesmas informações e opções, no hover da resposta inteira, hora sempre).
+    O passo aberto mostra só argumentos e resultado (cada um com o próprio Copiar).
+  - **Coluna**: o texto, os arquivos, as notas, o erro, as informações da chamada e a resposta final
+    começam na **coluna do ícone do passo** (o cabeçalho do passo e o do raciocínio têm 8 px de recuo
+    antes do ícone — o hover deles começa 8 px antes); a coluna do trilho (20 px; bolinha e linha no
+    centro) fica **pendurada na margem esquerda** (`.ri`: `margin-left: -20px; padding-left: 20px`),
+    que por isso é mais larga: 40 px (coluna estreita, 28). Centro da bolinha a 14 px do topo do bloco
+    (a linha de 28 px do cabeçalho do passo); 4 px entre blocos com bolinha; arquivos, notas e erro
+    com 4 px em cima e embaixo, sem margem própria (ela colapsaria para fora do bloco e cortaria a
+    linha); o 1º bloco de um trecho, sem linha chegando, respira 6 px (padding da chamada).
+  - **Cor da bolinha**: raciocínio `faint`, rodando `accent-strong` pulsando **pela cor** (sólida — a
+    linha nunca aparece por trás dela), ok `success`, erro/negada `danger`, pedindo algo `warning`. A
+    bolinha diz o estado: à direita do cabeçalho da tool não há ✓/✗ nem estimativa de tokens — só o
+    que está acontecendo ou pede algo (gerando, Smart-Approve, executando: ícone + spinner; aguardando
+    aprovação/resposta, negada, interrompida: ícone + texto) e, no hover, o diretório do shell. Numa
+    chamada aprovada a própria bolinha abre os **detalhes da aprovação** (hover/foco; clique fixa; anel
+    `active` no hover, cursor de ajuda) — a bolinha da tool é do card (`StepDot` no `ToolCard`, posição
+    absoluta na coluna do trilho). Sem chevron no passo (bolinha + ícone; o hover indica que abre); o
+    corpo aberto perde a linha lateral própria (a do trilho segue ao lado dele).
 - **Hora sempre; informações e opções no hover** (pedido do usuário 2026-12-06): a hora das
-  mensagens de texto (suas, do agente e dos arquivos apresentados) fica sempre à direita
-  (`MsgTime`, 12 px `faint`); o rodapé de uso (modelo · tokens · custo · tempo · juiz), as ações e o
-  ‹ i/n › aparecem só com o mouse sobre a mensagem ou o foco nela (`meta-reveal` dentro de
-  `group/msg`; `.step-meta` — tamanho do resultado, diretório do shell — dentro de `.chat-step`). O
-  espaço fica reservado — nada pula.
+  mensagens (suas, das faixas entre chamadas e das respostas finais) fica sempre à direita
+  (`MsgTime`, 12 px `faint`); o rodapé de uso, as ações e o ‹ i/n › aparecem só com o mouse sobre a
+  mensagem (ou sobre a faixa, entre chamadas) ou o foco nela (`meta-reveal` dentro de `group/msg`;
+  `.step-meta` — diretório do shell — dentro de `.chat-step`). O espaço fica reservado — nada pula.
 - **Separador de dia**: 13 px `text-subtle`, centralizado, sem linhas laterais.
 - **Código**: **nunca moldura dentro de moldura.** Dentro de um balão o bloco não tem borda nem
   raio próprios: vira uma faixa de ponta a ponta do balão, um tom mais fundo (`bg` 60% sobre

@@ -667,11 +667,14 @@ async function main(): Promise<void> {
     await shot('selo-ok-smart-approve')
     await page.keyboard.press('Escape')
     await details.waitFor({ state: 'detached', timeout: 5000 })
-    // resposta só de passos (trilho): o custo do juiz fica no corpo aberto do passo
+    // o custo do juiz fica nas informações da chamada (faixa entre chamadas ou rodapé do fim do
+    // trecho — aparecem no hover; o elemento já está lá)
     const judgeUsage = page.getByTestId('judge-usage').last()
-    if (!(await judgeUsage.isVisible().catch(() => false)))
-      await card.locator('.step-head').first().click()
     await judgeUsage.waitFor()
+    const callInfo = judgeUsage.locator(
+      'xpath=ancestor::*[@data-testid="call-gap" or @data-testid="call-foot"][1]'
+    )
+    assert((await callInfo.count()) === 1, 'custo do juiz nas informações da chamada')
     const r = await toolResultFor('expr SA-APPROVED')
     assert(r.message.content.includes('SA-APPROVED'), 'saída do bash')
     assert(r.meta.smartApprove.decision === 'approve', 'meta')

@@ -5,7 +5,7 @@
 // valor salvo e os arrastos de faixa gravam com atraso curto (um commit por gesto).
 import { ChevronDown, ChevronRight, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { cn } from '../../lib/format'
+import { cn, rangeFill } from '../../lib/format'
 import { Button, IconButton, Switch } from '../ui/controls'
 import { Select } from '../ui/Select'
 import { HelpTip } from '../ui/Tooltip'
@@ -215,7 +215,8 @@ export function ParamsEditor({
                   onChange={(e) => set(r.spec.key, Number(e.target.value))}
                   onPointerUp={() => pending.current && commit(pending.current, true)}
                   onKeyUp={() => pending.current && commit(pending.current, true)}
-                  className="mt-1.5 w-full accent-accent-strong"
+                  style={rangeFill(Number(r.value), r.spec.min, r.spec.max)}
+                  className="mt-1.5 w-full"
                 />
               )}
               {r.spec.kind === 'boolean' && (

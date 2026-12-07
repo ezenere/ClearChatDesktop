@@ -36,7 +36,7 @@ import {
   type VoiceCallPhase
 } from '@shared/voice'
 import { api } from '../../lib/api'
-import { cn } from '../../lib/format'
+import { cn, rangeFill } from '../../lib/format'
 import { useStore } from '../../store'
 import { useVoiceCall } from '../../lib/voice/useVoiceCall'
 import { useVoiceCallRuntime } from '../../lib/voice/voiceCallRuntime'
@@ -262,7 +262,8 @@ export function VoiceCallDock(): React.JSX.Element | null {
                 data-testid="voice-call-volume"
                 aria-label="Volume da fala"
                 onChange={(e) => setVolume(Number(e.target.value) / 100)}
-                className="w-16 accent-accent-strong"
+                style={rangeFill(Math.round(volume * 100))}
+                className="w-16"
               />
             </label>
           </Tip>

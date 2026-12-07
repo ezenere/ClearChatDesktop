@@ -111,17 +111,26 @@ export function ApprovalDetails({
 }
 
 /**
- * Selo de status de uma chamada aprovada com os detalhes da aprovação num tooltip (hover/foco;
- * clique fixa). `children` = o conteúdo do selo ("✓ ok").
+ * Gatilho com os detalhes da aprovação de uma chamada aprovada num tooltip (hover/foco; clique
+ * fixa). No card da tool é a bolinha do trilho (`children` = a bolinha).
  */
 export function ApprovalBadge({
   outcome,
   meta,
-  children
+  children,
+  triggerClassName,
+  status,
+  align = 'end'
 }: {
   outcome: ApprovalOutcome
   meta: MessageMeta
   children: ReactNode
+  /** Troca o visual do gatilho (ex.: a bolinha do trilho — `.step-dot`). */
+  triggerClassName?: string
+  /** Estado do passo no gatilho (`data-status` — e2e). */
+  status?: string
+  /** Alinhamento do cartão com o gatilho (a bolinha fica à esquerda: `start`). */
+  align?: 'start' | 'end'
 }): React.JSX.Element {
   const [hover, setHover] = useState(false)
   const [pinned, setPinned] = useState(false)
@@ -132,6 +141,7 @@ export function ApprovalBadge({
           type="button"
           data-testid="approval-badge"
           data-approved-by={outcome.by.join(' ')}
+          data-status={status}
           aria-label={`${outcome.title} — detalhes da aprovação`}
           aria-expanded={pinned}
           onClick={(e) => {
@@ -139,7 +149,10 @@ export function ApprovalBadge({
             setPinned((p) => !p)
           }}
           onKeyDown={(e) => e.stopPropagation()}
-          className="-mx-1 inline-flex shrink-0 cursor-help items-center rounded px-1 py-0.5 hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent"
+          className={
+            triggerClassName ??
+            '-mx-1 inline-flex shrink-0 cursor-help items-center rounded px-1 py-0.5 hover:bg-hover focus-visible:outline-1 focus-visible:outline-accent'
+          }
         >
           {children}
         </button>
@@ -147,7 +160,7 @@ export function ApprovalBadge({
       <RT.Portal>
         <RT.Content
           side="bottom"
-          align="end"
+          align={align}
           sideOffset={6}
           collisionPadding={12}
           onEscapeKeyDown={() => setPinned(false)}

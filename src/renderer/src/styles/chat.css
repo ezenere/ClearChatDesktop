@@ -318,91 +318,161 @@
   opacity: 1;
 }
 
-/* Trilho do trabalho do agente (DESIGN §6 "Trilho", pedido do usuário 2026-12-06): raciocínio e tools
-   são nós — bolinha · passo —, ligados por uma linha de 1 px. Respostas seguidas do turno continuam a
-   mesma linha (a vizinhança dos `[data-rail-in]`/`[data-rail-out]` decide onde ela começa e termina);
-   entre nós da mesma resposta, 4 px; entre respostas, 16 px. Texto e arquivos ficam fora do trilho. */
-.rail {
-  padding-top: 6px;
-}
-.rail-node {
+/* Trilho do trabalho do agente (DESIGN §6 "Trilho", pedido do usuário 2026-12-06; regras em
+   `lib/rail.ts`). Cada bloco de uma chamada (`.ri`: raciocínio, texto, tool, arquivos…) fica na coluna
+   do texto; a coluna do trilho (20 px) é pendurada na margem esquerda, com a bolinha (7 px, centro a
+   14 px do topo = a linha de 28 px do cabeçalho do passo) e a linha de 1 px: `data-up` = a linha chega
+   de cima, `data-down` = segue para baixo (bloco sem bolinha: as duas juntas, linha inteira ao lado).
+   Entre chamadas, a faixa `.ri-gap` (tracejada com `data-dashed`). */
+.ri {
+  --rail-w: 20px;
+  /* centro da bolinha a partir do topo do bloco: a linha de 28 px do cabeçalho do passo */
+  --dot-y: 14px;
   position: relative;
-  display: grid;
-  grid-template-columns: 16px minmax(0, 1fr);
-  padding-bottom: 4px;
+  margin-left: calc(-1 * var(--rail-w));
+  padding-left: var(--rail-w);
 }
-.rail-node::before {
+.ri::before {
   content: '';
   position: absolute;
-  left: 7.5px;
+  left: 9.5px;
   top: 0;
   bottom: 0;
+  display: none;
   width: 1px;
   background: var(--color-border-strong);
 }
+.ri:is([data-up], [data-down])::before {
+  display: block;
+}
+.ri[data-dot]:not([data-up])::before {
+  top: var(--dot-y);
+}
+.ri[data-dot]:not([data-down])::before {
+  bottom: auto;
+  height: var(--dot-y);
+}
+/* entre blocos com bolinha, 4 px (o 1º bloco de um trecho, sem linha chegando, respira 6 px: padding
+   da chamada — margem aqui colapsaria com as linhas vizinhas e mexeria na posição medida delas) */
+.ri[data-dot] {
+  padding-bottom: 4px;
+}
+/* o conteúdo do bloco não traz margem própria (ela colapsaria para fora do bloco: espaço sobrando e a
+   linha do trilho interrompida ao lado); arquivos, notas e erro respiram 4 px por padding */
+.ri > * {
+  margin-block: 0;
+}
+.ri:is([data-kind='files'], [data-kind='note'], [data-kind='error']) {
+  padding-block: 4px;
+}
+/* texto, arquivos, notas, erro e as informações da chamada começam na coluna do ícone do passo (o
+   cabeçalho do passo e o do raciocínio têm 8 px de recuo antes do ícone; o hover deles começa antes) */
+.ri:is([data-kind='text'], [data-kind='files'], [data-kind='note'], [data-kind='error']),
+.ri.ri-gap,
+.ri.ri-foot {
+  padding-left: calc(var(--rail-w) + 8px);
+}
+.ri > .rail-dot {
+  top: calc(var(--dot-y) - 3.5px);
+}
+/* a chamada que começa com a fala (texto ou arquivos): bolinha vazada — contorno `faint`, miolo da
+   cor da folha (a linha não aparece por dentro), centrada na 1ª linha do texto / do 1º arquivo */
+.rail-dot.rail-dot-hollow {
+  background: var(--color-bg);
+  box-shadow: inset 0 0 0 1.5px var(--color-faint);
+}
+.ri[data-kind='text'] {
+  --dot-y: 17px;
+}
+.ri[data-kind='files'] {
+  --dot-y: 32.5px;
+}
 .rail-dot {
-  position: relative;
+  position: absolute;
   z-index: 1;
+  left: 6.5px;
+  top: 10.5px;
+  display: block;
   width: 7px;
   height: 7px;
-  margin: 10.5px 0 0 4.5px;
   border-radius: 999px;
   background: var(--color-faint);
 }
-.rail-body {
-  min-width: 0;
-  padding-left: 2px;
+/* faixa entre chamadas: informações da chamada de cima, hora sempre à direita; tracejada quando a
+   linha passa por ali */
+.ri-gap {
+  padding-block: 6px;
 }
-/* a linha nasce na 1ª bolinha e termina na última (centro da bolinha = 14 px do topo do nó) */
-.rail > .rail-node:first-child::before {
-  top: 14px;
+.ri-gap[data-dashed]::before {
+  display: block;
+  /* a mesma cor da linha (pedido do usuário 2026-12-06); traço 3 px, espaço 3 px */
+  background: repeating-linear-gradient(
+    to bottom,
+    var(--color-border-strong) 0 3px,
+    transparent 3px 6px
+  );
 }
-.rail > .rail-node:last-child::before {
-  bottom: calc(100% - 14px);
+.ri-foot {
+  padding-bottom: 4px;
 }
-/* a resposta anterior terminou num passo e esta começa num: a linha continua, sem o respiro de cima */
-[data-rail-out] + [data-rail-in] .rail-first {
-  padding-top: 0;
+
+/* a bolinha de uma tool: dentro do card (ToolCard `StepDot`), na coluna do trilho; fora do trilho não
+   aparece */
+.chat-step > .step-dot {
+  display: none;
 }
-[data-rail-out] + [data-rail-in] .rail-first > .rail-node:first-child::before {
-  top: 0;
-}
-[data-rail-out]:has(+ [data-rail-in]) .rail-last > .rail-node:last-child {
-  padding-bottom: 16px;
-}
-[data-rail-out]:has(+ [data-rail-in]) .rail-last > .rail-node:last-child::before {
-  bottom: 0;
-}
-/* cor da bolinha: raciocínio `faint`; tool pelo status do card */
-.rail-node[data-live] .rail-dot,
-.rail-node:has(
-    > .rail-body > .chat-step:is([data-step-status='running'], [data-step-status='judging'])
-  )
-  .rail-dot {
-  background: var(--color-accent-strong);
-  animation: var(--animate-pulse-soft);
-}
-.rail-node:has(> .rail-body > .chat-step[data-step-status='ok']) .rail-dot {
-  background: var(--color-success);
-}
-.rail-node:has(
-    > .rail-body > .chat-step:is([data-step-status='error'], [data-step-status='denied'])
-  )
-  .rail-dot {
-  background: var(--color-danger);
-}
-.rail-node:has(
-    > .rail-body > .chat-step:is([data-step-status='approval'], [data-step-status='input'])
-  )
-  .rail-dot {
-  background: var(--color-warning);
-  margin-top: 12.5px;
-}
-/* o card no trilho: sem a margem própria, e o corpo aberto sem a linha lateral (a do trilho basta) */
-.rail-body > .chat-step {
+.ri > .chat-step {
+  position: relative;
   margin-block: 0;
 }
-.rail-body > .chat-step:not(.chat-step-warning) > .step-body {
+.ri > .chat-step > .step-dot {
+  position: absolute;
+  left: calc(-1 * var(--rail-w));
+  top: 0;
+  display: block;
+  width: var(--rail-w);
+  height: 28px;
+  padding: 0;
+}
+/* o passo que pede algo tem a moldura (2 px de respiro): o cabeçalho desce 2 px */
+.ri > .chat-step-warning > .step-dot .rail-dot {
+  top: 12.5px;
+}
+/* aprovada: a bolinha abre os detalhes da aprovação — anel no hover/foco e cursor de ajuda */
+.step-dot-button {
+  cursor: help;
+  border-radius: 999px;
+  outline: none;
+}
+.step-dot-button .rail-dot {
+  transition: box-shadow 120ms ease-out;
+}
+.step-dot-button:is(:hover, :focus-visible, [aria-expanded='true']) .rail-dot {
+  box-shadow: 0 0 0 4px var(--color-active);
+}
+/* cor da bolinha: raciocínio `faint`; tool pelo status do card. Rodando pulsa pela COR (sólida), não
+   pela opacidade: a linha nunca aparece por trás dela */
+.ri[data-live] > .rail-dot,
+.chat-step:is([data-step-status='running'], [data-step-status='judging']) > .step-dot .rail-dot {
+  background: var(--color-accent-strong);
+  animation: rail-dot-pulse 1.6s ease-in-out infinite;
+}
+@keyframes rail-dot-pulse {
+  50% {
+    background: color-mix(in srgb, var(--color-accent-strong) 40%, var(--color-bg));
+  }
+}
+.chat-step[data-step-status='ok'] > .step-dot .rail-dot {
+  background: var(--color-success);
+}
+.chat-step:is([data-step-status='error'], [data-step-status='denied']) > .step-dot .rail-dot {
+  background: var(--color-danger);
+}
+.chat-step:is([data-step-status='approval'], [data-step-status='input']) > .step-dot .rail-dot {
+  background: var(--color-warning);
+}
+/* o corpo aberto do passo no trilho: sem a linha lateral própria (a do trilho segue ao lado) */
+.ri > .chat-step:not(.chat-step-warning) > .step-body {
   margin: 2px 0 6px;
   padding: 4px 0 4px 8px;
   border-left: 0;

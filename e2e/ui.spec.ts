@@ -520,8 +520,10 @@ async function main(): Promise<void> {
     await meter.waitFor({ timeout: 10_000 })
     const mt = (await meter.getAttribute('aria-label')) ?? ''
     assert(/\d.* de .*\d.*%/.test(mt), `medidor: ${mt}`)
-    // card de tool mostra o tamanho aproximado do resultado
-    await toolCards('Ler arquivo').first().getByTestId('tool-size').waitFor({ timeout: 5000 })
+    // card de tool: o estado fica na bolinha do trilho (sem ✓ nem estimativa de tokens à direita)
+    const readCard = toolCards('Ler arquivo').first()
+    await readCard.locator('[data-status="ok"]').waitFor({ timeout: 5000 })
+    assert((await readCard.getByTestId('tool-size').count()) === 0, 'sem estimativa de tokens')
     await shot('write-read')
   })
 
