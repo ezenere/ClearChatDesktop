@@ -867,9 +867,15 @@ export function Composer({
                           : ''
                     : announce}
                 </span>
-                {question && <QuestionForm key={question.id} request={question} />}
-                {!question && elicit && <McpElicitForm key={elicit.id} request={elicit} />}
-                {!question && !elicit && retry && <RetryForm key={retry.id} request={retry} />}
+                {/* pergunta / formulário do conector / falha: separados dos controles do composer
+                    por um respiro e um divisor (são coisas diferentes) */}
+                {blocked && (
+                  <div data-testid="composer-blocking" className="border-b border-border pb-3">
+                    {question && <QuestionForm key={question.id} request={question} />}
+                    {!question && elicit && <McpElicitForm key={elicit.id} request={elicit} />}
+                    {!question && !elicit && retry && <RetryForm key={retry.id} request={retry} />}
+                  </div>
+                )}
                 {!blocked && (pending.length > 0 || pendingSkills.length > 0) && (
                   <div
                     className="flex flex-wrap gap-2 px-2.5 pt-2.5"
@@ -976,7 +982,10 @@ export function Composer({
                     data-testid="composer-toolbar"
                     data-mode={voiceActive ? 'dictation' : 'normal'}
                     data-bar-clip
-                    className="flex items-center gap-1.5 overflow-x-clip px-2.5 pb-2.5"
+                    className={cn(
+                      'flex items-center gap-1.5 overflow-x-clip px-2.5 pb-2.5',
+                      blocked && 'pt-2.5'
+                    )}
                   >
                     {voiceActive ? (
                       // ditado: [ mic | waveform | … | (parar agente) | [ × | ✓ ] | enviar ]
