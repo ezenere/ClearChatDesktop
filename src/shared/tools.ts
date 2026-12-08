@@ -15,8 +15,7 @@ const shellDescription = (info: ShellInfoLite | null): string => {
 }
 
 /** Resto da descrição da tool `shell` (o início diz qual shell — ver shellInfo.ts). */
-const SHELL_DESC_REST =
-  'O ambiente do shell de login/interativo do usuário (PATH, nvm etc.) já vem carregado. A primeira chamada começa no diretório raiz; o diretório atual (cd) persiste entre chamadas desta sessão. Retorna stdout+stderr e o código de saída; o comando precisa TERMINAR (há tempo limite). Para algo que deve continuar rodando (servidor, emulador, watcher, logcat), use process_start — nunca `&`/nohup aqui. Saída longa vem resumida (início e fim) e fica INTEIRA num arquivo cujo caminho vem no resultado: leia-o em partes com read_file (offset/limit) ou search_files, sem rodar o comando de novo.'
+const SHELL_DESC_REST = `O ambiente do shell de login/interativo do usuário (PATH, nvm etc.) já vem carregado; o stdin é fechado (comando interativo falha em vez de esperar). A primeira chamada começa no diretório raiz; o diretório atual (cd) persiste entre chamadas desta sessão — um comando que vai para o segundo plano não muda o diretório. Retorna stdout+stderr e o código de saída. Em primeiro plano (padrão), espera o comando até timeout_ms (padrão 10 min); passando disso ele NÃO é encerrado: continua em segundo plano com um id (ex.: p3) e você decide se espera ou encerra. Para servidor, watcher, emulador ou logcat, use background=true (devolve o id e a saída do 1º segundo) ou wait_for (regex: devolve quando uma linha da saída casar, ex.: "Listening on|ready in", com o comando seguindo em segundo plano) — nunca \`&\`/nohup. Quando um comando em segundo plano termina, o aviso chega sozinho como mensagem (não fique conferindo); acompanhe com shell_logs, veja os do chat com shell_list e encerre com shell_stop (também se parecer travado). A saída não é um terminal: se um programa segurar o stdout em buffer, use \`stdbuf -oL cmd\`. Máx. ${LIMITS.processMaxPerChat} em segundo plano por chat. Saída longa vem resumida (início e fim) e fica INTEIRA num arquivo cujo caminho vem no resultado: leia-o em partes com read_file (offset/limit) ou search_files, sem rodar o comando de novo.`
 
 /** Propriedade de JSON Schema (recursiva: arrays de objetos, ex.: ask_user). */
 export interface JsonSchemaProp {
@@ -52,10 +51,9 @@ export const TOOL_NAMES: ToolName[] = [
   'write_file',
   'edit_file',
   'shell',
-  'process_start',
-  'process_logs',
-  'process_list',
-  'process_stop',
+  'shell_logs',
+  'shell_list',
+  'shell_stop',
   'web_search',
   'browse_url',
   'list_models',
@@ -75,6 +73,14 @@ export const TOOL_NAMES: ToolName[] = [
   'schedule_list',
   'schedule_stop'
 ]
+
+/**
+ * `subagent_changes` (protocolo 1.25.0, só no computador — SPEC → "Subagente isolado num worktree"):
+ * ver/aplicar/descartar as mudanças de um subagente lançado com `delegate_task.worktree`. NÃO entra
+ * em TOOL_NAMES/enabledTools (não é uma unidade escolhível): vem junto com o `delegate_task`, como
+ * as tools de gerenciar subagentes, logo depois das tools do chat.
+ */
+export const SUBAGENT_CHANGES_TOOL: ToolName = 'subagent_changes'
 
 /**
  * Tools da memória modular (SPEC → Memória). NÃO entram em TOOL_NAMES/enabledTools: a
@@ -108,10 +114,9 @@ export const TOOL_LABELS: Record<ToolName, string> = {
   write_file: 'Escrever arquivo',
   edit_file: 'Editar arquivo',
   shell: 'Terminal (shell)',
-  process_start: 'Iniciar processo',
-  process_logs: 'Logs do processo',
-  process_list: 'Listar processos',
-  process_stop: 'Parar processo',
+  shell_logs: 'Saída do comando',
+  shell_list: 'Comandos em segundo plano',
+  shell_stop: 'Encerrar comando',
   web_search: 'Pesquisa na web',
   browse_url: 'Abrir URL',
   list_models: 'Listar modelos',
@@ -124,6 +129,7 @@ export const TOOL_LABELS: Record<ToolName, string> = {
   wait_subagents: 'Aguardar subagentes',
   cancel_subagent: 'Cancelar subagente',
   message_subagent: 'Mensagem ao subagente',
+  subagent_changes: 'Mudanças do subagente',
   ask_user: 'Perguntar ao usuário',
   datetime: 'Data e hora',
   weather: 'Previsão do tempo',
@@ -314,7 +320,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   read_file: def(
     'read_file',
-    `Lê um arquivo de texto — e, se o modelo desta sessão aceitar, imagens (png/jpg/webp/gif) e PDF, que voltam como imagem/documento para você ver (ideal para conferir screenshots que você gerou; imagens grandes são reduzidas). Texto: retorna as linhas numeradas no formato "N\\tconteúdo" e sempre informa o total de linhas. Sem offset/limit devolve o arquivo inteiro se for pequeno; se for grande (mais de ${n(L.readDefaultLines)} linhas ou ~${n(L.readFullMaxChars)} caracteres, limitado também pelo teto de saída do chat), só o início + o total de linhas e como continuar. Com offset/limit lê a faixa pedida (a saída total é limitada; o cabeçalho diz de onde continuar). Linhas com mais de ${n(L.readMaxLineChars)} caracteres são cortadas. Para arquivos grandes, localize o trecho com search_files e leia só a faixa necessária. Também lê as saídas grandes de ferramentas que foram salvas em arquivo (o caminho vem no resultado da ferramenta), os logs de process_start e as cópias dos anexos do usuário (o caminho vem na mensagem, em "[cópia do anexo …]").`,
+    `Lê um arquivo de texto — e, se o modelo desta sessão aceitar, imagens (png/jpg/webp/gif) e PDF, que voltam como imagem/documento para você ver (ideal para conferir screenshots que você gerou; imagens grandes são reduzidas). Texto: retorna as linhas numeradas no formato "N\\tconteúdo" e sempre informa o total de linhas. Sem offset/limit devolve o arquivo inteiro se for pequeno; se for grande (mais de ${n(L.readDefaultLines)} linhas ou ~${n(L.readFullMaxChars)} caracteres, limitado também pelo teto de saída do chat), só o início + o total de linhas e como continuar. Com offset/limit lê a faixa pedida (a saída total é limitada; o cabeçalho diz de onde continuar). Linhas com mais de ${n(L.readMaxLineChars)} caracteres são cortadas. Para arquivos grandes, localize o trecho com search_files e leia só a faixa necessária. Também lê as saídas grandes de ferramentas que foram salvas em arquivo (o caminho vem no resultado da ferramenta), os logs dos comandos do shell em segundo plano e as cópias dos anexos do usuário (o caminho vem na mensagem, em "[cópia do anexo …]").`,
     {
       path: {
         type: 'string',
@@ -427,38 +433,33 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
     shellDescription(null),
     {
       command: { type: 'string', description: 'Comando a executar.' },
-      timeout_ms: { type: 'number', description: 'Tempo limite em ms (padrão 120000).' }
-    },
-    ['command']
-  ),
-  process_start: def(
-    'process_start',
-    `Inicia um processo em SEGUNDO PLANO que continua rodando depois que a ferramenta retorna (dev server, emulador/AVD, \`adb logcat\`, watcher, banco local…). Para comandos que terminam, use shell. Roda no shell do usuário (mesmo ambiente do shell), com stdout+stderr capturados num log. O processo sobrevive entre turnos e é encerrado com process_stop ou quando o ClearChat fecha. Retorna o id (ex.: "p1"), pid e as primeiras linhas de saída. Para esperar ficar pronto, use wait_for (regex casada contra cada linha da saída, ex.: "Listening on|ready in") em vez de sleep/polling: retorna quando casar, quando o processo sair (erro com o código e o fim do log) ou no tempo limite (o processo continua rodando). A saída não é um terminal: se um programa fizer buffer do stdout, force line-buffering (ex.: \`stdbuf -oL cmd\`). Interromper a espera não mata o processo. Depois, use process_logs (pattern / since_line) para inspecionar. Máx. ${L.processMaxPerChat} processos rodando por chat.`,
-    {
-      command: { type: 'string', description: 'Comando a executar (shell -c).' },
-      name: { type: 'string', description: 'Rótulo curto (ex.: "vite", "emulador").' },
-      cwd: {
-        type: 'string',
+      timeout_ms: {
+        type: 'number',
         description:
-          'Diretório (relativo ao raiz ou absoluto). Padrão: o diretório atual do shell desta sessão.'
+          'Quanto esperar, em ms (padrão 600000 = 10 min; sem teto). Passando disso o comando continua em segundo plano. Com wait_for, é a espera máxima pela linha.'
+      },
+      background: {
+        type: 'boolean',
+        description:
+          'true = começa já em segundo plano (servidor, watcher…): devolve o id e a saída do 1º segundo.'
       },
       wait_for: {
         type: 'string',
         description:
-          'Regex: espera até uma linha da saída casar (ex.: "boot completed|Listening on").'
+          'Regex: espera uma linha da saída casar (ex.: "Listening on|ready in") e devolve com o comando seguindo em segundo plano; se ele sair antes, devolve o código e o fim da saída.'
       },
-      timeout_s: {
-        type: 'number',
-        description: `Espera máxima do wait_for em segundos (padrão ${L.processWaitDefaultS}, máx. ${L.processWaitMaxS}). Sem wait_for, espera só ~1 s para capturar falhas imediatas.`
+      name: {
+        type: 'string',
+        description: 'Rótulo curto do comando em segundo plano (ex.: "vite", "emulador").'
       }
     },
     ['command']
   ),
-  process_logs: def(
-    'process_logs',
-    `Lê a saída (stdout+stderr) de um processo de process_start, com as linhas numeradas pela posição no log ("N\ttexto"). Padrão: as últimas ${L.processLogsDefaultLines} linhas. Para acompanhar incrementalmente, passe since_line com o número da última linha já vista (só vem o que é novo). pattern filtra por regex. Informa o estado (rodando / encerrado com código), o total de linhas e o caminho do arquivo com o log completo (a memória guarda só as últimas ${n(L.processBufferLines)} linhas; para buscar no log inteiro use search_files/read_file nesse arquivo). Resultado grande é salvo em arquivo (trecho + caminho no resultado).`,
+  shell_logs: def(
+    'shell_logs',
+    `Lê a saída (stdout+stderr) de um comando do shell em segundo plano, com as linhas numeradas pela posição no log ("N\ttexto"). Padrão: as últimas ${L.processLogsDefaultLines} linhas. Para acompanhar incrementalmente, passe since_line com o número da última linha já vista (só vem o que é novo). pattern filtra por regex. Informa o estado (rodando / encerrado com código), o total de linhas e o caminho do arquivo com o log completo (a memória guarda só as últimas ${n(L.processBufferLines)} linhas; para buscar no log inteiro use search_files/read_file nesse arquivo). Resultado grande é salvo em arquivo (trecho + caminho no resultado).`,
     {
-      id: { type: 'string', description: 'Id do processo (ex.: "p1").' },
+      id: { type: 'string', description: 'Id do comando (ex.: "p1").' },
       pattern: { type: 'string', description: 'Regex para filtrar as linhas.' },
       case_insensitive: {
         type: 'boolean',
@@ -481,16 +482,16 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
     },
     ['id']
   ),
-  process_list: def(
-    'process_list',
-    'Lista os processos em segundo plano deste chat (iniciados por esta sessão, pela principal ou por subagentes): id, nome, comando, pid, diretório, estado, há quanto tempo roda, nº de linhas de log e a última linha. Inclui os que já encerraram sozinhos (com o código de saída ou o sinal — confira também os de código 0, e veja o motivo com process_logs); só sai da lista o que foi parado/dispensado com process_stop (ou pelo usuário).',
+  shell_list: def(
+    'shell_list',
+    'Lista os comandos do shell em segundo plano deste chat (iniciados por esta sessão, pela principal ou por subagentes): id, nome, comando, pid, diretório, estado, há quanto tempo roda, nº de linhas de log e a última linha. Inclui os que já terminaram sozinhos (com o código de saída ou o sinal — confira também os de código 0, e veja o motivo com shell_logs); só sai da lista o que foi encerrado/dispensado com shell_stop (ou pelo usuário).',
     {}
   ),
-  process_stop: def(
-    'process_stop',
-    'Para um processo de process_start: envia o sinal ao grupo de processos inteiro (filhos inclusos) e, se não sair em ~3 s, SIGKILL; o processo sai da lista. Num processo que já encerrou, só o remove da lista (dispensa). Retorna o código final, o caminho do log (continua no disco; process_logs pelo id ainda lê) e o fim do log.',
+  shell_stop: def(
+    'shell_stop',
+    'Encerra um comando do shell em segundo plano (use também quando ele parecer travado): envia o sinal ao grupo de processos inteiro (filhos inclusos) e, se não sair em ~3 s, SIGKILL; o comando sai da lista e, como foi você que encerrou, não vem aviso de término. Num comando que já terminou, só o remove da lista (dispensa). Retorna o código final, o caminho do log (continua no disco; shell_logs pelo id ainda lê) e o fim do log.',
     {
-      id: { type: 'string', description: 'Id do processo (ex.: "p1").' },
+      id: { type: 'string', description: 'Id do comando (ex.: "p1").' },
       signal: {
         type: 'string',
         enum: ['SIGTERM', 'SIGINT', 'SIGKILL'],
@@ -526,7 +527,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   list_models: def(
     'list_models',
-    `Lista os modelos de todos os provedores configurados (seções [Provedor]; o desta sessão primeiro), um por linha: id · contexto · preço por 1M tokens (entrada/saída) · grátis · tools. Use para escolher o modelo de um subagente (delegate_task com model e provider; ele precisa de "tools"). Modelos grátis (id ":free" ou preço 0) só para tarefas fáceis e SEM dados pessoais/sensíveis (o provedor pode registrar os prompts); são instáveis (429, erros, respostas vazias, sem tools): se falharem, tente outro grátis ou um pago. Tarefas difíceis ou com dados pessoais: modelo pago. Padrão ${L.modelsDefaultResults} por provedor (máx. ${L.modelsMaxResults}).`,
+    `Lista os modelos de todos os provedores configurados (seções [Provedor]; o desta sessão primeiro), um por linha: id · contexto · preço por 1M tokens (entrada/saída) · grátis · tools. O cabeçalho de cada provedor traz a "situação:" dele — cota das assinaturas (% usado de cada janela e a hora em que volta), "sem crédito desde …" ou "limite até …" se a última chamada falhou assim e ainda não houve sucesso, saldo/uso do OpenRouter quando a API informa; sem "situação" = nada a avisar. Olhe antes de lançar subagentes: não aponte para um provedor sem crédito ou no limite. Use para escolher o modelo de um subagente (delegate_task com model e provider; ele precisa de "tools"). Modelos grátis (id ":free" ou preço 0) só para tarefas fáceis e SEM dados pessoais/sensíveis (o provedor pode registrar os prompts); são instáveis (429, erros, respostas vazias, sem tools): se falharem, tente outro grátis ou um pago. Tarefas difíceis ou com dados pessoais: modelo pago. Padrão ${L.modelsDefaultResults} por provedor (máx. ${L.modelsMaxResults}).`,
     {
       query: {
         type: 'string',
@@ -553,7 +554,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   delegate_task: def(
     'delegate_task',
-    'Delega uma tarefa autocontida a um subagente com as mesmas ferramentas e o mesmo diretório raiz. O subagente não vê esta conversa: descreva a tarefa com todo o contexto necessário. Retorna o relatório final do subagente. Com background=true retorna na hora e o resultado chega depois sozinho, como mensagem: se você estiver no meio de um turno, ele entra no próximo passo; se tiver encerrado o turno, você é acordado. Use para tarefas independentes ou longas e para rodar várias em paralelo. Sem mais nada a fazer enquanto eles rodam, ENCERRE O TURNO (pode dizer ao usuário o que está em andamento) — não precisa chamar wait_subagents nem consultar check_subagents; só use wait_subagents se o seu próximo passo, no mesmo turno, depende do resultado. Para outro modelo (ou o mesmo modelo por outro provedor), consulte list_models e passe model/provider; se o modelo falhar, tente outro.',
+    'Delega uma tarefa autocontida a um subagente com as mesmas ferramentas e o mesmo diretório raiz. O subagente não vê esta conversa: descreva a tarefa com todo o contexto necessário. Retorna o relatório final do subagente. Com background=true retorna na hora e o resultado chega depois sozinho, como mensagem: se você estiver no meio de um turno, ele entra no próximo passo; se tiver encerrado o turno, você é acordado. Use para tarefas independentes ou longas e para rodar várias em paralelo; se dois ou mais vão editar o mesmo repositório ao mesmo tempo, passe worktree (cada um trabalha numa cópia isolada e não faz commit; você aplica as mudanças depois com subagent_changes). Sem mais nada a fazer enquanto eles rodam, ENCERRE O TURNO (pode dizer ao usuário o que está em andamento) — não precisa chamar wait_subagents nem consultar check_subagents; só use wait_subagents se o seu próximo passo, no mesmo turno, depende do resultado. Para outro modelo (ou o mesmo modelo por outro provedor), consulte list_models e passe model/provider; se o modelo falhar, tente outro.',
     {
       task: { type: 'string', description: 'Descrição completa e autocontida da tarefa.' },
       model: {
@@ -581,6 +582,12 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
         items: { type: 'string' },
         description:
           'Imagens (png/jpg/webp/gif) ou PDFs que o subagente recebe junto com a tarefa, para ver o conteúdo: caminhos relativos ao diretório raiz, absolutos ou as cópias dos anexos que aparecem nas mensagens ("[cópia do anexo …]"). O modelo do subagente precisa ler o tipo.'
+      },
+      worktree: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Repositórios git (caminhos relativos ao diretório raiz; "." = a própria raiz) em que o subagente trabalha numa CÓPIA ISOLADA (git worktree) do estado atual, inclusive do que ainda não foi commitado. Use quando dois ou mais subagentes vão editar o mesmo repositório ao mesmo tempo (um não roda teste no meio da edição do outro nem formata o arquivo dele). O subagente não faz commit; ao terminar, as mudanças dele ficam num patch por repositório e você as vê, aplica na árvore original ou descarta com subagent_changes.'
       }
     },
     ['task']
@@ -659,8 +666,13 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   check_subagents: def(
     'check_subagents',
-    'Lista os subagentes desta sessão: id, título, modelo, estado, duração, última atividade e se o resultado já foi entregue. Num subagente, lista também os IRMÃOS (criados pelo mesmo agente pai), com quem dá para falar por message_subagent. messages=true lista as mensagens que os seus subagentes trocaram diretamente entre si (hora, de → para, texto cortado; id filtra por um subagente). Não use para esperar: se não há mais nada a fazer, encerre o turno — os resultados chegam sozinhos e te acordam.',
+    'Lista os subagentes ATIVOS desta sessão (rodando ou esperando aprovação, resposta ou os próprios subagentes): id, título, modelo, estado, duração e as últimas ações (tool + argumento principal). all=true lista todos, inclusive os que terminaram, com o estado do resultado (um resultado ainda não entregue chega como mensagem logo depois desta chamada). Num subagente, lista também os IRMÃOS (criados pelo mesmo agente pai), com quem dá para falar por message_subagent. messages=true lista as mensagens que os seus subagentes trocaram diretamente entre si (hora, de → para, texto cortado; id filtra por um subagente). Não use para esperar: se não há mais nada a fazer, encerre o turno — os resultados chegam sozinhos e te acordam.',
     {
+      all: {
+        type: 'boolean',
+        description:
+          'Listar todos os subagentes da sessão, inclusive os que já terminaram, com o estado do resultado (padrão false: só os ativos).'
+      },
       messages: {
         type: 'boolean',
         description:
@@ -720,6 +732,25 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       }
     },
     ['message']
+  ),
+  subagent_changes: def(
+    'subagent_changes',
+    'Vê, aplica ou descarta as mudanças que um subagente lançado com delegate_task worktree deixou na cópia isolada dele. show: arquivos por repositório com +/− e o caminho do .patch (leia com read_file). apply: aplica na árvore ORIGINAL sem commitar, sem mexer no índice do git e sem perder o que mudou lá desde a partida do subagente; um conflito deixa os marcadores de conflito no arquivo e vem listado; depois a cópia é removida (pede aprovação como uma edição de arquivos). discard: remove a cópia e o patch. Só vale para subagentes que você criou (ou de descendentes); id aceita prefixo; apply e discard esperam o subagente terminar.',
+    {
+      id: { type: 'string', description: 'Id do subagente (ou prefixo único).' },
+      action: {
+        type: 'string',
+        enum: ['show', 'apply', 'discard'],
+        description: 'show (ver), apply (aplicar na árvore original) ou discard (descartar).'
+      },
+      repos: {
+        type: 'array',
+        items: { type: 'string' },
+        description:
+          'Só estes repositórios (os mesmos caminhos do worktree do delegate_task); padrão: todos.'
+      }
+    },
+    ['id', 'action']
   ),
   ask_user: def(
     'ask_user',
@@ -818,7 +849,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   schedule: def(
     'schedule',
-    `Agenda algo para depois, enquanto o app estiver aberto: um lembrete (message) entregue a você no horário e/ou uma ferramenta (tool + args) executada no horário, com a saída entregue a você. Quando: at (data/hora local fixa) OU in (daqui a), e/ou every (repete a cada, mínimo ${SCHEDULE_LIMITS.minEveryMs / 60_000} min; sem at/in o 1º disparo é daqui a every; times limita as repetições). No horário chega uma mensagem "[Agendamento <id> disparou …]" e você continua a partir dela (se estiver ocupado, ela entra no próximo passo). Use para lembretes, checagens periódicas (ex.: process_logs, shell com um teste rápido) e esperas longas — não fique em loop esperando. Cada agendamento tem um id: veja com schedule_list e pare com schedule_stop. Fechar o app cancela todos (você recebe um aviso com os ids). Criar pede aprovação do usuário; aprovado, cada disparo roda sem perguntar de novo. Não agendáveis: ask_user, subagentes, send_to_chat, present_file, gravar memória e as de agendamento.`,
+    `Agenda algo para depois, enquanto o app estiver aberto: um lembrete (message) entregue a você no horário e/ou uma ferramenta (tool + args) executada no horário, com a saída entregue a você. Quando: at (data/hora local fixa) OU in (daqui a), e/ou every (repete a cada, mínimo ${SCHEDULE_LIMITS.minEveryMs / 60_000} min; sem at/in o 1º disparo é daqui a every; times limita as repetições). No horário chega uma mensagem "[Agendamento <id> disparou …]" e você continua a partir dela (se estiver ocupado, ela entra no próximo passo). Use para lembretes, checagens periódicas (ex.: shell_logs, shell com um teste rápido) e esperas longas — não fique em loop esperando. Cada agendamento tem um id: veja com schedule_list e pare com schedule_stop. Fechar o app cancela todos (você recebe um aviso com os ids). Criar pede aprovação do usuário; aprovado, cada disparo roda sem perguntar de novo. Não agendáveis: ask_user, subagentes, send_to_chat, present_file, gravar memória e as de agendamento.`,
     {
       message: {
         type: 'string',
@@ -828,7 +859,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       tool: {
         type: 'string',
         description:
-          'Opcional: ferramenta a rodar no horário (ex.: "shell", "process_logs", "web_search").'
+          'Opcional: ferramenta a rodar no horário (ex.: "shell", "shell_logs", "web_search").'
       },
       args: {
         type: 'object',

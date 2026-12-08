@@ -117,13 +117,13 @@ export function approvalText(req: Pick<ApprovalRequest, 'toolName' | 'args'>): s
   let out: string
   switch (req.toolName) {
     case 'shell':
-      out = one('Executar', str(a.command))
+      out = one(
+        a.background === true || str(a.wait_for) ? 'Executar em segundo plano' : 'Executar',
+        str(a.command)
+      )
       break
-    case 'process_start':
-      out = one('Iniciar processo', str(a.command))
-      break
-    case 'process_stop':
-      out = one('Parar processo', str(a.id))
+    case 'shell_stop':
+      out = one('Encerrar comando', str(a.id))
       break
     case 'write_file':
       out = one('Escrever arquivo', str(a.path))
@@ -148,6 +148,9 @@ export function approvalText(req: Pick<ApprovalRequest, 'toolName' | 'args'>): s
       break
     case 'delegate_task':
       out = one('Delegar tarefa', str(a.task))
+      break
+    case 'subagent_changes':
+      out = one('Aplicar as mudanças de um subagente nos arquivos', str(a.id))
       break
     case 'send_to_chat':
       out = one('Mandar para outro chat', str(a.message))

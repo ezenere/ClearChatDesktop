@@ -8,7 +8,7 @@ import {
   APPROVAL_ITEMS,
   effectiveMode,
   ITEM_LABEL,
-  ITEM_TOOL,
+  ITEM_TOOL_LABEL,
   normalizeChatModes,
   withChatMode
 } from '@shared/approvalPolicy'
@@ -101,7 +101,9 @@ export function ChatApprovalSection({
                 <div key={item} className="settings-row">
                   <div className="mb-2 flex items-baseline gap-2">
                     <span className="text-[14px] leading-5 text-fg">{ITEM_LABEL[item]}</span>
-                    <span className="font-mono text-[12px] text-subtle">{ITEM_TOOL[item]}</span>
+                    <span className="font-mono text-[12px] text-subtle">
+                      {ITEM_TOOL_LABEL[item]}
+                    </span>
                     <InheritMark units={[unit(item)]} />
                     {missing && (
                       <span

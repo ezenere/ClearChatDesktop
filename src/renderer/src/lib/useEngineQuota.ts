@@ -1,12 +1,13 @@
 // Cota da assinatura de um provedor-motor (Claude Code / Antigravity) ou da assinatura ChatGPT: o
-// chip do composer e o cabeçalho do provedor no seletor de modelo. Pede a leitura ao montar (motor:
-// cache de 2 min no main — lida do CLI sem gastar cota; ChatGPT: o que os turnos trouxeram, por
-// provedor) e guarda o que vier — o retorno do pedido (uma leitura do cache do main não gera evento)
-// e o evento `engine-quota` (turnos), sempre a mais nova e nunca uma vazia (`newerQuota`; a do
-// ChatGPT vazia apaga). Sem motor/ChatGPT, sem CLI funcionando ou sem janelas → null (nada aparece).
+// chip do composer, o cabeçalho do provedor no seletor de modelo e a linha do provedor em
+// Configurações → Provedores. Pede a leitura ao montar e quando a janela do app volta ao foco (o
+// main segura: no máximo uma leitura por motor/login a cada 2 min — o clique no chip relê) e guarda
+// o que vier — o retorno do pedido (uma leitura do cache do main não gera evento) e o evento
+// `engine-quota` (turnos), sempre a mais nova e nunca uma vazia (`newerQuota`; a do ChatGPT vazia
+// apaga). Sem motor/ChatGPT, sem leitura ou sem janelas → null (nada aparece).
 import { useEffect } from 'react'
 import { isEngineKind, providerKind, type EngineKind } from '@shared/providerKinds'
-import type { EngineQuota } from '@shared/types'
+import type { EngineQuota, Provider } from '@shared/types'
 import { api } from './api'
 import { newerQuota, quotaKey } from './quotaRings'
 import { useStore } from '../store'
@@ -34,26 +35,49 @@ export interface EngineQuotaInfo {
 export const engineName = (e: QuotaKind): string =>
   e === 'claude-code' ? 'Claude' : e === 'chatgpt' ? 'ChatGPT' : 'Antigravity'
 
+/** Tipo de cota de um provedor (null = provedor por API, sem cota de assinatura). */
+export function quotaKindOf(p: Pick<Provider, 'baseUrl'> & { kind?: unknown }): QuotaKind | null {
+  const kind = providerKind(p)
+  return isEngineKind(kind) || kind === 'chatgpt' ? (kind as QuotaKind) : null
+}
+
+/** Pede a cota de um provedor de assinatura (o main decide se lê ou devolve a do cache). */
+export function requestQuota(
+  provider: Pick<Provider, 'id' | 'baseUrl'> & { kind?: unknown },
+  force = false
+): void {
+  const engine = quotaKindOf(provider)
+  if (!engine) return
+  void api.engines
+    .quota(engine, force, engine === 'chatgpt' ? provider.id : undefined)
+    .then(keepEngineQuota)
+    .catch(() => null)
+}
+
 export function useEngineQuota(providerId: string | null): EngineQuotaInfo | null {
   const provider = useStore((s) => s.providers.find((p) => p.id === providerId) ?? null)
-  const kind = provider ? providerKind(provider) : null
-  const engine: QuotaKind | null =
-    kind && (isEngineKind(kind) || kind === 'chatgpt') ? (kind as QuotaKind) : null
+  const engine = provider ? quotaKindOf(provider) : null
   const pid = engine === 'chatgpt' && providerId ? providerId : undefined
   const key = engine ? quotaKey({ kind: engine, providerId: pid }) : null
   const quota = useStore((s) => (key ? s.engineQuota[key] : undefined)) as EngineQuota | undefined
   useEffect(() => {
     if (!engine) return
-    void api.engines
-      .quota(engine, false, pid)
-      .then(keepEngineQuota)
-      .catch(() => null)
+    const ask = (): void => {
+      void api.engines
+        .quota(engine, false, pid)
+        .then(keepEngineQuota)
+        .catch(() => null)
+    }
+    ask()
+    // voltar para a janela do app: relê se a leitura tiver mais de 2 min (o main segura o resto)
+    window.addEventListener('focus', ask)
+    return () => window.removeEventListener('focus', ask)
   }, [engine, pid])
   if (!engine || !quota || !quota.windows.length) return null
   return { engine, ...(pid ? { providerId: pid } : {}), name: engineName(engine), quota }
 }
 
-/** Relê a cota agora (clique no chip). ChatGPT: só o que o main tem (não há leitura grátis). */
+/** Relê a cota agora (clique no chip). */
 export function refreshEngineQuota(engine: QuotaKind, providerId?: string): void {
   void api.engines
     .quota(engine, true, providerId)

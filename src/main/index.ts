@@ -18,6 +18,7 @@ import { chatgptAccessToken, configureChatgptAuth } from './chatgpt/auth'
 import { chatgptDebugLog } from './chatgpt/debugLog'
 import { setChatgptObserver, setChatgptTokenSource } from './agent/llm'
 import { noteChatgptQuota } from './engines/quota'
+import { startJanitor } from './janitor'
 import { shutdownSttWorker } from './voice/sttWorkerHost'
 import { shutdownTtsWorker } from './voice/ttsWorkerHost'
 import { registerEventWindow } from './events'
@@ -30,10 +31,12 @@ import { initShell, withMacToolPaths } from './tools/shellEnv'
 import {
   gcProcessLogs,
   killAllProcesses,
+  recoverShellJobs,
   setProcessListener,
   setProcessLogDir
 } from './tools/processes'
 import { gcToolOutputs, setToolOutputDir } from './tools/toolOutputs'
+import { gcWorktrees, setWorktreeDir } from './agent/worktree'
 import { pruneAttachmentCopies, setAttachmentCopyBase } from './attachmentCopies'
 import { chatsRepo } from './repo'
 import { migrateLegacyData } from './migrate'
@@ -265,6 +268,23 @@ app.whenReady().then(() => {
   } catch (e) {
     console.error('[clearchat] gc de saídas de tools', e)
   }
+  // Subagentes isolados em worktree (1.25.0): userData/worktrees/<id do subagente>/. Os de
+  // subagentes que não existem mais (ou de chats apagados) saem (`git worktree remove --force` +
+  // `prune`); os pendentes há mais de 7 dias só vão ao log. Em segundo plano (não trava a abertura).
+  setWorktreeDir(join(app.getPath('userData'), 'worktrees'))
+  try {
+    const live = new Set(
+      (getDb().prepare('SELECT id FROM sessions').all() as { id: string }[]).map((r) => r.id)
+    )
+    void gcWorktrees({ liveSessionIds: live, log: (line) => console.warn(`[clearchat] ${line}`) })
+      .then((r) => {
+        if (r.removed.length)
+          console.log(`[clearchat] worktrees de subagentes apagados: ${r.removed.length}`)
+      })
+      .catch((e) => console.error('[clearchat] gc de worktrees', e))
+  } catch (e) {
+    console.error('[clearchat] gc de worktrees', e)
+  }
 
   // Conectores (MCP): fonte das tools na request, ambiente do usuário, formulários pendentes
   initMcp(app.getVersion(), {
@@ -304,6 +324,19 @@ app.whenReady().then(() => {
   initRunner()
   // agendamentos: os que sobraram de um fechamento abrupto viram cancelados (aviso no chat)
   initScheduler()
+  // comandos do shell em segundo plano que rodavam quando o app fechou: aviso `app-closed` (1.24.0)
+  try {
+    recoverShellJobs()
+  } catch (e) {
+    console.error('[clearchat] comandos em segundo plano (início)', e)
+  }
+  // faxina (sessões do Claude Code que sobram no disco, subagentes parados há 30 dias) e a situação
+  // dos provedores para o list_models — a varredura só roda alguns segundos depois do início
+  try {
+    startJanitor()
+  } catch (e) {
+    console.error('[clearchat] faxina', e)
+  }
   registerIpc()
   mainWindow = createWindow()
   void initSync().catch((e) => console.error('[clearchat] sync', e))
@@ -340,7 +373,7 @@ app.on('before-quit', () => {
   shutdownGpuVoice()
   killAllProcesses()
 })
-// garantia: nenhum process group de process_start fica órfão
+// garantia: nenhum process group do shell em segundo plano fica órfão
 process.on('exit', () => {
   killAllProcesses(0)
   shutdownGpuVoice()

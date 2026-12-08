@@ -52,18 +52,18 @@ export interface ToolContext {
   reader?: FileReader
   /** Saída parcial (ex.: bash) — o chamador faz throttle e emite `tool-running`. */
   onOutput?: (partial: string) => void
-  /** shell / process_start: diretório do shell persistido entre chamadas (por sessão). */
+  /** shell: diretório do shell persistido entre chamadas (por sessão). */
   shell?: ShellState
-  /** shell / process_start: roda via bubblewrap (raiz gravável, resto somente leitura). */
+  /** shell (primeiro e segundo plano): roda via bubblewrap (raiz gravável, resto somente leitura). */
   sandbox?: boolean
   /**
-   * shell / process_start no sandbox: pastas montadas somente leitura (as das skills ativas — os
+   * shell no sandbox: pastas montadas somente leitura (as das skills ativas — os
    * scripts delas precisam ser alcançáveis mesmo sob o /tmp privado).
    */
   roBinds?: string[]
   /** list_skills / skill_load / skill_read: skills ATIVAS do chat (o runner resolve). */
   skills?: SkillInfo[]
-  /** Chat / sessão chamadores (process_*: registro de processos por chat). */
+  /** Chat / sessão chamadores (shell em segundo plano: registro por chat; aviso de término na sessão). */
   chatId?: string
   sessionId?: string
   /** Chave de cache por sessão (browse_url). */

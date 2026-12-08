@@ -2,7 +2,7 @@
 // está em docs/SYNC_PROTOCOL.md; o cliente roda no main (src/main/sync/).
 import { mcpServersOn } from './mcp'
 import { COMPUTER_TOOL_NAMES } from './deviceTools'
-import type { Session, StoredMessage } from './types'
+import { TOOL_ALIASES, type Session, type StoredMessage } from './types'
 
 /** Servidor oficial (padrão). Qualquer instância self-host funciona igual (§20). */
 export const OFFICIAL_SYNC_URL = 'https://clear.ezenere.com'
@@ -274,7 +274,12 @@ export function usesLocalTools(config: {
   const tools = [...list(config.enabledTools), ...list(voice.tools?.enabledTools)]
   const skills = (config.skills ?? {}) as { enabled?: unknown }
   return (
-    tools.some((t) => LOCAL_TOOLS.includes(t === 'bash' ? 'shell' : t)) ||
+    // nomes antigos contam (bash; process_* desde 1.24.0 — §8.9)
+    tools.some((t) =>
+      LOCAL_TOOLS.includes(
+        Object.prototype.hasOwnProperty.call(TOOL_ALIASES, t) ? TOOL_ALIASES[t] : t
+      )
+    ) ||
     skills.enabled === true ||
     // conectores (desde 1.14.0): rodam no host (stdio ativado nele; login OAuth por aparelho)
     mcpServersOn(config).length > 0

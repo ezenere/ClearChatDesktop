@@ -54,3 +54,41 @@ export function newerQuota(
 /** Chave da cota no estado: o motor; ChatGPT por provedor (cada um é um login). */
 export const quotaKey = (q: Pick<EngineQuota, 'kind' | 'providerId'>): string =>
   q.kind === 'chatgpt' ? `chatgpt:${q.providerId ?? ''}` : q.kind
+
+/** "às 21:50" (hoje) ou "dom. 05:00" (outro dia). */
+export function quotaResetAt(t: number, now = Date.now()): string {
+  const d = new Date(t)
+  const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  return d.toDateString() === new Date(now).toDateString()
+    ? `às ${hm}`
+    : `${d.toLocaleDateString('pt-BR', { weekday: 'short' })} ${hm}`
+}
+
+/** "há 5 min" / "há 3 h" / "há 2 dias" (menos de 1 min → "agora"). */
+export function quotaAge(at: number, now = Date.now()): string {
+  const min = Math.floor((now - at) / 60_000)
+  if (min < 1) return 'agora'
+  if (min < 60) return `há ${min} min`
+  const h = Math.floor(min / 60)
+  if (h < 24) return `há ${h} h`
+  const d = Math.floor(h / 24)
+  return `há ${d} ${d === 1 ? 'dia' : 'dias'}`
+}
+
+/**
+ * Texto curto da cota (linha do provedor em Configurações → Provedores): as janelas dos anéis, com
+ * quando volta (esgotada) ou renova (≥ 80%) — ex.: "5 h: 100% · volta às 21:50 · semana: 9%". Lida
+ * há mais de 5 min → "· lida há 3 h" no fim. Sem janelas → ''.
+ */
+export function quotaSummary(q: Pick<EngineQuota, 'windows' | 'at'>, now = Date.now()): string {
+  const plan = quotaRings(q.windows)
+  if (!plan) return ''
+  const parts: string[] = []
+  for (const w of plan.inner ? [plan.outer, plan.inner] : [plan.outer]) {
+    parts.push(`${w.label}: ${Math.round(w.usedPercent)}%`)
+    if (w.resetsAt && w.resetsAt > now && w.usedPercent >= 80)
+      parts.push(`${w.usedPercent >= 100 ? 'volta' : 'renova'} ${quotaResetAt(w.resetsAt, now)}`)
+  }
+  if (now - q.at > 5 * 60_000) parts.push(`lida ${quotaAge(q.at, now)}`)
+  return parts.join(' · ')
+}

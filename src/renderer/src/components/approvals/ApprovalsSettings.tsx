@@ -16,7 +16,12 @@ import {
   X
 } from 'lucide-react'
 import { Fragment, useEffect, useRef, useState } from 'react'
-import { APPROVAL_ITEM_GROUPS, evaluateLists, ITEM_LABEL, ITEM_TOOL } from '@shared/approvalPolicy'
+import {
+  APPROVAL_ITEM_GROUPS,
+  evaluateLists,
+  ITEM_LABEL,
+  ITEM_TOOL_LABEL
+} from '@shared/approvalPolicy'
 import { analyzeShell, groupHeadings } from '@shared/shellParse'
 import type { ApprovalItem, ApprovalListItem, ApprovalMode } from '@shared/types'
 import { api } from '../../lib/api'
@@ -44,8 +49,10 @@ import { settingsTabShape } from '../../lib/settingsNav'
 import { changedSummary, shortModel } from '../../lib/configSummary'
 
 const ITEM_DESC: Record<ApprovalItem, string> = {
-  commands: 'Tool shell — cada comando é desmontado em sub-comandos (|, &&, ;, $(…), bash -c…).',
-  processes: 'Tool process_start — mesma análise dos comandos, com listas próprias.',
+  commands:
+    'Tool shell em primeiro plano — cada comando é desmontado em sub-comandos (|, &&, ;, $(…), bash -c…).',
+  processes:
+    'Tool shell com background ou wait_for (começa em segundo plano) — mesma análise dos comandos, com listas próprias.',
   pages: 'Tool browse_url — domínio (github.com, *.github.com) ou prefixo de URL.',
   search: 'Tool web_search — sem listas: no modo “Perguntar”, cada busca pede sua confirmação.',
   writeFile: 'Tool write_file — cria ou sobrescreve arquivos.',
@@ -69,9 +76,9 @@ function ApprovalsHelp(): React.JSX.Element {
       <p>
         Cada chat (configurações do chat → Tools) e cada persona pode ajustar; lá a opção igual ao
         padrão daqui aparece com ★, e quem não ajustou segue este padrão.{' '}
-        <strong className="text-fg">process_stop</strong> nunca pede confirmação: o agente só
-        enxerga e para processos do próprio chat. As demais tools (leitura, apresentar arquivos,
-        histórico, controle de subagentes, perguntas ao usuário) também nunca pedem.
+        <strong className="text-fg">shell_stop</strong> nunca pede confirmação: o agente só enxerga
+        e encerra comandos em segundo plano do próprio chat. As demais tools (leitura, apresentar
+        arquivos, histórico, controle de subagentes, perguntas ao usuário) também nunca pedem.
       </p>
       <p>
         <strong className="text-fg">Sempre permitir</strong>: roda sem perguntar (a blacklist não
@@ -99,7 +106,7 @@ const LIST_ITEMS = ['commands', 'processes', 'pages'] as const
 /** Linha de cada lista (Aprovações › Listas). */
 const LIST_DESC: Record<ApprovalListItem, string> = {
   commands: 'shell — cada sub-comando (|, &&, ;, $(…), bash -c…) passa pelas listas',
-  processes: 'process_start — mesma análise dos comandos, com listas próprias',
+  processes: 'shell com background/wait_for — mesma análise dos comandos, com listas próprias',
   pages: 'browse_url — domínio (github.com, *.github.com) ou prefixo de URL'
 }
 
@@ -125,7 +132,7 @@ function ApprovalModes(): React.JSX.Element {
                     <HelpTip label={ITEM_LABEL[item]}>{ITEM_DESC[item]}</HelpTip>
                   </span>
                 }
-                description={<span className="font-mono text-[12px]">{ITEM_TOOL[item]}</span>}
+                description={<span className="font-mono text-[12px]">{ITEM_TOOL_LABEL[item]}</span>}
                 control={
                   <ModeSelector
                     item={item}

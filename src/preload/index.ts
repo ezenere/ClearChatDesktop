@@ -49,7 +49,8 @@ const api: FullClearApi = {
     status: (providerId) => invoke(IPC.chatgpt.status, providerId),
     login: (providerId) => invoke(IPC.chatgpt.login, providerId),
     cancelLogin: (providerId) => invoke(IPC.chatgpt.cancelLogin, providerId),
-    logout: (providerId) => invoke(IPC.chatgpt.logout, providerId)
+    logout: (providerId) => invoke(IPC.chatgpt.logout, providerId),
+    discard: (providerId) => invoke(IPC.chatgpt.discard, providerId)
   },
   settings: {
     get: (key) => invoke(IPC.settings.get, key),
@@ -66,7 +67,8 @@ const api: FullClearApi = {
   sessions: {
     list: (chatId) => invoke(IPC.sessions.list, chatId),
     messages: (sessionId) => invoke(IPC.sessions.messages, sessionId),
-    setModel: (sessionId, ref) => invoke(IPC.sessions.setModel, sessionId, ref)
+    setModel: (sessionId, ref) => invoke(IPC.sessions.setModel, sessionId, ref),
+    activity: (chatId) => invoke(IPC.sessions.activity, chatId)
   },
   messages: {
     update: (id, message) => invoke(IPC.messages.update, id, message),

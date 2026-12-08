@@ -188,7 +188,7 @@ const APPROVALS: Pages = [
     keywords: ['whitelist', 'blacklist', 'listas', 'permitidos', 'bloqueados', 'testar'],
     children: [
       { id: 'commands', title: 'Comandos', keywords: ['shell', 'terminal', 'testar comando'] },
-      { id: 'processes', title: 'Processos', keywords: ['process_start', 'segundo plano'] },
+      { id: 'processes', title: 'Processos', keywords: ['shell', 'background', 'segundo plano'] },
       { id: 'pages', title: 'Páginas', keywords: ['urls', 'domínios', 'browse_url', 'testar url'] }
     ]
   }

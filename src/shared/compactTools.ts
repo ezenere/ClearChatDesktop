@@ -47,29 +47,32 @@ export const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
     'Mostra ao usuário um arquivo (documento, imagem, página, PDF) no visualizador do app.',
   write_file: 'Cria ou sobrescreve um arquivo com o conteúdo dado.',
   edit_file: 'Edita um arquivo substituindo trechos exatos de texto.',
-  shell: 'Roda um comando no terminal do usuário e devolve a saída e o código de saída.',
-  process_start:
-    'Inicia um processo em segundo plano (servidor, watcher, emulador) que continua rodando.',
-  process_logs: 'Lê os logs de um processo iniciado com process_start.',
-  process_list: 'Lista os processos em segundo plano deste chat.',
-  process_stop: 'Para um processo em segundo plano deste chat.',
+  shell:
+    'Roda um comando no terminal do usuário; longo ou servidor segue em segundo plano e avisa ao terminar.',
+  shell_logs: 'Lê a saída de um comando do shell em segundo plano.',
+  shell_list: 'Lista os comandos do shell em segundo plano deste chat.',
+  shell_stop: 'Encerra um comando do shell em segundo plano (também se estiver travado).',
   web_search: 'Pesquisa na web e devolve títulos, links e trechos dos resultados.',
   browse_url: 'Abre uma URL e devolve o conteúdo principal da página em Markdown.',
   list_models:
-    'Lista os modelos disponíveis nos provedores configurados (para escolher o de um subagente).',
+    'Lista os modelos dos provedores e a situação de cada um (cota, crédito, limite), para escolher o de um subagente.',
   delegate_task:
-    'Delega uma tarefa a um subagente, em primeiro ou segundo plano, com modelo, esforço e imagens/PDFs opcionais.',
+    'Delega tarefa a um subagente (primeiro ou segundo plano), com modelo, esforço e imagens/PDFs opcionais.',
   get_chat_info:
     'Informações deste chat: título, modelo, esforço de raciocínio, provedor, diretório raiz e ids da sessão.',
   list_chats: 'Lista os outros chats do app, com id, título, modelo e status.',
   send_to_chat: 'Envia uma mensagem a outro chat como se fosse o usuário.',
   read_history:
     'Busca ou lê mensagens antigas do histórico, inclusive de antes de uma compactação ou de outros chats.',
-  check_subagents: 'Mostra o status e os resultados dos subagentes desta sessão.',
+  check_subagents:
+    'Mostra os subagentes ativos desta sessão e as últimas ações deles (all=true: todos).',
   wait_subagents: 'Espera subagentes em segundo plano terminarem e devolve os resultados.',
   cancel_subagent: 'Cancela um subagente em andamento.',
   message_subagent:
     'Envia uma mensagem a um subagente ou a um irmão, opcionalmente esperando a resposta.',
+  // 1.25.0 (só no computador; não é unidade `toolsFull`/`enabledTools`: vem com o delegate_task)
+  subagent_changes:
+    'Vê, aplica na árvore original ou descarta as mudanças que um subagente deixou na cópia isolada (worktree) dele.',
   ask_user: 'Mostra ao usuário um questionário de múltipla escolha e espera as respostas.',
   datetime: 'Data e hora atuais do aparelho, no fuso dele, com formato opcional.',
   weather:

@@ -83,7 +83,8 @@ export const IPC = {
     status: 'chatgpt:status',
     login: 'chatgpt:login',
     cancelLogin: 'chatgpt:cancelLogin',
-    logout: 'chatgpt:logout'
+    logout: 'chatgpt:logout',
+    discard: 'chatgpt:discard'
   },
   chats: {
     list: 'chats:list',
@@ -96,7 +97,8 @@ export const IPC = {
   sessions: {
     list: 'sessions:list',
     messages: 'sessions:messages',
-    setModel: 'sessions:setModel'
+    setModel: 'sessions:setModel',
+    activity: 'sessions:activity'
   },
   messages: {
     update: 'messages:update',
@@ -374,6 +376,11 @@ export const ALL_CHANNELS: IpcChannel[] = Object.values(IPC).flatMap(
 // ---- Tipos de entrada/saída ----
 
 export type ProviderInput = Omit<Provider, 'id' | 'createdAt'>
+/**
+ * Provedor novo. `id` (opcional, UUID v4 gerado no formulário): o ChatGPT entra ANTES de salvar e o
+ * login fica guardado por esse id — o main confere o formato, que ainda não existe e o login feito.
+ */
+export type ProviderCreateInput = ProviderInput & { id?: string }
 export type ProviderPatch = Partial<Omit<Provider, 'id' | 'createdAt'>>
 export interface ProviderTestInput {
   /** Provedor já salvo (ChatGPT: o login deste computador é por provedor). */
@@ -1153,7 +1160,7 @@ export type PresetPatch = Partial<PresetInput>
 export interface ClearApi {
   providers: {
     list(): Promise<Provider[]>
-    create(p: ProviderInput): Promise<Provider>
+    create(p: ProviderCreateInput): Promise<Provider>
     update(id: string, patch: ProviderPatch): Promise<Provider>
     delete(id: string): Promise<void>
     listModels(providerId: string): Promise<ModelInfo[]>
@@ -1178,6 +1185,11 @@ export interface ClearApi {
     cancelLogin(providerId: string): Promise<void>
     /** Sair: revoga e apaga os tokens. `revoked: false` = revogação remota não confirmada. */
     logout(providerId: string): Promise<{ revoked: boolean }>
+    /**
+     * Formulário de provedor novo fechado sem salvar: cancela o login em andamento, revoga e apaga
+     * o login feito no id provisório (nada fica órfão). Recusa o id de um provedor que já existe.
+     */
+    discard(providerId: string): Promise<void>
   }
   settings: {
     get<T = unknown>(key: string): Promise<T | null>
@@ -1204,6 +1216,11 @@ export interface ClearApi {
      * conteúdo — sincroniza pelo caminho normal); chat executado em outro dispositivo → erro.
      */
     setModel(sessionId: string, ref: import('./models').ModelRef): Promise<Session>
+    /**
+     * Última atividade (ms) de cada sessão do chat — a mensagem mais recente, senão a criação. Só
+     * local (o seletor de sessões ordena e agrupa por ela); sessão sem registro aqui fica de fora.
+     */
+    activity(chatId: string): Promise<Record<string, number>>
   }
   /** Edição livre do histórico (mensagem digitada da principal → `agent.editBranch`). */
   messages: {
@@ -1418,7 +1435,7 @@ export interface ClearApi {
     cancel(id: string): Promise<void>
     pending(): Promise<RetryRequest[]>
   }
-  /** Processos em segundo plano (process_start) do chat. */
+  /** Comandos do shell em segundo plano do chat. */
   processes: {
     list(chatId: string): Promise<ProcessInfo[]>
     /** SIGTERM no grupo; SIGKILL após ~3 s. */

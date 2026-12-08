@@ -1,12 +1,16 @@
 // Cota da assinatura do motor do chat (Claude Code / Antigravity) no composer, logo depois do gasto
 // do chat (2026-12-04): só os anéis — fora a sessão (5 h / dia), dentro a semana; só semanal/
-// mensal → um anel. Todas as janelas no tooltip e no aria-label. Lida do CLI sem gastar cota e atualizada pelos
-// turnos (evento `engine-quota`). Só aparece com um provedor-motor que respondeu. Assinatura
-// ChatGPT (2026-12-07): os mesmos anéis, com o que as respostas trazem (cabeçalhos de cota, limite
-// atingido) — aparece depois do 1º turno que trouxer algo.
+// mensal → um anel. Todas as janelas no tooltip e no aria-label. Lida sem gastar cota e atualizada
+// pelos turnos (evento `engine-quota`). Assinatura ChatGPT (2026-12-07): os mesmos anéis, pela
+// leitura de uso do plano e pelo que as respostas trazem; a última leitura fica guardada (main) e
+// aparece ao reabrir o app como "lida há …".
+// 2026-12-07 ("o uso só aparece depois de mandar mensagem"): a leitura é pedida ao abrir o chat, ao
+// voltar para a janela, ao abrir o seletor de modelo e a lista de provedores (cache de 2 min no main).
 // `ProviderQuota`: os mesmos anéis no cabeçalho do provedor no seletor de modelo.
+// `ProviderUsageLine`: anéis + texto curto na linha do provedor (Configurações → Provedores).
+import type { Provider } from '@shared/types'
 import { cn } from '../../lib/format'
-import { quotaLevel, quotaRings } from '../../lib/quotaRings'
+import { quotaAge, quotaLevel, quotaRings, quotaSummary } from '../../lib/quotaRings'
 import { refreshEngineQuota, useEngineQuota, type EngineQuotaInfo } from '../../lib/useEngineQuota'
 import { QuotaRings } from '../ui/ProgressRing'
 import { Tip } from '../ui/Tooltip'
@@ -18,6 +22,12 @@ const resetText = (t?: number): string => {
   return sameDay
     ? `renova às ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
     : `renova ${d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' })} ${d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}`
+}
+
+/** "lida às 21:10" (há menos de 2 min) ou "lida há 3 h (às 18:02)". */
+function readText(at: number): string {
+  const hm = new Date(at).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })
+  return Date.now() - at < 2 * 60_000 ? `lida às ${hm}` : `lida ${quotaAge(at)} (às ${hm})`
 }
 
 const TEXT_CLASS = { ok: 'text-subtle', warn: 'text-warning', danger: 'text-danger' } as const
@@ -44,11 +54,7 @@ function QuotaDetails({ info, hint }: { info: EngineQuotaInfo; hint?: string }):
         </div>
       ))}
       <div className="text-faint">
-        lida às{' '}
-        {new Date(info.quota.at).toLocaleTimeString('pt-BR', {
-          hour: '2-digit',
-          minute: '2-digit'
-        })}
+        {readText(info.quota.at)}
         {hint ? ` · ${hint}` : ''}
       </div>
     </div>
@@ -66,16 +72,7 @@ export function QuotaChip({ providerId }: { providerId: string | null }): React.
   if (!info || !plan) return null
   const worst = Math.max(plan.outer.usedPercent, plan.inner?.usedPercent ?? 0)
   return (
-    <Tip
-      label={
-        <QuotaDetails
-          info={info}
-          // ChatGPT: sem leitura grátis — a cota vem das respostas (o clique só relê o que há)
-          hint={info.engine === 'chatgpt' ? 'atualizada a cada resposta' : 'clique para atualizar'}
-        />
-      }
-      side="top"
-    >
+    <Tip label={<QuotaDetails info={info} hint="clique para atualizar" />} side="top">
       <button
         type="button"
         data-testid="quota-chip"
@@ -113,5 +110,29 @@ export function ProviderQuota({ providerId }: { providerId: string }): React.JSX
         <QuotaRings plan={plan} className="size-3.5" />
       </span>
     </Tip>
+  )
+}
+
+/**
+ * Uso da assinatura na linha do provedor (Configurações → Provedores): anéis 14 px + texto curto
+ * ("5 h: 100% · volta às 21:50 · semana: 9%"), 12 px `subtle` (a cor do nível fica nos anéis).
+ * Provedor por API, sem leitura ou sem janelas → nada.
+ */
+export function ProviderUsageLine({ provider }: { provider: Provider }): React.JSX.Element | null {
+  const info = useEngineQuota(provider.id)
+  const plan = info ? quotaRings(info.quota.windows) : null
+  if (!info || !plan) return null
+  return (
+    <span
+      data-testid="provider-usage"
+      data-provider={provider.name}
+      data-outer={Math.round(plan.outer.usedPercent)}
+      aria-label={ariaText(info)}
+      title={readText(info.quota.at)}
+      className="mt-1 flex min-w-0 items-center gap-1.5 text-[12px] leading-[18px] text-subtle"
+    >
+      <QuotaRings plan={plan} className="size-3.5 shrink-0" />
+      <span className="min-w-0 truncate tabular-nums">{quotaSummary(info.quota)}</span>
+    </span>
   )
 }

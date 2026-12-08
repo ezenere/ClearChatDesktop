@@ -342,6 +342,14 @@ export function resolveToolSearchMode(i: ToolSearchModeInput): ToolSearchModeRes
     if (failure) return local(failureReason(i.model, failure), failure)
     return { mode: 'native-openrouter', api: 'messages' }
   }
+  // motor Claude Code: as tools vão pela ponte MCP do app; a busca de tools do próprio CLI
+  // (ToolSearch) fica desligada (ENABLE_TOOL_SEARCH=false — avaliação de 2026-12-07)
+  if (i.kind === 'claude-code')
+    return local(
+      'motor Claude Code: as tools vão pela ponte MCP do app e a busca do CLI fica desligada'
+    )
+  if (i.kind === 'antigravity')
+    return local('motor Antigravity: as tools vão pela ponte MCP do app')
   return local('provedor OpenAI-compatible genérico, sem busca nativa de tools')
 }
 

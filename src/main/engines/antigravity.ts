@@ -20,6 +20,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { delimiter, join } from 'path'
 import type { CallToolResult } from '@modelcontextprotocol/server'
 import type { ApiMessage, ContentPart, EngineQuotaWindow } from '@shared/types'
+import { ENGINE_CONTINUE_TEXT } from '@shared/modelNotices'
 import { markReasoning, newAccumulator, type StreamAccumulator } from '../agent/llm'
 import { mcpBridge, type BridgeTool, type McpBridge } from './bridge'
 import { BRIDGE_SERVER } from './claudeCode'
@@ -207,6 +208,21 @@ export function splitTail(messages: ApiMessage[]): { history: ApiMessage[]; inpu
   let i = messages.length
   while (i > 0 && messages[i - 1].role === 'user') i--
   return { history: messages.slice(0, i), input: messages.slice(i) }
+}
+
+/**
+ * Conversa que termina em resultados de tool ("Tentar de novo" depois de um erro entre chamadas): o
+ * agy só roda com uma mensagem do usuário — vai `ENGINE_CONTINUE_TEXT`. Antes, "Nada para enviar ao
+ * Antigravity". (Numa troca de modelo no meio do turno a request já termina na mensagem do usuário
+ * com o aviso da 1.23.0, depois dos resultados.)
+ */
+export function engineInput(t: { history: ApiMessage[]; input: ApiMessage[] }): {
+  history: ApiMessage[]
+  input: ApiMessage[]
+} {
+  const last = t.history[t.history.length - 1]
+  if (t.input.length || last?.role !== 'tool') return t
+  return { history: t.history, input: [{ role: 'user', content: ENGINE_CONTINUE_TEXT }] }
 }
 
 /**
@@ -773,7 +789,7 @@ function permissive(schema: Record<string, unknown>): Record<string, unknown> {
 export async function runAgyTurn(i: AgyTurnInput, d: AgyTurnDeps): Promise<AgyTurnResult> {
   const messages = (Array.isArray(i.body.messages) ? i.body.messages : []) as ApiMessage[]
   const system = messages.find((m) => m.role === 'system')
-  const { history, input } = splitTail(messages.filter((m) => m.role !== 'system'))
+  const { history, input } = engineInput(splitTail(messages.filter((m) => m.role !== 'system')))
   if (!input.length)
     return {
       kind: 'error',

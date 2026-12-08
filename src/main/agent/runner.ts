@@ -2,7 +2,7 @@
 // Ver SPEC.md → "Runner / fila / interrupção".
 import { createHash, randomUUID } from 'crypto'
 import { homedir } from 'os'
-import { dirname, join } from 'path'
+import { dirname } from 'path'
 import type {
   ApiMessage,
   ApprovalCheck,
@@ -39,7 +39,7 @@ import {
   isListItem,
   smartListPlan,
   judgeConfigured,
-  TOOL_ITEM,
+  toolItemFor,
   userDeniedText,
   validateListEntry,
   type ApprovalItemDecision
@@ -112,6 +112,8 @@ import {
 } from '@shared/schedule'
 import { scheduler, setScheduleRunnerHost } from '../schedule/service'
 import type { ScheduledToolResult } from '../schedule/scheduler'
+import { legacyShellArgs, shellDoneText } from '@shared/shellJobs'
+import { setShellJobEndHandler, type ShellJobEndEvent } from '../tools/processes'
 import { registerPresented, viewerDevice } from '../fileViewer'
 import {
   abortError,
@@ -122,8 +124,10 @@ import {
 } from '../tools/util'
 import {
   delegateEmptyText,
+  delegateErrorText,
   delegateFailureText,
   resolveSubagentTarget,
+  type FailureInfo,
   type ModelSource
 } from '../tools/models'
 import {
@@ -143,6 +147,7 @@ import {
   type SiblingExchange,
   type SubagentRow
 } from './subagents'
+import { isActiveSubagent, recentActions } from '@shared/subagentList'
 import {
   isSiblingKind,
   siblingBroadcastText,
@@ -186,7 +191,8 @@ import {
   mcpSourceFor,
   filterParams,
   parseExtraBody,
-  engineUserBlocks
+  engineUserBlocks,
+  setRequestedIdSource
 } from './request'
 import type { BuildOptions, BuiltRequest } from './request'
 import {
@@ -204,7 +210,9 @@ import { adapterFor } from './adapters'
 import { runClaudeTurn, type EngineQueued } from '../engines/claudeTurn'
 import type { ClaudeBlock } from '../engines/claudeCode'
 import { engineComplete } from '../engines/complete'
-import { engineQuota, noteClaudeRateLimit } from '../engines/quota'
+import { chatgptQuota, engineQuota, engineQuotaPeek, noteClaudeRateLimit } from '../engines/quota'
+import { ChatgptStreamError } from './adapters/responses'
+import { classifyProviderFailure, withQuotaHint } from '@shared/providerFailure'
 import {
   agyAccountProblem,
   agyRuntime,
@@ -222,9 +230,28 @@ import { engineCursors } from '../engines/cursorRepo'
 import { canResume } from '../engines/cursor'
 import { outcomeToMcp } from '../engines/mcpResult'
 import { claudeProjectsDir } from '../engines/claudeCode'
+import { removeClaudeSession } from '../engines/claudeSessions'
+import { providerStatus } from '../providerStatus'
+import { findStaleSubagents, resultPending } from './staleSubagents'
+import { providerSituation } from '../providerSituation'
 import { attachmentPart, expandAttachments, saveAttachment } from '../attachments'
 import { attachmentCopyDirIfReady } from '../attachmentCopies'
 import { delegateAttachmentParts } from './delegateAttachments'
+import {
+  activeRoot,
+  applyChanges,
+  discardChanges,
+  ensureWorktree,
+  finalizeWorktree,
+  hasWorktree,
+  pendingChanges,
+  removeSessionWorktrees,
+  resolveRepos,
+  showChanges,
+  worktreeHeader,
+  worktreeNote,
+  createWorktree
+} from './worktree'
 import { connectionErrorText, isConnectionFailure, retryAppClosedText } from '@shared/network'
 import {
   callWithNetworkRetry,
@@ -247,7 +274,7 @@ import { isInsideRoot, normalizePath, protectedRule, type SafetyCtx } from '@sha
 import { capturedTextFor, effectiveAcceptEdits, effectiveEnvironment } from '@shared/contextCapture'
 import { isTypedUserMessage } from '@shared/smartApproveContext'
 import { realpathDeep, resolvePath } from '../tools/util'
-import { fillScriptPreviews, resolveScriptPath } from '../scriptPreview'
+import { fillScriptPreviews } from '../scriptPreview'
 import { bwrapAvailable } from '../tools/bash'
 import {
   drainQueue,
@@ -308,7 +335,7 @@ type LoopOutcome =
   | { kind: 'final'; text: string }
   | { kind: 'aborted'; partial: string }
   /** userCancelled: falha de rede e o usuário cancelou o card (não é um erro a avisar). */
-  | { kind: 'error'; error: string; userCancelled?: boolean }
+  | { kind: 'error'; error: string; userCancelled?: boolean; failure?: FailureInfo }
 
 /** Fim de um turno (uma execução do loop de uma sessão) — avisos push do sync (§22.5). */
 export interface TurnEnd {
@@ -357,8 +384,11 @@ type StepResult =
   | { kind: 'final'; text: string }
   | { kind: 'continue' }
   | { kind: 'aborted'; partial: string }
-  /** networkCancelled: falha de rede e o usuário cancelou o card (botão / Parar / ⚡). */
-  | { kind: 'error'; error: string; networkCancelled?: boolean }
+  /**
+   * networkCancelled: falha de rede e o usuário cancelou o card (botão / Parar / ⚡). `failure`:
+   * falha classificada da chamada (1.23.0 — sem crédito / limite de uso) + o par dela.
+   */
+  | { kind: 'error'; error: string; networkCancelled?: boolean; failure?: FailureInfo }
 
 interface CompactRequest {
   reason: 'manual' | 'auto'
@@ -372,7 +402,10 @@ interface CompactRequest {
 }
 
 type CompactionResult =
-  { kind: 'ok' } | { kind: 'skipped' } | { kind: 'aborted' } | { kind: 'error'; error: string }
+  | { kind: 'ok' }
+  | { kind: 'skipped' }
+  | { kind: 'aborted' }
+  | { kind: 'error'; error: string; failure?: FailureInfo }
 
 interface RunState {
   /** Respostas seguidas com `stop_reason: pause_turn` (busca do servidor pausada) — máx. 3. */
@@ -505,13 +538,15 @@ function toolOutputLimit(chat: Chat, session: Pick<Session, 'id' | 'depth'>): nu
  * Persiste um erro HTTP/do modelo como mensagem só de exibição (sobrevive ao reinício).
  * meta.kind 'error' + synthetic → buildRequest a exclui do histórico enviado à API.
  */
-function appendError(sessionId: string, error: string): void {
+function appendError(sessionId: string, error: string, failure?: FailureInfo): void {
   if (shuttingDown || !sessionsRepo.get(sessionId)) return
   try {
     append(
       sessionId,
       { role: 'assistant', content: error },
-      { synthetic: true, kind: 'error', error }
+      // 1.23.0: a falha classificada vai junto com o par da chamada que falhou (o aviso da
+      // próxima request e a frase curta da tela saem daqui — @shared/modelNotices)
+      { synthetic: true, kind: 'error', error, ...(failure ?? {}) }
     )
   } catch (e) {
     console.error('[clearchat] appendError', e)
@@ -618,7 +653,18 @@ export async function deleteSubSessionsOf(removed: StoredMessage[]): Promise<voi
   if (!parent) return
   const roots = subSessionRoots(parent, removed)
   if (!roots.length) return
-  const doomed = subtree(parent.chatId, roots)
+  await deleteSessionTrees(parent.chatId, roots)
+}
+
+/**
+ * Apaga estas subsessões e os descendentes delas (o caminho único de exclusão de subagente: a UI,
+ * ao apagar a mensagem que o criou, e a limpeza automática de subagentes parados). Aborta as que
+ * estiverem rodando, cancela aprovações e fila e emite `session-deleted` para cada uma
+ * (descendentes primeiro). O JSONL do Claude Code de cada uma sai junto (`sessionsRepo.delete`).
+ */
+export async function deleteSessionTrees(chatId: string, roots: string[]): Promise<void> {
+  if (!roots.length) return
+  const doomed = subtree(chatId, roots)
   reports.drop(doomed.map((s) => s.id)) // apagadas: nenhum callback delas
   const live = doomed.map((s) => runs.get(s.id)).filter((x): x is RunState => !!x)
   for (const st of live) {
@@ -635,6 +681,8 @@ export async function deleteSubSessionsOf(removed: StoredMessage[]): Promise<voi
   }
   for (const id of roots) sessionsRepo.delete(id) // FK ON DELETE CASCADE leva descendentes e mensagens
   for (const s of doomed) emit({ type: 'session-deleted', sessionId: s.id, chatId: s.chatId })
+  // 1.25.0: a cópia isolada (worktree) e o patch de cada subagente apagado saem junto
+  await removeSessionWorktrees(doomed.map((s) => s.id))
 }
 
 /** Apaga uma mensagem do histórico (IPC messages.delete) + subsessões que ela originou. */
@@ -650,6 +698,42 @@ export async function deleteMessage(id: string): Promise<void> {
     if (s) emit({ type: 'session-updated', session: s })
   }
   await deleteSubSessionsOf([m])
+}
+
+/** O resultado deste subagente ainda não chegou ao pai (callback por enviar ou na fila dele). */
+function subagentResultPending(sessionId: string): boolean {
+  const parentId = sessionsRepo.get(sessionId)?.parentSessionId
+  return resultPending(sessionId, reports.latest(sessionId), parentId ? getQueue(parentId) : [])
+}
+
+/**
+ * Apaga subagentes parados há mais de 30 dias (item D, 2026-12-08 — `staleSubagents.ts`: as regras),
+ * pelo caminho normal de exclusão (`deleteSessionTrees`: tombstone do sync, JSONL do Claude Code,
+ * worktree). `isLocalChat`: o chat é deste computador. Retorna quantas sessões saíram.
+ */
+export async function purgeStaleSubagents(
+  isLocalChat: (chatId: string) => boolean,
+  now = Date.now()
+): Promise<number> {
+  if (shuttingDown) return 0
+  const roots = findStaleSubagents({
+    conn: getDb(),
+    now,
+    isRunning: (id) => runs.has(id),
+    hasPendingResult: subagentResultPending,
+    isLocalChat
+  })
+  let n = 0
+  for (const r of roots) {
+    if (shuttingDown) break
+    try {
+      await deleteSessionTrees(r.chatId, [r.rootId])
+      n += r.ids.length
+    } catch (e) {
+      console.error('[clearchat] apagar subagente parado', e)
+    }
+  }
+  return n
 }
 
 /**
@@ -778,7 +862,7 @@ function startLoop(
   }
   runs.set(session.id, st)
   setStatus(session.id, 'running')
-  st.done = runLoop(st).catch((e): LoopOutcome => {
+  const loop = runLoop(st).catch((e): LoopOutcome => {
     const error = `Erro interno: ${errMsg(e)}`
     console.error('[clearchat] runner', e)
     appendError(st.sessionId, error)
@@ -786,9 +870,45 @@ function startLoop(
     emit({ type: 'error', sessionId: st.sessionId, error })
     return { kind: 'error', error }
   })
+  // subagente isolado num worktree (1.25.0): ao terminar (concluído, erro ou cancelado) o patch de
+  // cada repositório é gerado ANTES de quem espera `done` (delegate_task, callback) seguir — a nota
+  // "uma linha por repo" já está pronta (`worktreeNote`)
+  st.done = hasWorktree(session.id)
+    ? loop.then(async (o) => {
+        await finishWorktree(st)
+        return o
+      })
+    : loop
   const compactOnly = !!init.compactOnly
   void st.done.then((o) => emitTurnEnd(st, o, compactOnly))
   return st
+}
+
+/** Fim de uma execução de subagente com worktree: patch por repositório + nota (nunca lança). */
+async function finishWorktree(st: RunState): Promise<void> {
+  // app fechando / subagente apagado ou abandonado: nada a entregar (a limpeza cuida da pasta)
+  if (shuttingDown || st.quiet) return
+  try {
+    await finalizeWorktree(st.sessionId)
+  } catch (e) {
+    console.error('[clearchat] worktree: patch do subagente', st.sessionId, e)
+  }
+}
+
+/**
+ * O chat como a SESSÃO o vê. A raiz do subagente isolado num worktree (1.25.0) é a pasta da cópia
+ * dele (`config.cwd` trocado só aqui, em memória — o chat salvo não muda): as tools, o shell, a
+ * confinação, o bloco <environment> do prompt e a Read nativa do Claude Code (`read.dirs`) seguem
+ * essa raiz. Sem worktree = o chat como está.
+ */
+function chatFor(session: Pick<Session, 'id' | 'chatId' | 'depth'>): Chat | null {
+  const chat = chatsRepo.get(session.chatId)
+  if (!chat) return null
+  if (session.depth === 0) return chat
+  const root = activeRoot(session.id)
+  if (root) return { ...chat, config: { ...chat.config, cwd: root } }
+  // lançado com worktree mas a cópia não existe: nunca cai na árvore original (null = "não há chat")
+  return hasWorktree(session.id) ? null : chat
 }
 
 function finish(st: RunState, status: SessionStatus): void {
@@ -900,7 +1020,7 @@ function autoCompactDueNow(st: RunState, window: number | null): boolean {
 async function runCompaction(st: RunState, signal: AbortSignal): Promise<CompactionResult> {
   const session = sessionsRepo.get(st.sessionId)
   if (!session) return { kind: 'error', error: 'Sessão não encontrada.' }
-  const chat = chatsRepo.get(session.chatId)
+  const chat = chatFor(session)
   if (!chat) return { kind: 'error', error: 'Chat não encontrado.' }
   const provider = providerFor(chat, session)
   if (!provider) return { kind: 'error', error: 'Nenhum provider configurado para este chat.' }
@@ -960,7 +1080,8 @@ async function runCompaction(st: RunState, signal: AbortSignal): Promise<Compact
           i++
           continue
         }
-        return { kind: 'error', error }
+        // sem crédito / limite de uso (1.23.0): a mensagem de erro leva a falha classificada
+        return { kind: 'error', error, ...failureInfo(e, provider, session.model) }
       }
       tick.cancel()
       if (!acc.content.trim()) {
@@ -1086,6 +1207,20 @@ function onAborted(st: RunState, partial: string, mark = true): 'continue' | Loo
 
 async function runLoop(st: RunState): Promise<LoopOutcome> {
   let lastText = ''
+  // subagente isolado num worktree (1.25.0): a cópia precisa existir antes do turno — removida
+  // (aplicada, descartada, sem mudanças) e o subagente foi retomado → refeita do estado ATUAL
+  while (hasWorktree(st.sessionId)) {
+    const wt = await ensureWorktree(st.sessionId, st.controller.signal)
+    if (!('error' in wt)) break
+    if (!st.controller.signal.aborted) {
+      appendError(st.sessionId, wt.error)
+      finish(st, 'error')
+      emit({ type: 'error', sessionId: st.sessionId, error: wt.error })
+      return { kind: 'error', error: wt.error }
+    }
+    const r = onAborted(st, '')
+    if (r !== 'continue') return r
+  }
   for (;;) {
     // ---- compactação no limite de passo (pedida, agendada ou automática) ----
     if (!st.compact && !st.autoCompactTried && (await shouldAutoCompact(st)))
@@ -1112,13 +1247,13 @@ async function runLoop(st: RunState): Promise<LoopOutcome> {
       }
       if (cr.kind === 'error') {
         const error = `Falha ao compactar: ${cr.error}`
-        appendError(st.sessionId, error)
+        appendError(st.sessionId, error, cr.failure)
         emit({ type: 'error', sessionId: st.sessionId, error })
         // motor cortado no meio do turno: sem mensagem nova (fila) não há como retomar o CLI depois
         // de um resultado de tool — o turno termina com o erro (o histórico já está consistente)
         if (st.compactOnly || (req.afterCut && !hasQueued(st.sessionId))) {
           finish(st, 'error')
-          return { kind: 'error', error }
+          return { kind: 'error', error, ...(cr.failure ? { failure: cr.failure } : {}) }
         }
       }
       if (st.compactOnly) {
@@ -1182,10 +1317,10 @@ async function runLoop(st: RunState): Promise<LoopOutcome> {
         }
       }
       repairTail(st.sessionId)
-      appendError(st.sessionId, res.error)
+      appendError(st.sessionId, res.error, res.failure)
       finish(st, 'error')
       emit({ type: 'error', sessionId: st.sessionId, error: res.error })
-      return res
+      return { kind: 'error', error: res.error, ...(res.failure ? { failure: res.failure } : {}) }
     }
 
     st.autoCompactTried = false // houve chamada bem-sucedida (usage nova)
@@ -1274,10 +1409,75 @@ function modelMeta(
   const model = responded ?? requested
   const name = modelNameNow(provider, model, requested)
   const providerName = providerNameFor(provider?.name)
+  if (model !== requested) rememberRequested(providerName, model, requested)
   return {
     model,
     ...(name ? { modelName: name } : {}),
     ...(providerName ? { providerName } : {})
+  }
+}
+
+/**
+ * Id PEDIDO por (provedor, id respondido) — só memória (protocolo 1.23.0, aviso de troca): o `model`
+ * gravado é o que o provedor respondeu (apelido resolvido, snapshot datado) e o aviso da chamada em
+ * curso só conhece o pedido; com isto o texto do aviso é o mesmo antes e depois de a resposta ser
+ * gravada (o prefixo do cache não muda) e a comparação da chamada em curso usa o id pedido. Depois
+ * de reiniciar o app, até a 1ª resposta de cada modelo, vale o gravado.
+ */
+const requestedIds = new Map<string, string>()
+const requestedKey = (provider: string | undefined, responded: string): string =>
+  `${provider ?? ''}\u0000${responded}`
+function rememberRequested(
+  provider: string | undefined,
+  responded: string,
+  requested: string
+): void {
+  if (requestedIds.size > 500) requestedIds.clear()
+  requestedIds.set(requestedKey(provider, responded), requested)
+}
+setRequestedIdSource((p) =>
+  p.model ? requestedIds.get(requestedKey(p.providerName, p.model)) : undefined
+)
+
+/**
+ * Falha classificada de uma chamada (protocolo 1.23.0, §4.3.8): sem crédito na conta do provedor ou
+ * limite de uso da assinatura, com o par da chamada que falhou (vai na mensagem de erro — o aviso da
+ * próxima request e a frase curta da tela saem dela). A classificação vem do erro (`LlmHttpError`
+ * já classificado pelo corpo cru; o erro do stream do ChatGPT) ou do texto (motores de assinatura);
+ * sem a hora de volta no texto, a cota conhecida da assinatura completa (sem ler — `engineQuotaPeek`/
+ * `chatgptQuota`). Vazio = outro erro.
+ */
+function failureInfo(e: unknown, provider: Provider, requested: string): { failure?: FailureInfo } {
+  try {
+    const kind = providerKind(provider)
+    let f =
+      e instanceof LlmHttpError && e.failure
+        ? e.failure
+        : e instanceof ChatgptStreamError
+          ? e.limit === 'usage'
+            ? { kind: 'limit' as const, ...(e.info.resetsAt ? { resetsAt: e.info.resetsAt } : {}) }
+            : null
+          : classifyProviderFailure({
+              kind,
+              status: e instanceof LlmHttpError ? e.status : undefined,
+              text: typeof e === 'string' ? e : errMsg(e)
+            })
+    if (!f) return {}
+    if (f.kind === 'limit') {
+      const q =
+        kind === 'chatgpt'
+          ? chatgptQuota(provider.id)
+          : kind === 'claude-code' || kind === 'antigravity'
+            ? engineQuotaPeek(kind)
+            : null
+      f = withQuotaHint(f, q?.windows)
+    }
+    // a última falha de cada provedor (setting local) — o `list_models` mostra enquanto ainda vale
+    providerStatus.noteFailure(provider.id, f, requested)
+    return { failure: { failure: f, ...modelMeta(provider, undefined, requested) } }
+  } catch (err) {
+    console.error('[clearchat] classificar falha', err)
+    return {}
   }
 }
 
@@ -1323,7 +1523,7 @@ function earlyEligible(chat: Chat, session: Session, rawName: string): boolean {
 async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
   const session = sessionsRepo.get(st.sessionId)
   if (!session) return { kind: 'error', error: 'Sessão não encontrada (chat apagado?).' }
-  const chat = chatsRepo.get(session.chatId)
+  const chat = chatFor(session)
   if (!chat) return { kind: 'error', error: 'Chat não encontrado.' }
   // Chamada de voz ativa: os overrides do turno (modelo/params, tools, voicePrompt) valem só nas
   // requests/tools deste turno — o chat salvo e o histórico não mudam (SPEC → "Chamada de voz").
@@ -1545,10 +1745,15 @@ async function step(st: RunState, signal: AbortSignal): Promise<StepResult> {
       }
       return { kind: 'aborted', partial: acc.content }
     }
-    return { kind: 'error', error: errMsg(r.error) }
+    return {
+      kind: 'error',
+      error: errMsg(r.error),
+      ...failureInfo(r.error, provider, reqSession.model)
+    }
   }
   draft.cancel()
   emit({ type: 'draft', sessionId: session.id, draft: null })
+  providerStatus.noteOk(provider.id) // a resposta chegou: a falha anterior deste provedor não vale mais
   dbg(
     'stream ok',
     session.id.slice(0, 8),
@@ -1750,6 +1955,11 @@ async function engineStep(
   }
 ): Promise<StepResult> {
   const { session, chat, req, kind } = x
+  // as tools da ponte rodam no modo DESTA request (a `tool_search` e o erro de argumentos das
+  // compactas dependem dele) — não no da última request de API da sessão, que pode ter sido nativa
+  // com outro provedor (aí a `tool_search` saía "não está disponível")
+  const ts = req.toolSearch
+  if (ts) toolModes.set(session.id, ts.mode)
   const cursor = engineCursors.get(session.id)
   // Antigravity: o agente (system prompt + tools) fica gravado DENTRO da conversa — prompt ou tools
   // mudaram → conversa nova (importada) com o agente atual
@@ -1796,6 +2006,9 @@ async function engineStep(
         delete usage.cost
         meta.usage = usage
       }
+      // o modo das tools em que a resposta foi gerada (como no passo de API — §4.3.8)
+      if (ts && ts.mode !== 'off')
+        meta.toolSearch = { mode: ts.mode, ...(ts.reason ? { reason: ts.reason } : {}) }
       Object.assign(meta, voiceReplyMeta(chat, session, acc.content))
       append(session.id, assistant, meta)
     },
@@ -1946,6 +2159,7 @@ async function engineStep(
   // a cota do Antigravity não vem no turno: relê (sem gastar cota) para o chip do composer
   if (kind === 'antigravity') void engineQuota('antigravity', true).catch(() => null)
   if (r.kind === 'final') {
+    providerStatus.noteOk(x.provider.id)
     const path = messagesRepo.path(session.id)
     const last = path[path.length - 1]
     if (last && r.sessionId) {
@@ -1991,7 +2205,7 @@ async function engineStep(
       )
     return { kind: 'aborted', partial: r.partial }
   }
-  return { kind: 'error', error: r.error }
+  return { kind: 'error', error: r.error, ...failureInfo(r.error, x.provider, x.reqSession.model) }
 }
 
 /** Item da fila como a mensagem que ele vira no histórico (para montar o conteúdo antes). */
@@ -2051,12 +2265,9 @@ function agentHash(body: Record<string, unknown>): string {
     .slice(0, 32)
 }
 
-/** Sessão nativa substituída (reimportada): o arquivo antigo do Claude Code sai. */
+/** Sessão nativa substituída (reimportada): o JSONL antigo do Claude Code (e a pasta `<id>/`) sai. */
 function dropNativeSession(rt: { cwd: string; env: Record<string, string> }, id: string): void {
-  if (!/^[0-9a-f-]{36}$/i.test(id)) return
-  void import('fs').then(({ rm }) =>
-    rm(join(claudeProjectsDir(rt.cwd, rt.env), `${id}.jsonl`), { force: true }, () => {})
-  )
+  void Promise.resolve().then(() => removeClaudeSession(claudeProjectsDir(rt.cwd, rt.env), id))
 }
 
 /**
@@ -2166,12 +2377,9 @@ onApprovalListsChanged(() => {
   const lists = getApprovalSettings().lists
   for (const req of listApprovals()) {
     if (!req.check || req.check.item === 'search') continue
-    const chat = chatsRepo.get(req.chatId)
     const session = sessionsRepo.get(req.sessionId)
-    const safety =
-      chat && session
-        ? safetyCtxFor(chat, session, req.toolName, (req.args ?? {}) as Record<string, unknown>)
-        : {}
+    const chat = session ? chatFor(session) : chatsRepo.get(req.chatId)
+    const safety = chat && session ? safetyCtxFor(chat, session, req.toolName) : {}
     const ev = evaluateLists(req.check.item, req.args, lists, safety)
     const before = req.check.items.map((i) => `${i.verdict}:${i.entry ?? ''}`).join('|')
     const after = ev.check.items.map((i) => `${i.verdict}:${i.entry ?? ''}`).join('|')
@@ -2230,18 +2438,17 @@ function parentChain(session: Session): string[] {
 }
 
 /** Regras fixas (approvalSafety.ts): home, diretório do comando, raiz e os dados do app. */
-function safetyCtxFor(
-  chat: Chat,
-  session: Session,
-  name: ToolName,
-  args: Record<string, unknown>
-): SafetyCtx {
+function safetyCtxFor(chat: Chat, session: Session, name: ToolName): SafetyCtx {
   const root = chat.config.cwd
+  // a cópia isolada de um subagente (worktree, 1.25.0) mora em userData mas é a raiz da sessão dele:
+  // não conta como "dados do app" (senão toda edição dele pediria aprovação)
+  const wt = session.depth > 0 ? activeRoot(session.id) : null
   return {
     home: homedir(),
     root,
-    cwd: name === 'shell' || name === 'process_start' ? runDirFor(chat, session, name, args) : root,
-    appData: [dirname(getDbPath())]
+    cwd: name === 'shell' ? runDirFor(chat, session) : root,
+    appData: [dirname(getDbPath())],
+    ...(wt ? { appDataExempt: [wt] } : {})
   }
 }
 
@@ -2268,16 +2475,90 @@ async function fileGateInfo(
   }
 }
 
-/** Diretório em que shell/process_start vai rodar: o cwd do shell da sessão (ou o `cwd` do processo). */
-function runDirFor(
-  chat: Chat,
+/**
+ * `subagent_changes` apply: o que o gate de aprovação precisa saber — resumo dos arquivos que seriam
+ * mexidos (card/juiz), se algum é caminho protegido e se todos ficam dentro da raiz do chamador.
+ * `skip` = não há o que aplicar (id inexistente, de outro ramo, sem worktree ou o subagente ainda
+ * roda): a própria tool devolve o erro, sem perguntar. Falha ao ler as mudanças NÃO é skip (pergunta).
+ */
+async function changesGateInfo(
   session: Session,
-  name: ToolName,
-  args: Record<string, unknown>
-): string {
+  chat: Chat,
+  args: Record<string, unknown>,
+  safety: SafetyCtx
+): Promise<{ skip?: true; protectedPath?: string; inside: boolean; summary?: string }> {
+  const ref = typeof args.id === 'string' ? args.id.trim() : ''
+  const t = ref ? resolveSubagentRef(sessionsRepo.list(chat.id), session.id, ref) : null
+  // sem cópia ativa (nunca teve, ou já aplicada/descartada/sem mudanças): não há o que gravar
+  if (!t || typeof t === 'string' || !activeRoot(t.id) || runs.has(t.id))
+    return { skip: true, inside: false }
+  const p = await pendingChanges(t.id, args.repos).catch(() => null)
+  // não conseguiu ler as mudanças: NÃO libera sozinho (pergunta, sem resumo)
+  if (!p || 'error' in p) return { inside: false }
+  const rootReal = await realpathDeep(chat.config.cwd).catch(() => chat.config.cwd)
+  let protectedPath: string | undefined
+  let inside = true
+  for (const f of p.files) {
+    const rule = protectedRule(normalizePath(f.abs, safety), safety)
+    if (rule && !protectedPath) protectedPath = `${f.display} (${rule.label})`
+    const real = await realpathDeep(f.abs).catch(() => f.abs)
+    if (!isInsideRoot(rootReal, real)) inside = false
+  }
+  return { ...(protectedPath ? { protectedPath } : {}), inside, summary: p.summary }
+}
+
+/**
+ * subagent_changes (1.25.0): show / apply / discard das mudanças de um subagente lançado com
+ * `delegate_task.worktree`. Só quem criou o subagente — ou um ancestral — usa (`resolveSubagentRef`:
+ * descendentes da sessão chamadora). apply/discard esperam o subagente terminar.
+ */
+async function runSubagentChanges(
+  session: Session,
+  chat: Chat,
+  args: Record<string, unknown>,
+  signal: AbortSignal
+): Promise<Omit<ToolOutcome, 'durationMs'>> {
+  const err = (content: string): Omit<ToolOutcome, 'durationMs'> => ({ content, status: 'error' })
+  const ref = typeof args.id === 'string' ? args.id.trim() : ''
+  if (!ref) return err('Erro: argumento obrigatório "id" ausente.')
+  const action = typeof args.action === 'string' ? args.action.trim().toLowerCase() : ''
+  if (action !== 'show' && action !== 'apply' && action !== 'discard')
+    return err('Erro: "action" deve ser show, apply ou discard.')
+  const t = resolveSubagentRef(sessionsRepo.list(chat.id), session.id, ref)
+  if (t === null)
+    return err(`Erro: subagente não encontrado: "${ref}". Use check_subagents para ver os ids.`)
+  if (t === 'ambiguous')
+    return err(`Erro: "${ref}" corresponde a mais de um subagente. Use o id completo.`)
+  if (t === 'not-owned')
+    return err(
+      `Erro: "${ref}" não é um subagente seu — só quem criou o subagente (ou um ancestral dele) usa subagent_changes. Use check_subagents.`
+    )
+  if (!hasWorktree(t.id))
+    return err(
+      `Erro: o subagente ${subTitle(t)} não foi lançado com worktree (delegate_task sem "worktree"): não há cópia isolada nem patch.`
+    )
+  const running = runs.has(t.id)
+  if (running && action !== 'show')
+    return err(
+      `Erro: o subagente ${subTitle(t)} ainda está rodando — ${action} só depois que ele terminar (o resultado chega como mensagem; wait_subagents espera) ou cancele-o com cancel_subagent. "show" já funciona (instantâneo).`
+    )
+  const r =
+    action === 'show'
+      ? await showChanges(t.id, args.repos, { running, signal })
+      : action === 'apply'
+        ? await applyChanges(t.id, args.repos, { signal })
+        : await discardChanges(t.id, args.repos)
+  // sem `subSessionId` no resultado: ele marcaria esta mensagem como "a que criou" o subagente
+  // (apagá-la apagaria a subsessão)
+  return {
+    content: truncateHeadTail(r.content, toolOutputLimit(chat, session), 0.5),
+    status: r.status
+  }
+}
+
+/** Diretório em que o `shell` vai rodar (primeiro ou segundo plano): o cwd do shell da sessão. */
+function runDirFor(chat: Chat, session: Session): string {
   const root = chat.config.cwd
-  if (name === 'process_start' && typeof args.cwd === 'string' && args.cwd.trim())
-    return resolveScriptPath(args.cwd, root)
   return shellStateFor(session.id, root, () => lastShellCwd(session.id)).dir
 }
 
@@ -2347,7 +2628,7 @@ async function executeTool(
     ...(approval ? { approval } : {}),
     durationMs: Date.now() - t0
   })
-  const chat = chatsRepo.get(session.chatId)
+  const chat = chatFor(session)
   if (!chat) return done({ content: 'Erro: chat não encontrado.', status: 'error' })
   const name = (TOOL_ALIASES[rawName] ?? rawName) as ToolName // 'bash' (antigo) → 'shell'
   // chamada de voz: as tools do turno (`voice.tools.enabledTools`) valem também na execução —
@@ -2394,19 +2675,22 @@ async function executeTool(
       status: 'error'
     })
   }
+  // `process_start` antigo (protocolo < 1.24.0) = o `shell` com background (@shared/shellJobs)
+  if (rawName === 'process_start') args = legacyShellArgs(args)
   if (compactDef) argCheck = { def: compactDef, args }
   // chamada de voz: `end_call` não pede aprovação (só encerra a chamada — o VoiceCallManager vê o
   // resultado no histórico e desliga quando a resposta terminar de tocar)
   if (name === 'end_call') return done({ content: END_CALL_RESULT, status: 'ok' })
 
   // Gate de aprovação (ver @shared/approvalPolicy): modo efetivo do item (always | smart | lists).
-  // Tools que não são itens (leitura, process_stop…) rodam direto; ask_user nunca pede confirmação.
+  // Tools que não são itens (leitura, shell_stop…) rodam direto; ask_user nunca pede confirmação.
+  // O `shell` em segundo plano (background/wait_for) é o item Processos (toolItemFor).
   const settings = getApprovalSettings()
   let route =
     name === 'ask_user'
       ? { kind: 'run' as const }
-      : approvalRoute(chat.config, settings.modes, name)
-  let item: ApprovalItem | 'mcp' | undefined = TOOL_ITEM[name]
+      : approvalRoute(chat.config, settings.modes, name, args)
+  let item: ApprovalItem | 'mcp' | undefined = toolItemFor(name, args)
   let mode = item ? effectiveMode(chat.config, settings.modes, item) : null
   // conectores (MCP): o modo vem do cadastro do servidor (exceção da tool → padrão do servidor);
   // as anotações do servidor NUNCA liberam nada sozinhas (só contexto do juiz)
@@ -2463,7 +2747,7 @@ async function executeTool(
   // "Sempre permitir" e "Aceitar edições" não liberam; a blacklist continua bloqueando); comando só
   // de leitura SEMPRE roda (sem card, sem juiz); "Aceitar edições dentro da raiz" libera
   // write_file/edit_file na raiz. "Executar mesmo assim" (smartOverride) já é a sua aprovação.
-  const safety = item ? safetyCtxFor(chat, session, name, args) : {}
+  const safety = item ? safetyCtxFor(chat, session, name) : {}
   let protectedFile: string | undefined
   if (item && mode && !smartOverride && (name === 'write_file' || name === 'edit_file')) {
     const f = await fileGateInfo(chat, args, safety).catch(() => ({ inside: false }) as const)
@@ -2479,7 +2763,35 @@ async function executeTool(
       approval = { item, mode, acceptEdits: true }
     }
   }
-  if (item && mode && !smartOverride && (name === 'shell' || name === 'process_start')) {
+  // subagent_changes `apply` (1.25.0): grava na árvore ORIGINAL → passa pela aprovação de uma edição
+  // de arquivos (item "Editar arquivo"): caminho protegido SEMPRE pergunta; "Aceitar edições dentro
+  // da raiz" libera; o card/juiz recebem a lista de arquivos que seriam mexidos
+  let approvalArgs: unknown = args
+  let changesInfo: string | undefined
+  if (item && mode && !smartOverride && name === 'subagent_changes') {
+    const g = await changesGateInfo(session, chat, args, safety)
+    if (g.skip) {
+      // id inexistente / de outro ramo / sem worktree / ainda rodando: a própria tool responde o erro
+      route = { kind: 'run' }
+    } else {
+      if (g.summary) {
+        changesInfo = g.summary
+        approvalArgs = { ...args, mudanças: g.summary }
+      }
+      if (g.protectedPath) {
+        protectedFile = g.protectedPath
+        route = { kind: 'user' }
+      } else if (
+        route.kind !== 'run' &&
+        g.inside &&
+        effectiveAcceptEdits(chat.config, settings.smart)
+      ) {
+        route = { kind: 'run' }
+        approval = { item, mode, acceptEdits: true }
+      }
+    }
+  }
+  if (item && mode && !smartOverride && name === 'shell') {
     const ev = evaluateLists(item as ApprovalItem, args, settings.lists, safety)
     if (route.kind === 'run') {
       // "Sempre permitir" + caminho protegido → card das listas
@@ -2524,7 +2836,7 @@ async function executeTool(
       else if (plan.kind === 'protected') route = { kind: 'lists' }
       else {
         // o juiz vê o começo dos scripts que o comando executa
-        smartCheck = await fillScriptPreviews(plan.ev.check, runDirFor(chat, session, name, args))
+        smartCheck = await fillScriptPreviews(plan.ev.check, runDirFor(chat, session))
         judgeIdx = plan.judgeIdx
       }
     }
@@ -2552,6 +2864,7 @@ async function executeTool(
             args,
             ...(mcpEntry ? { toolInfo: mcpJudgeInfo(mcpEntry, mcpServer) } : {}),
             ...(scheduleInfo ? { toolInfo: scheduleInfo } : {}),
+            ...(changesInfo ? { toolInfo: changesInfo } : {}),
             cwd: chat.config.cwd,
             confine: chat.config.confineToRoot !== false,
             sandbox: !!chat.config.sandboxBash && bwrapAvailable(),
@@ -2606,7 +2919,7 @@ async function executeTool(
       args,
       signal,
       mode === 'smart' ? smart : undefined,
-      runDirFor(chat, session, name, args),
+      runDirFor(chat, session),
       mode ?? undefined,
       safety
     )
@@ -2620,7 +2933,7 @@ async function executeTool(
         sessionId: session.id,
         toolCallId,
         toolName: name,
-        args,
+        args: approvalArgs,
         ...(smart ? { smartApprove: smart } : {}),
         ...('smartMissing' in route && route.smartMissing && !protectedFile
           ? { smartMissing: true }
@@ -2669,6 +2982,8 @@ async function executeTool(
     }
     if (name === 'send_to_chat') return done(await runSendToChat(session, chat, args, signal))
     if (name === 'check_subagents') return done(runCheckSubagents(session, chat, args))
+    if (name === 'subagent_changes')
+      return done(await runSubagentChanges(session, chat, args, signal))
     if (name === 'wait_subagents') return done(await runWaitSubagents(session, chat, args, signal))
     if (name === 'cancel_subagent') return done(await runCancelSubagent(session, chat, args))
     if (name === 'message_subagent')
@@ -2766,7 +3081,7 @@ async function localToolContext(
   // com as cópias dos anexos (1.20.0; o /tmp do sandbox é privado)
   const skills = SKILL_TOOL_NAMES.includes(name) ? await sessionSkills(chat, session) : undefined
   let roBinds: string[] | undefined
-  if (sandbox && (name === 'shell' || name === 'process_start')) {
+  if (sandbox && name === 'shell') {
     const copies = chat.config.attachmentPaths !== false ? attachmentCopyDirIfReady() : null
     roBinds = [...(await sandboxSkillDirs(chat, session)), ...(copies ? [copies] : [])]
   }
@@ -2785,7 +3100,7 @@ async function localToolContext(
     ...(roBinds?.length ? { roBinds } : {}),
     ...(skills ? { skills } : {}),
     shell:
-      name === 'shell' || name === 'process_start'
+      name === 'shell'
         ? (opts.shell ?? shellStateFor(session.id, root, () => lastShellCwd(session.id)))
         : undefined,
     cacheKey: session.id,
@@ -2864,7 +3179,8 @@ function modelSources(chat: Chat, session: Session): ModelSource[] {
     id: p.id,
     name: p.name,
     isSession: p.id === own,
-    list: () => listModels(p)
+    list: () => listModels(p),
+    status: providerSituation(p)
   }))
   return [...list.filter((p) => p.isSession), ...list.filter((p) => !p.isSession)]
 }
@@ -2926,31 +3242,66 @@ async function runDelegate(
       : undefined
   )
   if ('error' in attached) return { content: attached.error, status: 'error' }
+  // worktree (1.25.0): os repositórios são conferidos ANTES de criar qualquer coisa — qualquer
+  // problema = erro claro e nada é lançado (sem sessão, sem pasta)
+  const repos = await resolveRepos(chat.config.cwd, args.worktree)
+  if ('error' in repos) return { content: repos.error, status: 'error' }
   // nota de resolução (ex.: modelo achado em outro provedor) — vai no início do resultado
   const note = target.note ? `[nota: ${target.note}]\n\n` : ''
   const rawTitle =
     (typeof args.title === 'string' && args.title.trim()) || task.replace(/\s+/g, ' ')
   const title = rawTitle.length > 60 ? rawTitle.slice(0, 60).trimEnd() + '…' : rawTitle
 
-  const child = sessionsRepo.create({
-    chatId: chat.id,
-    parentSessionId: session.id,
-    parentToolCallId: toolCallId,
-    depth: (session.depth + 1) as 1 | 2,
-    model,
-    // provedor escolhido (padrão: o da sessão que o criou); trocar o do chat depois não o muda
-    providerId,
-    title,
-    task,
-    status: 'running'
-  })
+  // a cópia isolada leva o id do subagente na pasta: nasce antes da sessão (nada no banco se falhar)
+  const childId = repos.ok.length ? randomUUID() : undefined
+  let wtHeader = ''
+  if (childId) {
+    const wt = await createWorktree({
+      sessionId: childId,
+      chatId: chat.id,
+      parentSessionId: session.id,
+      originalRoot: chat.config.cwd,
+      repos: repos.ok,
+      signal
+    })
+    if ('error' in wt) return { content: wt.error, status: 'error' }
+    if (signal.aborted) {
+      await removeSessionWorktrees([childId])
+      return { content: CANCELLED_TEXT, status: 'cancelled' }
+    }
+    wtHeader = worktreeHeader(wt.manifest)
+  }
+  let child: Session
+  try {
+    child = sessionsRepo.create({
+      ...(childId ? { id: childId } : {}),
+      chatId: chat.id,
+      parentSessionId: session.id,
+      parentToolCallId: toolCallId,
+      depth: (session.depth + 1) as 1 | 2,
+      model,
+      // provedor escolhido (padrão: o da sessão que o criou); trocar o do chat depois não o muda
+      providerId,
+      title,
+      task,
+      status: 'running'
+    })
+  } catch (e) {
+    if (childId) await removeSessionWorktrees([childId])
+    throw e
+  }
   emit({ type: 'session-created', session: child })
+  // 1.25.0: com worktree, o 1º texto do subagente diz onde ele trabalha (cópia isolada) e que não
+  // deve commitar; `task` (a descrição da sessão) fica só com a tarefa
+  const taskText = wtHeader ? `${wtHeader}\n\n${task}` : task
   const taskMsg = append(
     child.id,
     // com anexos: os parts antes da tarefa (Anthropic recomenda imagens antes do texto)
     {
       role: 'user',
-      content: attached.parts.length ? [...attached.parts, { type: 'text', text: task }] : task
+      content: attached.parts.length
+        ? [...attached.parts, { type: 'text', text: taskText }]
+        : taskText
     },
     {
       synthetic: true,
@@ -2965,7 +3316,7 @@ async function runDelegate(
     const bst = startLoop(child)
     attachReport(bst, child, false)
     return {
-      content: `${note}Subagente iniciado em segundo plano (id ${child.id}, ${providerName} · ${model}${effort ? ` · esforço ${effort}` : ''}). Você receberá o resultado automaticamente quando ele terminar.`,
+      content: `${note}Subagente iniciado em segundo plano (id ${child.id}, ${providerName} · ${model}${effort ? ` · esforço ${effort}` : ''}${childId ? ' · cópia isolada (worktree)' : ''}). Você receberá o resultado automaticamente quando ele terminar${childId ? ', com uma linha por repositório sobre o que ele mudou (subagent_changes: ver, aplicar ou descartar)' : ''}.`,
       status: 'ok',
       subSessionId: child.id,
       background: true
@@ -2975,26 +3326,38 @@ async function runDelegate(
   const cst = startLoop(child, signal)
   const outcome = await cst.done
   const max = toolOutputLimit(chat, session)
+  // worktree: uma linha por repo + como agir (`finalizeWorktree` já rodou — `done` a espera)
+  const wtNote = childId ? worktreeNote(child.id) : ''
+  const withWt = (text: string): string => (wtNote ? `${text}\n\n${wtNote}` : text)
   if (outcome.kind === 'final') {
     return {
-      content: note + truncateHeadTail(outcome.text.trim() || delegateEmptyText(model), max, 0.5),
+      content: withWt(
+        note + truncateHeadTail(outcome.text.trim() || delegateEmptyText(model), max, 0.5)
+      ),
       status: 'ok',
       subSessionId: child.id
     }
   }
   // pai parado/⚡ (cascata) — inclusive com o card de falha de conexão aberto no subagente
   if (signal.aborted)
-    return { content: CANCELLED_TEXT, status: 'cancelled', subSessionId: child.id }
+    return { content: withWt(CANCELLED_TEXT), status: 'cancelled', subSessionId: child.id }
   if (outcome.kind === 'aborted') {
     const partial = outcome.partial.trim()
     return {
-      content: `[Subagente interrompido pelo usuário]${partial ? `\n\nResposta parcial:\n${truncate(partial)}` : ''}`,
+      content: withWt(
+        `[Subagente interrompido pelo usuário]${partial ? `\n\nResposta parcial:\n${truncate(partial)}` : ''}`
+      ),
       status: 'cancelled',
       subSessionId: child.id
     }
   }
   return {
-    content: note + delegateFailureText(model, outcome.error),
+    // 1.23.0: falha classificada → só a frase (sem a nota nem o HTTP cru)
+    content: withWt(
+      outcome.failure
+        ? delegateErrorText(model, outcome.error, outcome.failure)
+        : note + delegateFailureText(model, outcome.error)
+    ),
     status: 'error',
     subSessionId: child.id
   }
@@ -3136,10 +3499,10 @@ async function scheduledToolLevel(
     return { level: m === 'always' ? 'run' : m === 'smart' ? 'judge' : 'ask' }
   }
   const name = tool.name as ToolName
-  const item = TOOL_ITEM[name]
+  const item = toolItemFor(name, tool.args)
   if (!item) return { level: 'run' }
   const mode = effectiveMode(chat.config, settings.modes, item)
-  const safety = safetyCtxFor(chat, session, name, tool.args)
+  const safety = safetyCtxFor(chat, session, name)
   if (isListItem(item)) {
     const ev = evaluateLists(item, tool.args, settings.lists, safety)
     if (mode === 'always') return { level: ev.protected ? 'ask' : 'run' }
@@ -3283,13 +3646,14 @@ async function runScheduledTool(
   const chat = session ? chatsRepo.get(session.chatId) : null
   if (!session || !chat || !s.tool) return { unavailable: 'O chat não existe mais.' }
   const name = (TOOL_ALIASES[s.tool.name] ?? s.tool.name) as ToolName
-  const args = s.tool.args
+  // `process_start` antigo = o `shell` com background (protocolo 1.24.0)
+  const args = s.tool.name === 'process_start' ? legacyShellArgs(s.tool.args) : s.tool.args
   if (!isSchedulable(name) || !availableTools(chat, session).includes(name))
     return { unavailable: `A ferramenta ${name} não está mais disponível neste chat.` }
   const settings = getApprovalSettings()
-  const item = TOOL_ITEM[name]
+  const item = toolItemFor(name, args)
   if (isListItem(item) && effectiveMode(chat.config, settings.modes, item) !== 'always') {
-    const ev = evaluateLists(item, args, settings.lists, safetyCtxFor(chat, session, name, args))
+    const ev = evaluateLists(item, args, settings.lists, safetyCtxFor(chat, session, name))
     if (ev.blocked) return { unavailable: `${blockedText(item, ev.blocked)}.` }
   }
   const t0 = Date.now()
@@ -3343,6 +3707,44 @@ setScheduleRunnerHost({
   deliver: deliverScheduled,
   notice: appendScheduleNotice
 })
+
+// ---------------- shell em segundo plano: aviso de término (protocolo 1.24.0, §4.3.8) ----------------
+
+/**
+ * Comando do `shell` em segundo plano terminou (tools/processes.ts): a mensagem `shell-done` (role
+ * user, synthetic, `meta.shellJob`) na sessão que o iniciou. Terminou sozinho ou foi parado pelo
+ * usuário → como um disparo de agendamento: sessão rodando → fila (entra no próximo passo); ociosa →
+ * começa um turno. Morto porque o app fechou (entregue no início seguinte) → só gravado, sem acordar
+ * (como os avisos de agendamentos cancelados): o modelo o vê na próxima request.
+ */
+function deliverShellDone(e: ShellJobEndEvent): void {
+  if (shuttingDown) return
+  const session = e.sessionId ? sessionsRepo.get(e.sessionId) : null
+  const chat = session ? chatsRepo.get(session.chatId) : null
+  if (!session || !chat || chat.id !== e.chatId) return
+  const reader = readerFor(chat, session)
+  const text = shellDoneText(e.job, e.tail, {
+    logHint: e.inMemory
+      ? `shell_logs id=${e.job.id} (pattern, since_line), ${reader} ou search_files`
+      : `${reader} ou search_files`,
+    ...(e.notes?.length ? { notes: e.notes } : {})
+  })
+  const meta: MessageMeta = { kind: 'shell-done', synthetic: true, shellJob: e.job }
+  if (e.job.endedBy !== 'app-closed') {
+    deliverToSession(session, text, meta)
+  } else if (runs.has(session.id)) {
+    enqueue(session.id, text, [], meta)
+    wakeSession(session.id)
+  } else {
+    repairTail(session.id, 'app-closed')
+    const m = messagesRepo.append(session.id, { role: 'user', content: text }, meta)
+    emit({ type: 'message-added', message: m })
+  }
+  const fresh = chatsRepo.get(session.chatId)
+  if (fresh) emit({ type: 'chat-updated', chat: fresh })
+}
+
+setShellJobEndHandler(deliverShellDone)
 
 // ---------------- chats: get_chat_info / list_chats / send_to_chat ----------------
 
@@ -3785,7 +4187,7 @@ function onReportDone(r: Report, o: LoopOutcome): void {
       const parent = sessionsRepo.get(r.parentSessionId)
       const chat = parent && chatsRepo.get(parent.chatId)
       if (parent && chat) {
-        const text = callbackText(r, o, toolOutputLimit(chat, parent))
+        const text = callbackText(r, o, toolOutputLimit(chat, parent), worktreeNote(r.sessionId))
         const d = deliverToSession(parent, text, callbackMeta(r), !r.silent)
         reports.sent(r, d.queuedId)
       }
@@ -3862,9 +4264,12 @@ function runCheckSubagents(
 ): Omit<ToolOutcome, 'durationMs'> {
   if (args.messages === true || args.messages === 'true')
     return runSiblingExchanges(session, chat, args)
+  const all = args.all === true || args.all === 'true'
   const kids = sessionsRepo.list(chat.id).filter((s) => s.parentSessionId === session.id)
+  // padrão: só os ativos (@shared/subagentList); all=true lista todos
+  const shown = all ? kids : kids.filter((k) => isActiveSubagent(k.status, runs.has(k.id)))
   const pm = messagesRepo.path(session.id)
-  const rows: SubagentRow[] = kids.map((k) => {
+  const rows: SubagentRow[] = shown.map((k) => {
     const rep = reports.latest(k.id)
     const toolMsg = pm.find((m) => m.message.role === 'tool' && m.meta.subSessionId === k.id)
     const background = !!toolMsg?.meta.background
@@ -3887,10 +4292,11 @@ function runCheckSubagents(
       startedAt: k.createdAt,
       finishedAt: running ? undefined : (rep?.finishedAt ?? msgs.at(-1)?.createdAt ?? k.createdAt),
       result,
-      tail: sessionTail(k.id)
+      tail: sessionTail(k.id),
+      actions: recentActions(msgs)
     }
   })
-  let content = formatSubagentList(rows)
+  let content = formatSubagentList(rows, Date.now(), { total: kids.length, all })
   // num subagente: os irmãos (mesmo agente pai), com quem ele pode falar por message_subagent
   if (session.depth > 0 && session.parentSessionId) {
     const sibs = sessionsRepo.children(session.parentSessionId).filter((s) => s.id !== session.id)
@@ -4067,7 +4473,8 @@ async function runWaitSubagents(
   const parts: string[] = []
   const per = Math.max(1000, Math.floor((max - 400) / Math.max(1, targets.length)))
   for (const r of targets) {
-    if (r.outcome) parts.push(callbackText(r, r.outcome, per) + claimReport(r))
+    if (r.outcome)
+      parts.push(callbackText(r, r.outcome, per, worktreeNote(r.sessionId)) + claimReport(r))
     else
       parts.push(
         `[Subagente "${r.title}" (id ${r.sessionId}) ainda rodando · ${fmtDuration(Date.now() - r.startedAt)} — o resultado chegará como mensagem]`
@@ -4175,6 +4582,7 @@ async function runMessageSubagent(
   const rep = r.run?.report
   if (rep && rep.parentSessionId === session.id && r.kind !== 'timeout') claimReport(rep)
   const max = toolOutputLimit(chat, session)
+  const wtNote = worktreeNote(target.id)
   switch (r.kind) {
     case 'final':
       return out(
@@ -4182,7 +4590,7 @@ async function runMessageSubagent(
           `Resposta do subagente ${name}:\n\n${r.text.trim() || delegateEmptyText(target.model)}`,
           max,
           0.5
-        )
+        ) + (wtNote ? `\n\n${wtNote}` : '')
       )
     case 'timeout':
       return out(
@@ -4196,7 +4604,7 @@ async function runMessageSubagent(
     case 'aborted':
       return out(`[O subagente ${name} foi interrompido antes de responder.]`, 'error')
     default:
-      return out(delegateFailureText(target.model, r.error), 'error')
+      return out(delegateErrorText(target.model, r.error, r.failure), 'error')
   }
 }
 
@@ -4814,7 +5222,7 @@ export function smartOverride(messageId: string): void {
 export async function smartApproveTest(input: SmartApproveTestInput): Promise<SmartApproveRecord> {
   const sa = normalizeSmartApprove(input.config.smartApprove)
   // como na execução: nos itens com listas, o juiz vê o que a whitelist já libera (contexto)
-  const item = TOOL_ITEM[input.tool]
+  const item = toolItemFor(input.tool, input.args)
   const lists = getApprovalSettings().lists
   const plan = isListItem(item)
     ? smartListPlan(item, input.args, lists, {
@@ -4888,7 +5296,8 @@ export function cancelRetryRequest(id: string): void {
 export function previewRequest(sessionId: string): RequestPreview {
   const session = sessionsRepo.get(sessionId)
   if (!session) throw new Error('Sessão não encontrada.')
-  const chat = chatsRepo.get(session.chatId)
+  // a mesma raiz que a request real (subagente isolado num worktree: a pasta da cópia)
+  const chat = chatFor(session)
   if (!chat) throw new Error('Chat não encontrado.')
   const provider = providerFor(chat, session)
   if (!provider) throw new Error('Nenhum provider configurado para este chat.')

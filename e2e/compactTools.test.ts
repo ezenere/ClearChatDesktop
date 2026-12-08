@@ -40,6 +40,7 @@ import {
   MEMORY_TOOL_NAMES,
   SEARCH_TOOL,
   SKILL_TOOL_NAMES,
+  SUBAGENT_CHANGES_TOOL,
   TOOL_DEFINITIONS,
   TOOL_LABELS,
   TOOL_NAMES,
@@ -79,6 +80,13 @@ test('descrição curta: TODAS as tools compactáveis (core, datetime, memória,
   assert.ok(APP_TOOL_NAMES.includes('datetime'))
   assert.ok(DEFAULT_CHAT_CONFIG('/w').enabledTools.includes('datetime'))
   assert.deepEqual([...COMPACTABLE_TOOL_NAMES].sort(), [...new Set(all)].sort())
+  // 1.25.0: subagent_changes vem com o delegate_task — não é unidade de enabledTools nem de toolsFull,
+  // mas vai compacta como as outras (descrição curta do app)
+  assert.ok(
+    !TOOL_NAMES.includes(SUBAGENT_CHANGES_TOOL) &&
+      !COMPACTABLE_TOOL_NAMES.includes(SUBAGENT_CHANGES_TOOL)
+  )
+  all.push(SUBAGENT_CHANGES_TOOL)
   for (const t of all) {
     const d = TOOL_SHORT_DESCRIPTIONS[t]
     assert.ok(d, `descrição curta de ${t}`)

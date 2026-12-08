@@ -306,20 +306,25 @@ test('body do juiz: temperatura 0, poucos tokens, sem tools; usage só no OpenRo
 
 test('rota: modo do item (always/smart/lists); o juiz só nos itens em smart', () => {
   const sa = { providerId: 'p', model: 'j' }
-  const r = (cfg: any, t: any, g: any = null): string => {
-    const x = approvalRoute(cfg, g, t)
+  const r = (cfg: any, t: any, g: any = null, args?: unknown): string => {
+    const x = approvalRoute(cfg, g, t, args)
     return x.kind === 'user' && x.smartMissing ? 'user-nojudge' : x.kind
   }
   // padrão global: lists (search = perguntar); arquivos/chats/subagentes = sempre permitir
   assert.equal(r({}, 'shell'), 'lists')
-  assert.equal(r({}, 'process_start'), 'lists')
+  // `shell` em segundo plano (background/wait_for — o antigo process_start) = item Processos
+  assert.equal(r({}, 'shell', null, { command: 'x', background: true }), 'lists')
+  assert.equal(r({}, 'process_start'), 'run', 'nome antigo não é item (o runner converte antes)')
+  assert.equal(r({}, 'shell', { processes: 'always' }, { command: 'x', background: true }), 'run')
+  assert.equal(r({}, 'shell', { processes: 'always' }, { command: 'x', wait_for: 'ok' }), 'run')
+  assert.equal(r({}, 'shell', { processes: 'always' }, { command: 'x' }), 'lists')
   assert.equal(r({}, 'browse_url'), 'lists')
   assert.equal(r({}, 'web_search'), 'user')
   assert.equal(r({}, 'read_file'), 'run')
   for (const t of ['write_file', 'edit_file', 'send_to_chat', 'delegate_task'])
     assert.equal(r({ smartApprove: sa }, t), 'run', t)
-  // process_stop nunca pede confirmação
-  assert.equal(r({ smartApprove: { ...sa, tools: ['process_stop'] } }, 'process_stop'), 'run')
+  // shell_stop (antes process_stop) nunca pede confirmação
+  assert.equal(r({ smartApprove: { ...sa, tools: ['process_stop'] } }, 'shell_stop'), 'run')
   // global e override por chat
   assert.equal(r({}, 'shell', { commands: 'always' }), 'run')
   assert.equal(

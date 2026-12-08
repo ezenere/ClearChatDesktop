@@ -104,17 +104,14 @@ export const LIMITS = {
   siblingListMsgChars: 300,
   siblingListMax: 50,
 
-  /** Processos em segundo plano (process_*): máximo rodando por chat. */
+  /** Comandos do `shell` em segundo plano (background/wait_for): máximo rodando por chat. */
   processMaxPerChat: 8,
   /** Buffer em memória por processo: linhas / caracteres (o log completo fica em arquivo). */
   processBufferLines: 20_000,
   processBufferChars: 5_000_000,
   /** Linhas mais longas que isso são cortadas (buffer e arquivo). */
   processMaxLineChars: 2000,
-  /** process_start wait_for: espera padrão / máxima, em segundos. */
-  processWaitDefaultS: 60,
-  processWaitMaxS: 600,
-  /** process_logs: linhas padrão (tail) / máximo de resultados. */
+  /** shell_logs: linhas padrão (tail) / máximo de resultados. */
   processLogsDefaultLines: 100,
   processLogsMaxLines: 2000,
   /** Logs mais antigos que isso são apagados no start do app. */

@@ -42,6 +42,7 @@ import { isBranchEditable, selectionToReach, selEquals, type BranchSel } from '@
 import { messageAttachments, messageSkills } from '@shared/attachments'
 import { modelLabel, modelSwitchIds, sessionProviderId } from '@shared/models'
 import { INTERRUPT_NOTICE, isEmptyInterrupted } from '@shared/interrupted'
+import { failurePhrase } from '@shared/modelNotices'
 import {
   memo,
   useCallback,
@@ -117,6 +118,7 @@ import { useHostInfo } from '../sync/hooks'
 import { BranchSwitcher } from './BranchSwitcher'
 import { reasoningHeader } from '../../lib/reasoning'
 import { CallMarker, EndCallLine, VoiceBadge } from './VoiceMarks'
+import { ShellDoneCard } from './ShellDoneCard'
 import { contributeCtx } from '../../lib/contextMenu'
 import { markdownToPlainText } from '@shared/contextMenu'
 import { liveDimFrom } from '@shared/heardText'
@@ -900,22 +902,58 @@ function SyntheticMessage({
  */
 function ErrorRow({
   text,
+  detail,
   onDismiss,
   action,
   enter = false
 }: {
   text: string
+  /**
+   * Falha classificada (1.23.0 — sem crédito / limite de uso): `text` é a frase curta e `detail` o
+   * erro cru, atrás de "Erro original" (o mesmo que o modelo e o agente pai não recebem mais).
+   */
+  detail?: string
   onDismiss?: () => void
   action?: ReactNode
   enter?: boolean
 }): React.JSX.Element {
+  const [open, setOpen] = useState(false)
   return (
     <div className={cn('alert alert-danger my-2', enter && 'animate-slide-up')}>
       <CircleAlert />
       <div className="min-w-0 flex-1">
-        <div className="font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap text-danger">
-          {text}
-        </div>
+        {detail ? (
+          <>
+            <div
+              data-testid="error-failure"
+              className="text-[13px] leading-relaxed break-words text-danger"
+            >
+              {text}
+            </div>
+            <button
+              type="button"
+              data-testid="error-raw-toggle"
+              aria-expanded={open}
+              onClick={() => setOpen(!open)}
+              className="mt-1 flex items-center gap-1 text-[12px] text-subtle hover:text-fg"
+            >
+              <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} />
+              Erro original
+            </button>
+            {open && (
+              <div
+                data-testid="error-raw"
+                className="mt-1 font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap text-muted"
+              >
+                {detail}
+              </div>
+            )}
+          </>
+        ) : (
+          <div className="font-mono text-[12px] leading-relaxed break-words whitespace-pre-wrap text-danger">
+            {text}
+          </div>
+        )}
         {action && <div className="mt-2">{action}</div>}
       </div>
       {onDismiss && (
@@ -932,6 +970,8 @@ function ErrorMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React.JSX
   const run = useStore((s) => s.run)
   const regenerate = useStore((s) => s.regenerate)
   const text = msg.meta.error ?? messageText(msg.message.content ?? '')
+  // 1.23.0: falha classificada (sem crédito / limite de uso) → a frase curta, o cru em "Erro original"
+  const phrase = failurePhrase(msg.meta)
   const canEdit = !ctx.readOnly && !ctx.busy
   // erro que fecha o caminho: "Tentar de novo" (resposta só com erros → o runner substitui)
   const isLast = msg.id === ctx.trailingErrorId
@@ -941,7 +981,8 @@ function ErrorMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React.JSX
   return (
     <div className="group/msg py-1">
       <ErrorRow
-        text={text}
+        text={phrase ?? text}
+        detail={phrase ? text : undefined}
         enter={!!enter}
         action={ctxError ? <CompactRetryButton sessionId={ctx.sessionId} /> : undefined}
       />
@@ -2797,6 +2838,15 @@ export function MessageList({
       return <CallbackCard key={m.id} msg={m} chatId={chatId} canEdit={canEdit} />
     if (role === 'user' && m.meta.kind === 'schedule')
       return <ScheduleCard key={m.id} msg={m} canEdit={canEdit} />
+    if (role === 'user' && m.meta.kind === 'shell-done')
+      return (
+        <ShellDoneCard
+          key={m.id}
+          msg={m}
+          canEdit={canEdit}
+          time={<MsgTime ts={m.createdAt} className="ml-1" />}
+        />
+      )
     if (role === 'user' && m.meta.kind === 'parent-message')
       return <SubsessionUserMessage key={m.id} msg={m} canEdit={false} from="parent" />
     if (role === 'user' && isSiblingKind(m.meta.kind))

@@ -856,18 +856,25 @@ export class LiveHost {
         { chat_id: string } | undefined
       if (!own || own.chat_id !== chatId)
         throw new LiveCommandError('missing', 'Sessão não encontrada neste chat.')
-      const m = after ? /^m:(-?\d+):(.+)$/.exec(after) : null
+      // `order: 'desc'` (desde 1.22.0, §23.5): `seq`/`id` decrescentes, cursor `md:` — o `m:` é o da
+      // ordem da sessão e um cursor só vale na ordem em que foi emitido (a outra → invalid). Outro valor
+      // de `order` = a ordem da sessão, sem eco (como um host < 1.22.0).
+      const desc = p.order === 'desc'
+      const prefix = desc ? 'md' : 'm'
+      const m = after ? (desc ? /^md:(-?\d+):(.+)$/ : /^m:(-?\d+):(.+)$/).exec(after) : null
       if (after && !m) throw new LiveCommandError('invalid', 'Cursor inválido.')
+      const cmp = desc ? '<' : '>'
+      const order = desc ? 'ORDER BY seq DESC, id DESC' : 'ORDER BY seq, id'
       let rows: { id: string; seq: number }[]
       if (m)
         rows = this.conn
           .prepare(
-            'SELECT id, seq FROM messages WHERE session_id = ? AND (seq > ? OR (seq = ? AND id > ?)) ORDER BY seq, id LIMIT ?'
+            `SELECT id, seq FROM messages WHERE session_id = ? AND (seq ${cmp} ? OR (seq = ? AND id ${cmp} ?)) ${order} LIMIT ?`
           )
           .all(sid, Number(m[1]), Number(m[1]), m[2], limit + 1) as typeof rows
       else
         rows = this.conn
-          .prepare('SELECT id, seq FROM messages WHERE session_id = ? ORDER BY seq, id LIMIT ?')
+          .prepare(`SELECT id, seq FROM messages WHERE session_id = ? ${order} LIMIT ?`)
           .all(sid, limit + 1) as typeof rows
       const more = rows.length > limit
       rows = rows.slice(0, limit)
@@ -878,7 +885,8 @@ export class LiveHost {
       const last = rows[pg.items.length - 1]
       return {
         items: pg.items,
-        next: (pg.full || more) && last ? `m:${last.seq}:${last.id}` : null
+        next: (pg.full || more) && last ? `${prefix}:${last.seq}:${last.id}` : null,
+        ...(desc ? { order: 'desc' } : {})
       }
     }
     throw new LiveCommandError('invalid', 'Tipo inválido.')

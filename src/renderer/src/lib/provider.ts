@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { ProviderTestResult } from '@shared/ipc'
 import { draftToInput, type ProviderDraft } from '@shared/providerDraft'
 import { api, errorMessage } from './api'
@@ -48,4 +48,28 @@ export function useProviderTest(): {
     }
   }
   return { testing, result, test, reset: () => setResult(null) }
+}
+
+/**
+ * Id do provedor NOVO, gerado no formulário: o ChatGPT entra antes de salvar e o login fica guardado
+ * por esse id (o `providers.create` aceita o id e confere o formato, que não existe e o login).
+ * Fechar o formulário sem salvar com ele (Cancelar, trocar de página, fechar as Configurações)
+ * descarta o login feito — revoga e apaga, nada fica órfão. `keep()`: o provedor foi criado com
+ * este id (chame só depois do `create` dar certo).
+ */
+export function useNewProviderId(): { id: string; keep: () => void } {
+  const [id] = useState(() => crypto.randomUUID())
+  const kept = useRef(false)
+  useEffect(
+    () => () => {
+      if (!kept.current) void api.chatgpt.discard(id)
+    },
+    [id]
+  )
+  return {
+    id,
+    keep: () => {
+      kept.current = true
+    }
+  }
 }

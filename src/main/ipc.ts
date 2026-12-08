@@ -1,7 +1,8 @@
 // Registro dos handlers IPC (ipcMain.handle) — um para cada canal em `IPC` (src/shared/ipc.ts).
 // Handlers recebem os argumentos posicionais na mesma ordem da API do preload.
 import { scheduler } from './schedule/service'
-import { isChatProvider, isEngineKind } from '@shared/providerKinds'
+import { isChatProvider, isEngineKind, providerKind } from '@shared/providerKinds'
+import { isProviderIdCandidate, newProviderError } from '@shared/providerRules'
 import { parseSubagentModelRef, subagentModelBlock } from '@shared/subagentModel'
 import { withoutStaleNative } from '@shared/toolSearch'
 import * as mcpApi from './mcp/api'
@@ -32,7 +33,7 @@ import {
   type ChatUpdateInput,
   type PresetInput,
   type PresetPatch,
-  type ProviderInput,
+  type ProviderCreateInput,
   type ProviderPatch,
   type ProviderTestInput,
   type SmartApproveTestInput,
@@ -101,6 +102,7 @@ import { answerQuestion } from './agent/questions'
 import { bwrapAvailable } from './tools/bash'
 import { listProcesses, processLogLines, stopChatProcesses, stopProcess } from './tools/processes'
 import { removeChatToolOutputs } from './tools/toolOutputs'
+import { removeChatWorktrees } from './agent/worktree'
 import { shellInfoLite } from './tools/shellEnv'
 import { ripgrepAvailable } from './tools/search'
 import { readFile as readFileAsync, stat, writeFile as writeFileAsync } from 'fs/promises'
@@ -835,7 +837,23 @@ export function registerIpc(): void {
   const handlers: Record<string, Handler> = {
     // ---- providers ----
     [IPC.providers.list]: () => providersRepo.list(),
-    [IPC.providers.create]: (p: ProviderInput) => providersRepo.create(p),
+    // o `id` pode vir do formulário (o ChatGPT entra antes de salvar, com o login guardado por id)
+    [IPC.providers.create]: async (p: ProviderCreateInput) => {
+      const kind = providerKind({ baseUrl: p?.baseUrl ?? '', kind: p?.kind })
+      const auth = await import('./chatgpt/auth')
+      const err = newProviderError({
+        id: p?.id,
+        kind,
+        exists: (id) => !!providersRepo.get(id),
+        chatgptLoggedIn: (id) => auth.chatgptStatus(id).loggedIn
+      })
+      if (err) throw new Error(err)
+      // entrou no ChatGPT e trocou de tipo antes de salvar: o login não fica no provedor de outro tipo
+      if (p.id && kind !== 'chatgpt') await auth.discardChatgptLogin(p.id)
+      const created = providersRepo.create({ ...p, ...(p.id ? { id: p.id } : {}) })
+      if (p.id) auth.markChatgptPending(p.id, false)
+      return created
+    },
     [IPC.providers.update]: (id: string, patch: ProviderPatch) => {
       invalidateModels(id)
       return providersRepo.update(id, patch ?? {})
@@ -862,7 +880,11 @@ export function registerIpc(): void {
     [IPC.chatgpt.status]: async (providerId: string) =>
       (await import('./chatgpt/auth')).chatgptStatus(String(providerId)),
     [IPC.chatgpt.login]: async (providerId: string) => {
-      const r = await (await import('./chatgpt/auth')).chatgptLogin(String(providerId))
+      const auth = await import('./chatgpt/auth')
+      // provedor novo (id do formulário): marcado até salvar ou descartar
+      if (isProviderIdCandidate(providerId) && !providersRepo.get(providerId))
+        auth.markChatgptPending(providerId, true)
+      const r = await auth.chatgptLogin(String(providerId))
       if (r.ok) invalidateModels(String(providerId))
       return r
     },
@@ -872,13 +894,21 @@ export function registerIpc(): void {
       invalidateModels(String(providerId))
       return (await import('./chatgpt/auth')).chatgptLogout(String(providerId))
     },
+    // formulário de provedor novo fechado sem salvar: revoga e esquece o login provisório
+    [IPC.chatgpt.discard]: async (providerId: string) => {
+      const id = String(providerId)
+      if (!isProviderIdCandidate(id) || providersRepo.get(id)) return
+      const auth = await import('./chatgpt/auth')
+      await auth.discardChatgptLogin(id)
+      auth.markChatgptPending(id, false)
+    },
 
     // ---- motores de assinatura: cota (sem gastar cota) ----
     [IPC.engines.quota]: async (kind: unknown, force?: unknown, providerId?: unknown) => {
-      // assinatura ChatGPT: só o que os turnos trouxeram (não há leitura grátis para refazer)
+      // assinatura ChatGPT: a leitura de uso (cache de 2 min) ou, se falhar, a última guardada
       if (kind === 'chatgpt')
         return typeof providerId === 'string'
-          ? (await import('./engines/quota')).chatgptQuota(providerId)
+          ? (await import('./engines/quota')).chatgptQuotaRead(providerId, force === true)
           : null
       if (!isEngineKind(kind)) return null
       const { engineQuota } = await import('./engines/quota')
@@ -962,6 +992,8 @@ export function registerIpc(): void {
       scheduler().dropChat(id)
       chatsRepo.delete(id)
       removeChatToolOutputs(id)
+      // subagentes isolados em worktree (1.25.0): as cópias e os patches do chat saem junto
+      await removeChatWorktrees(id)
     },
     // título automático: local (usa a config e o provedor deste dispositivo); o título sincroniza
     [IPC.chats.generateTitle]: (id: string) => {
@@ -981,6 +1013,9 @@ export function registerIpc(): void {
       const host = e?.host
       return host ? list.map((s) => host.displaySession(s)) : list
     },
+    // seletor de sessões: ordena/agrupa pela última atividade (local; chat ao vivo de outro
+    // dispositivo não tem as mensagens aqui → o seletor usa a criação)
+    [IPC.sessions.activity]: (chatId: string) => sessionsRepo.lastActivity(chatId),
     [IPC.sessions.messages]: (sessionId: string) => {
       const v = syncEngine()?.liveViewer
       if (v?.chatOfSession(sessionId) && !sessionsRepo.get(sessionId)) return v.messages(sessionId)
@@ -1434,12 +1469,12 @@ export function registerIpc(): void {
       ...(syncEngine()?.host.mirrorRetries() ?? [])
     ],
 
-    // ---- processos em segundo plano (process_start) ----
+    // ---- comandos do shell em segundo plano (Parar daqui = pelo usuário: gera o aviso shell-done) ----
     [IPC.processes.list]: (chatId: string) =>
       syncEngine()?.host.mirrorProcesses(chatId) ?? listProcesses(chatId),
     [IPC.processes.stop]: async (chatId: string, id: string) => {
       remoteProcessGuard(chatId)
-      await stopProcess(chatId, id, 'SIGTERM')
+      await stopProcess(chatId, id, 'SIGTERM', 'user')
     },
     [IPC.processes.logs]: (chatId: string, id: string, tail?: number) => {
       remoteProcessGuard(chatId)
@@ -1979,6 +2014,14 @@ export function registerIpc(): void {
     // ---- sync ----
     ...syncHandlers()
   }
+
+  // ChatGPT: login de formulário novo que ficou sem provedor (app fechado antes de salvar) — só
+  // os ids marcados pelo formulário (`chatgptPendingProviders`), nunca o de um provedor salvo
+  setTimeout(() => {
+    void import('./chatgpt/auth')
+      .then((a) => a.sweepOrphanChatgptLogins((id) => !!providersRepo.get(id)))
+      .catch(() => undefined)
+  }, 5_000).unref?.()
 
   const missing = ALL_CHANNELS.filter((c) => !handlers[c])
   if (missing.length) throw new Error(`[clearchat] canais IPC sem handler: ${missing.join(', ')}`)

@@ -20,6 +20,7 @@ import {
   FolderSearch,
   FolderTree,
   Globe,
+  GitMerge,
   Hand,
   Search,
   Terminal,
@@ -33,7 +34,6 @@ import {
   MessageSquareText,
   MessagesSquare,
   Send,
-  Play,
   Presentation,
   ScrollText,
   Activity,
@@ -86,10 +86,9 @@ const ICONS: Partial<Record<ToolName, LucideIcon>> = {
   write_file: FilePlus,
   edit_file: FilePen,
   shell: Terminal,
-  process_start: Play,
-  process_logs: ScrollText,
-  process_list: Activity,
-  process_stop: CircleStop,
+  shell_logs: ScrollText,
+  shell_list: Activity,
+  shell_stop: CircleStop,
   web_search: Search,
   browse_url: Globe,
   list_models: Cpu,
@@ -102,6 +101,7 @@ const ICONS: Partial<Record<ToolName, LucideIcon>> = {
   wait_subagents: Hourglass,
   cancel_subagent: CircleStop,
   message_subagent: MessageSquareText,
+  subagent_changes: GitMerge,
   ask_user: MessageCircleQuestion,
   datetime: Clock,
   weather: CloudSun,
@@ -143,9 +143,10 @@ function summary(name: string, args: Record<string, unknown> | null): string {
     }
     case 'shell':
     case 'bash':
-      return pick('command')
     case 'process_start':
+      // com rótulo (`name`, comando em segundo plano): "[vite] npm run dev"
       return [pick('name') && `[${pick('name')}]`, pick('command')].filter(Boolean).join(' ')
+    case 'shell_logs':
     case 'process_logs':
       return [
         pick('id'),
@@ -156,8 +157,10 @@ function summary(name: string, args: Record<string, unknown> | null): string {
       ]
         .filter(Boolean)
         .join(' · ')
+    case 'shell_list':
     case 'process_list':
       return ''
+    case 'shell_stop':
     case 'process_stop':
       return [pick('id'), pick('signal')].filter(Boolean).join(' · ')
     case 'web_search':
@@ -171,9 +174,18 @@ function summary(name: string, args: Record<string, unknown> | null): string {
         .filter(Boolean)
         .join(' · ')
     case 'delegate_task': {
-      // esforço próprio do subagente (protocolo 1.18.0) junto do título
+      // esforço próprio do subagente (protocolo 1.18.0) e a cópia isolada (1.25.0) junto do título
       const what = pick('title') || pick('task')
-      return pick('reasoning_effort') ? `${what} · esforço ${pick('reasoning_effort')}` : what
+      const wt = Array.isArray(args.worktree)
+        ? args.worktree.filter((r) => typeof r === 'string')
+        : []
+      return [
+        what,
+        pick('reasoning_effort') && `esforço ${pick('reasoning_effort')}`,
+        wt.length && `worktree ${wt.join(', ')}`
+      ]
+        .filter(Boolean)
+        .join(' · ')
     }
     case 'datetime':
       return pick('format')
@@ -243,6 +255,13 @@ function summary(name: string, args: Record<string, unknown> | null): string {
     }
     case 'cancel_subagent':
       return shortId(pick('id'))
+    case 'subagent_changes': {
+      // 1.25.0: ver / aplicar / descartar as mudanças de um subagente isolado num worktree
+      const repos = Array.isArray(args.repos) ? args.repos.filter((r) => typeof r === 'string') : []
+      return [pick('action'), shortId(pick('id')), repos.length && repos.join(', ')]
+        .filter(Boolean)
+        .join(' · ')
+    }
     case 'ask_user': {
       const qs = Array.isArray(args.questions) ? args.questions : []
       const first = qs[0] as { title?: unknown } | undefined
@@ -438,9 +457,8 @@ function Section({
 const MONO_SUMMARY = new Set([
   'shell',
   'bash',
-  'process_start',
-  'process_logs',
-  'process_stop',
+  'shell_logs',
+  'shell_stop',
   'read_file',
   'write_file',
   'edit_file',
@@ -487,8 +505,12 @@ export function ToolCard({
   const hosted = subApprovals ?? (subApproval ? [subApproval] : [])
   const openChat = useStore((s) => s.openChat)
   const args = parseArgs(call.arguments)
-  // nomes antigos (`search_tool` → `tool_search`, 1.12.0) com o rótulo/ícone do atual
-  const name = (TOOL_ALIASES[call.name] === 'tool_search' ? 'tool_search' : call.name) as ToolName
+  // nomes antigos (`search_tool` → `tool_search`, 1.12.0; process_* → shell/shell_*, 1.24.0) com o
+  // rótulo/ícone do atual
+  const alias = TOOL_ALIASES[call.name]
+  const name = (
+    alias && (alias === 'tool_search' || call.name.startsWith('process_')) ? alias : call.name
+  ) as ToolName
   const question = useStore((s) =>
     name === 'ask_user' ? s.questions.find((q) => q.toolCallId === call.id) : undefined
   )
@@ -560,6 +582,16 @@ export function ToolCard({
       .filter(Boolean)
       .join(' · ')
   const liveSub = subId ? sessions[subId] : undefined
+  /**
+   * O subagente deste delegate_task foi apagado (a limpeza automática dos parados há 30 dias, ou
+   * "apagar" na UI de outro lado do sync): as sessões do chat já chegaram (a principal está no
+   * store) e a dele não. Antes disso o botão "Abrir subsessão" fica como sempre.
+   */
+  const subGone = useStore((s) => {
+    if (!isDelegate || !subId || s.sessions[subId]) return false
+    const main = s.chats.find((c) => c.id === chatId)?.mainSessionId
+    return !!main && !!s.sessions[main]
+  })
   /** Falha de conexão aguardando decisão na subsessão deste delegate_task. */
   const subRetry = useStore((s) =>
     isDelegate && subId ? s.retries.find((r) => r.sessionId === subId) : undefined
@@ -612,7 +644,12 @@ export function ToolCard({
           />
         )}
         <TaskInfo task={typeof args?.task === 'string' ? args.task : null} side="left" />
-        {subId && <OpenSubButton onClick={() => void openChat(chatId, subId)} />}
+        {subId && !subGone && <OpenSubButton onClick={() => void openChat(chatId, subId)} />}
+        {subGone && (
+          <span data-testid="sub-gone" className="shrink-0 text-[12px] text-faint">
+            Subagente apagado
+          </span>
+        )}
       </div>
     )
   if (name === 'send_to_chat' && !streaming)
@@ -678,8 +715,9 @@ export function ToolCard({
         pending={elicitPending && !result}
       />
     )
-  if (name === 'process_start' && !streaming)
-    body.push(<ProcessStartInfo key="proc" chatId={chatId} args={args} result={resultText} />)
+  // shell que ficou em segundo plano (background, wait_for ou passou do timeout_ms): id e estado ao vivo
+  const jobId = name === 'shell' && !streaming ? shellJobIdOf(resultText) : null
+  if (jobId) body.push(<ShellJobInfo key="proc" chatId={chatId} id={jobId} args={args} />)
   if (targetSub && !streaming)
     body.push(
       <div key="target" className="flex min-w-0 items-center gap-2.5">
@@ -896,64 +934,69 @@ function AskUserCardBody({
 const resultText = (m: StoredMessage): string =>
   m.message.role === 'tool' ? toolContentText(m.message.content) : ''
 
-/** process_start: comando, cwd, id e estado ao vivo do processo (do store). */
-function ProcessStartInfo({
+/** Id do comando em segundo plano no resultado do `shell` (ou do `process_start` antigo). */
+function shellJobIdOf(result: string): string | null {
+  const m = /\[processo (p\d+)|segundo plano como (p\d+)/.exec(result)
+  return m ? (m[1] ?? m[2]) : null
+}
+
+/** `shell` em segundo plano: id, o wait_for e o estado ao vivo do comando (do store) + Parar. */
+function ShellJobInfo({
   chatId,
-  args,
-  result
+  id,
+  args
 }: {
   chatId: string
+  id: string
   args: Record<string, unknown> | null
-  result: string
 }): React.JSX.Element {
-  const id = /\[processo (p\d+)/.exec(result)?.[1] ?? /processo (p\d+)/.exec(result)?.[1]
-  const proc = useStore((s) => (id ? s.processes[chatId]?.find((p) => p.id === id) : undefined))
+  const proc = useStore((s) => s.processes[chatId]?.find((p) => p.id === id))
   const stopProcess = useStore((s) => s.stopProcess)
-  const command = typeof args?.command === 'string' ? args.command : ''
   const waitFor = typeof args?.wait_for === 'string' ? args.wait_for : ''
   return (
-    <div className="min-w-0">
-      <pre className="step-block max-h-24 text-fg">$ {command}</pre>
-      <div className="mt-1.5 flex min-h-7 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-subtle">
-        {id && <span className="font-mono text-faint">{id}</span>}
-        {waitFor && (
-          <span>
-            aguarda <span className="font-mono text-muted">/{waitFor}/</span>
-          </span>
-        )}
-        {proc && (
+    <div
+      data-testid="shell-job"
+      className="flex min-h-7 min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-[12px] text-subtle"
+    >
+      <Chip tone="accent">em segundo plano</Chip>
+      <span className="font-mono text-faint">{id}</span>
+      {waitFor && (
+        <span>
+          aguarda <span className="font-mono text-muted">/{waitFor}/</span>
+        </span>
+      )}
+      {proc && (
+        <span
+          data-testid="process-state"
+          className={cn(
+            'flex items-center gap-1',
+            proc.status === 'running' ? 'text-success' : 'text-faint'
+          )}
+        >
           <span
-            data-testid="process-state"
             className={cn(
-              'flex items-center gap-1',
-              proc.status === 'running' ? 'text-success' : 'text-faint'
+              'size-1.5 rounded-full',
+              proc.status === 'running' ? 'animate-pulse-soft bg-success' : 'bg-faint'
             )}
-          >
-            <span
-              className={cn(
-                'size-1.5 rounded-full',
-                proc.status === 'running' ? 'animate-pulse-soft bg-success' : 'bg-faint'
-              )}
-            />
-            {proc.status === 'running'
-              ? 'rodando'
-              : proc.exitCode !== null
-                ? `saiu (código ${proc.exitCode})`
-                : `encerrado${proc.signal ? ` (${proc.signal})` : ''}`}
-          </span>
-        )}
-        {proc?.status === 'running' && (
-          <Button
-            size="sm"
-            variant="danger"
-            className="ml-auto"
-            icon={<CircleStop className="size-3.5" />}
-            onClick={() => void stopProcess(chatId, proc.id)}
-          >
-            Parar
-          </Button>
-        )}
-      </div>
+          />
+          {proc.status === 'running'
+            ? 'rodando'
+            : proc.exitCode !== null
+              ? `saiu (código ${proc.exitCode})`
+              : `encerrado${proc.signal ? ` (${proc.signal})` : ''}`}
+        </span>
+      )}
+      {proc?.status === 'running' && (
+        <Button
+          size="sm"
+          variant="danger"
+          className="ml-auto"
+          icon={<CircleStop className="size-3.5" />}
+          onClick={() => void stopProcess(chatId, proc.id)}
+        >
+          Parar
+        </Button>
+      )}
     </div>
   )
 }

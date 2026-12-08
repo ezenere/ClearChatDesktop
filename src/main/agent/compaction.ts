@@ -164,11 +164,16 @@ export function buildCompactionRequest(
     meta: { synthetic: true },
     createdAt: 0
   }
+  // o pedido de resumo não é resposta da conversa: sem o aviso de troca da chamada em curso (1.23.0)
   let req = buildRequest(chat, session, [...hist, promptMsg], provider, env, {
+    noCurrentSwitch: true,
     ...(opts.toolMode ? { modeOverride: opts.toolMode } : {})
   })
   if (opts.toolChoiceNone && req.toolSearch && isNativeMode(req.toolSearch.mode))
-    req = buildRequest(chat, session, [...hist, promptMsg], provider, env, { modeOverride: 'off' })
+    req = buildRequest(chat, session, [...hist, promptMsg], provider, env, {
+      modeOverride: 'off',
+      noCurrentSwitch: true
+    })
   // Só se o modelo insistir em chamar tools em vez de resumir (muda o cache de mensagens).
   if (opts.toolChoiceNone && req.body.tools)
     req.body.tool_choice = req.kind === 'anthropic' ? { type: 'none' } : 'none'

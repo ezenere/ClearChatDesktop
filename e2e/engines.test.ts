@@ -27,6 +27,8 @@ import { claudeInfo, claudeProjectsDir } from '../src/main/engines/claudeCode.ts
 import { runClaudeTurn, type ClaudeTurnDeps } from '../src/main/engines/claudeTurn.ts'
 import type { StreamAccumulator } from '../src/main/agent/llm.ts'
 import { mcpBridge } from '../src/main/engines/bridge.ts'
+import { readerCall, withReaderCalls } from '../src/main/engines/readerCalls.ts'
+import type { ApiMessage, ToolCall } from '../src/shared/types.ts'
 
 after(() => mcpBridge.close())
 
@@ -212,6 +214,21 @@ test('claude: ambiente por lista — nunca leva chave de API; corta o que o Clau
   assert.ok(!('CLAUDE_CODE_MAX_OUTPUT_TOKENS' in claudeEnv({ HOME: '/h' })))
 })
 
+test('claude: cache do prompt de 1 h fixo no ambiente do CLI (vence a lista de modelos do servidor)', () => {
+  // CLI 2.1.337: CLAUDE_CODE_PROMPT_CACHE_TTL tem prioridade sobre a lista de modelos vinda do
+  // servidor (motivo "env"); assinantes já usam 1 h por essa lista, aqui não depende dela
+  assert.equal(claudeEnv({ HOME: '/h' }).CLAUDE_CODE_PROMPT_CACHE_TTL, '1h')
+  assert.equal(
+    claudeEnv({ HOME: '/h' }, { maxOutputTokens: 9000 }).CLAUDE_CODE_PROMPT_CACHE_TTL,
+    '1h'
+  )
+  // não vem do ambiente do usuário (a lista de variáveis passadas não inclui a chave): o valor é nosso
+  assert.equal(
+    claudeEnv({ HOME: '/h', CLAUDE_CODE_PROMPT_CACHE_TTL: '5m' }).CLAUDE_CODE_PROMPT_CACHE_TTL,
+    '1h'
+  )
+})
+
 test('claude: argumentos — zero tools nativas, prompt por arquivo, ponte liberada, retomada', () => {
   const a = claudeArgs({
     model: 'opus',
@@ -334,8 +351,119 @@ test('claude: sessão importada — envelope encadeado, Messages API, tools com 
   })
 })
 
+test('leitura na cópia enviada: read_file ↔ Read nativa (nome, caminho absoluto, offset/limit; o resto não muda)', () => {
+  const root = '/home/u/proj'
+  // read_file → Read: caminho relativo resolve na raiz do chat; absoluto fica; offset/limit iguais
+  assert.deepEqual(
+    readerCall('read_file', '{"path":"src/a.ts","offset":10,"limit":5}', 'Read', root),
+    {
+      name: 'Read',
+      arguments: JSON.stringify({ file_path: '/home/u/proj/src/a.ts', offset: 10, limit: 5 })
+    }
+  )
+  assert.deepEqual(readerCall('read_file', '{"path":"/tmp/x.png"}', 'Read', root), {
+    name: 'Read',
+    arguments: JSON.stringify({ file_path: '/tmp/x.png' })
+  })
+  // números em texto valem; inválidos saem
+  assert.equal(
+    readerCall('read_file', '{"path":"./b.md","offset":"3","limit":-1}', 'Read', root)!.arguments,
+    JSON.stringify({ file_path: '/home/u/proj/b.md', offset: 3 })
+  )
+  // argumentos que não são objeto: só o nome muda
+  assert.deepEqual(readerCall('read_file', 'xx', 'Read', root), { name: 'Read', arguments: 'xx' })
+  // Read → read_file: pages/allow_large (só da Read) saem
+  assert.deepEqual(
+    readerCall(
+      'Read',
+      '{"file_path":"/x/tool-results/a.pdf","pages":"1-3","offset":1,"limit":20,"allow_large":true}',
+      'read_file',
+      root
+    ),
+    {
+      name: 'read_file',
+      arguments: JSON.stringify({ path: '/x/tool-results/a.pdf', offset: 1, limit: 20 })
+    }
+  )
+  // a tool da request já é a do histórico, ou outra tool: nada muda
+  assert.equal(readerCall('read_file', '{"path":"a"}', 'read_file', root), null)
+  assert.equal(readerCall('Read', '{"file_path":"/a"}', 'Read', root), null)
+  assert.equal(readerCall('list_dir', '{"path":"a"}', 'Read', root), null)
+  // no histórico: só as respostas com a chamada mudam (e perdem o `native`); sem nada a converter,
+  // o MESMO array (cache)
+  const call = (id: string, name: string, args: string): ToolCall => ({
+    id,
+    type: 'function',
+    function: { name, arguments: args }
+  })
+  const asst = {
+    role: 'assistant',
+    content: null,
+    tool_calls: [call('c1', 'read_file', '{"path":"a.txt"}'), call('c2', 'list_dir', '{}')],
+    native: { kind: 'anthropic' }
+  } as unknown as ApiMessage
+  const hist: ApiMessage[] = [
+    { role: 'user', content: 'leia' },
+    asst,
+    { role: 'tool', tool_call_id: 'c1', content: '1\tA' },
+    { role: 'tool', tool_call_id: 'c2', content: 'a.txt' }
+  ]
+  const sent = withReaderCalls(hist, 'Read', root)
+  assert.notEqual(sent, hist)
+  assert.equal(sent[0], hist[0])
+  assert.equal(sent[2], hist[2], 'os resultados vão como vieram')
+  const out = sent[1] as Extract<ApiMessage, { role: 'assistant' }>
+  assert.deepEqual(
+    out.tool_calls?.map((t) => t.function.name),
+    ['Read', 'list_dir']
+  )
+  assert.equal(out.native, undefined)
+  const saved = hist[1] as Extract<ApiMessage, { role: 'assistant' }>
+  assert.equal(saved.tool_calls?.[0].function.name, 'read_file', 'o histórico salvo não muda')
+  assert.equal(withReaderCalls(hist, 'read_file', root), hist)
+})
+
+test('claude: sessão importada com a Read nativa — `Read` sem o prefixo da ponte (o JSONL gerado)', () => {
+  const lines = claudeSessionLines({
+    sessionId: 's',
+    cwd: '/w',
+    version: '9.9.9',
+    now: 0,
+    uuid: (() => {
+      let n = 0
+      return () => `u${++n}`
+    })(),
+    messages: [
+      { role: 'user', content: [{ type: 'text', text: 'leia' }] },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'tool_use', id: 't1', name: 'Read', input: { file_path: '/w/a.txt', limit: 2 } },
+          { type: 'tool_use', id: 't2', name: 'list_dir', input: {} }
+        ]
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 't1', content: '1\tA' },
+          { type: 'tool_result', tool_use_id: 't2', content: 'a.txt' }
+        ]
+      }
+    ]
+  })
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+  assert.deepEqual(
+    lines[1].message.content.map((b: { name: string }) => b.name),
+    ['Read', `${CLAUDE_TOOL_PREFIX}list_dir`]
+  )
+  assert.deepEqual(lines[1].message.content[0].input, { file_path: '/w/a.txt', limit: 2 })
+})
+
 test('claude: nomes das tools da ponte, binário e cota', () => {
   assert.equal(toClaudeToolName('read_file'), `${CLAUDE_TOOL_PREFIX}read_file`)
+  assert.equal(toClaudeToolName('Read'), 'Read', 'a Read nativa vai com o nome dela')
   assert.equal(toClaudeToolName('mcp__tools__x'), 'mcp__tools__x')
   assert.equal(fromClaudeToolName('mcp__tools__read_file'), 'read_file')
   assert.equal(fromClaudeToolName('Bash'), 'Bash')
@@ -724,6 +852,174 @@ test('cota: leitura vazia não apaga a anterior (chip sumia ao clicar); tenta de
     retryMs: 0
   })
   assert.equal(await fresh.get('claude-code'), null)
+})
+
+test('cota: retrato guardado mais velho que o da tela não volta o anel para trás (clique)', async () => {
+  // 2026-12-08 ("clico para atualizar e ele volta para o anterior"): o get_usage pode responder com o
+  // retrato que o CLI guardou (até 1 h), mais velho que o aviso de cota do último turno
+  const { createQuotaCache } = await import('../src/main/engines/quotaCache.ts')
+  const { claudeUsageAsOf } = await import('../src/main/engines/claudeCode.ts')
+  const w = (usedPercent: number): EngineQuotaWindow[] => [
+    { id: 'session', label: '5 h', usedPercent }
+  ]
+  let clock = Date.parse('2026-12-08T03:00:00Z')
+  let answer: { windows: EngineQuotaWindow[]; asOf?: number } | EngineQuotaWindow[] = []
+  const emitted: EngineQuota[] = []
+  const q = createQuotaCache({
+    read: async () => answer,
+    emit: (x) => emitted.push(x),
+    retryMs: 0,
+    now: () => clock
+  })
+  // o turno avisou 99% agora
+  q.note('claude-code', w(99))
+  assert.equal(emitted.length, 1)
+  // clique: o CLI devolve o retrato das 02:40 (91%) → fica o 99%, sem evento
+  clock += 5_000
+  answer = { windows: w(91), asOf: Date.parse('2026-12-08T02:40:00Z') }
+  assert.equal((await q.get('claude-code', true))?.windows[0].usedPercent, 99)
+  assert.equal(emitted.length, 1)
+  // clique: leitura fresca (as_of = agora, ou alguns segundos de diferença de relógio) → vale
+  answer = { windows: w(100), asOf: clock - 10_000 }
+  const fresh = await q.get('claude-code', true)
+  assert.equal(fresh?.windows[0].usedPercent, 100)
+  assert.equal(fresh?.at, clock - 10_000, 'a hora é a da medição (o "lida há" fica honesto)')
+  assert.equal(emitted.length, 2)
+  // as_of no futuro (relógio adiantado do provedor) → a hora daqui
+  answer = { windows: w(100), asOf: clock + 60_000 }
+  assert.equal((await q.get('claude-code', true))?.at, clock)
+  // sem as_of → como antes (vale a leitura)
+  answer = w(42)
+  assert.equal((await q.get('claude-code', true))?.windows[0].usedPercent, 42)
+  // sem nada na tela: um retrato velho vale (melhor que nada), com a hora dele
+  const empty = createQuotaCache({
+    read: async () => ({ windows: w(7), asOf: clock - 3_600_000 }),
+    emit: () => undefined,
+    retryMs: 0,
+    now: () => clock
+  })
+  assert.equal((await empty.get('claude-code'))?.at, clock - 3_600_000)
+  // o as_of da resposta do CLI 2.1.337 (rate_limits.seven_day_breakdown.as_of) e de topo
+  assert.equal(
+    claudeUsageAsOf({
+      rate_limits: {
+        limits: [],
+        five_hour: { utilization: 91 },
+        seven_day_breakdown: { as_of: '2026-12-08T03:14:46.039081+00:00' }
+      }
+    }),
+    Date.parse('2026-12-08T03:14:46.039Z')
+  )
+  assert.equal(
+    claudeUsageAsOf({
+      rate_limits: { as_of: '2026-12-08T03:00:00Z', x: { as_of: '2026-12-08T02:00:00Z' } }
+    }),
+    Date.parse('2026-12-08T03:00:00Z')
+  )
+  assert.equal(claudeUsageAsOf({ rate_limits: null }), undefined)
+  assert.equal(claudeUsageAsOf({ rate_limits: { five_hour: { utilization: 1 } } }), undefined)
+})
+
+test('cota: as telas pedem à vontade — uma leitura por chave a cada 2 min, mesmo falhando; a guardada em disco é o ponto de partida', async () => {
+  // 2026-12-07: seletor de modelo, lista de provedores, chip e foco da janela pedem a leitura
+  const { createQuotaCache } = await import('../src/main/engines/quotaCache.ts')
+  let clock = 10 * 60_000
+  let reads = 0
+  let answer: EngineQuotaWindow[] | null = null
+  const emitted: EngineQuota[] = []
+  const q = createQuotaCache({
+    read: async () => {
+      reads++
+      return answer
+    },
+    emit: (x) => emitted.push(x),
+    make: (key, windows, at) =>
+      key.startsWith('chatgpt:')
+        ? { kind: 'chatgpt', providerId: key.slice(8), windows, at }
+        : { kind: key as 'claude-code', windows, at },
+    retryMs: 0,
+    now: () => clock
+  })
+  // falhou (null): 10 pedidos no mesmo minuto não releem; depois de 2 min, relê
+  assert.equal(await q.get('claude-code'), null)
+  for (let i = 0; i < 10; i++) await q.get('claude-code')
+  assert.equal(reads, 1, 'sem martelar o CLI depois de uma falha')
+  clock += 2 * 60_000
+  answer = [{ id: 'five_hour', label: '5 h', usedPercent: 100 }]
+  assert.equal((await q.get('claude-code'))?.windows[0].usedPercent, 100)
+  assert.equal(reads, 2)
+  // o clique (force) relê mesmo assim
+  await q.get('claude-code', true)
+  assert.equal(reads, 3)
+  // chave do ChatGPT por provedor; a última guardada (disco) vale sem evento e, velha, relê
+  const old: EngineQuota = {
+    kind: 'chatgpt',
+    providerId: 'p1',
+    windows: [{ id: 'session:codex:primary', label: '5 h', usedPercent: 40 }],
+    at: clock - 3 * 3600_000
+  }
+  q.prime('chatgpt:p1', old)
+  assert.equal(q.peek('chatgpt:p1'), old)
+  const before = emitted.length
+  answer = null // a leitura falha (401, rede…): fica a guardada
+  assert.equal(await q.get('chatgpt:p1'), old)
+  assert.equal(emitted.length, before, 'nada novo publicado')
+  answer = [{ id: 'session:codex:primary', label: '5 h', usedPercent: 55 }]
+  clock += 2 * 60_000
+  const fresh = await q.get('chatgpt:p1')
+  assert.equal(fresh?.providerId, 'p1')
+  assert.equal(fresh?.windows[0].usedPercent, 55)
+  // uma guardada mais velha que a atual não volta por cima
+  q.prime('chatgpt:p1', old)
+  assert.equal(q.peek('chatgpt:p1'), fresh)
+  // put (turno do ChatGPT) publica mesmo vazio
+  q.put('chatgpt:p1', { kind: 'chatgpt', providerId: 'p1', windows: [], at: clock })
+  assert.deepEqual(emitted.at(-1)?.windows, [])
+})
+
+test('cota do Claude Code: a leitura de uso NÃO leva CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC (o CLI não buscava o uso e respondia rate_limits null)', async () => {
+  // 2026-12-07 ("tenho que mandar uma mensagem para ver o uso"): no CLI 2.1.337, com esse modo o
+  // GET /api/oauth/usage não sai (essential-traffic-only) e o get_usage só devolve o retrato de
+  // ~/.claude.json — que só existe depois de um turno/uso do CLI fora do app
+  const { claudeControl, claudeUsageEnv, parseClaudeUsage } =
+    await import('../src/main/engines/claudeCode.ts')
+  const s = setup('text')
+  const base = claudeEnv({ HOME: s.dir, PATH: process.env.PATH, ANTHROPIC_API_KEY: 'sk-x' })
+  // o fake lê FAKE_CLAUDE_LOG do ambiente; claudeEnv filtra, então repõe só o necessário
+  const env = { ...base, FAKE_CLAUDE_LOG: s.env.FAKE_CLAUDE_LOG, NODE_PATH: s.env.NODE_PATH }
+  assert.equal(
+    env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC,
+    '1',
+    'turno continua sem tráfego extra'
+  )
+  const req = { subtype: 'get_usage', skip_behaviors: true }
+  // antes: com o ambiente do turno, nenhuma janela
+  const before = await claudeControl({ bin: FAKE, env, cwd: s.dir }, req)
+  assert.deepEqual(parseClaudeUsage(before), [])
+  // agora: ambiente da leitura de uso
+  const usageEnv = claudeUsageEnv(env)
+  assert.equal(usageEnv.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC, undefined)
+  assert.equal(usageEnv.DISABLE_TELEMETRY, '1')
+  assert.equal(usageEnv.DISABLE_AUTOUPDATER, '1')
+  assert.equal(usageEnv.ANTHROPIC_API_KEY, undefined, 'nunca a chave da API')
+  const after = await claudeControl({ bin: FAKE, env: usageEnv, cwd: s.dir }, req)
+  assert.deepEqual(
+    parseClaudeUsage(after).map((w) => [w.id, w.label, w.usedPercent]),
+    [
+      ['five_hour', '5 h', 100],
+      ['seven_day', 'semana', 9]
+    ]
+  )
+  assert.deepEqual(
+    s
+      .logs()
+      .filter((l) => l.getUsage)
+      .map((l) => l.nonessentialOff),
+    [true, false]
+  )
+  // e o módulo da cota usa esse ambiente (o defeito não volta por engano)
+  const src = readFileSync(presolve('src/main/engines/quota.ts'), 'utf8')
+  assert.match(src, /env: claudeUsageEnv\(rt\.env\)/)
 })
 
 test('cota: get_usage do Claude (formato do servidor e limits[]), aviso do turno e /usage do agy', async () => {

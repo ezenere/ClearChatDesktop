@@ -23,6 +23,7 @@ import type { CallToolResult } from '@modelcontextprotocol/server'
 import { applyAnthropicEvent } from '../agent/adapters/anthropic'
 import { markReasoning, newAccumulator, type StreamAccumulator } from '../agent/llm'
 import { mcpBridge, type BridgeTool, type McpBridge } from './bridge'
+import { ENGINE_CONTINUE_TEXT } from '@shared/modelNotices'
 import {
   CLAUDE_TOOL_PREFIX,
   claudeArgs,
@@ -141,6 +142,22 @@ const textOf = (blocks: unknown): string =>
       ? blocks
       : ''
 
+/**
+ * Última mensagem (Messages API) com resultados de tool → `results` (vão para a sessão importada,
+ * logo depois das chamadas) e `input` (o stdin: o que é do usuário — numa troca de modelo no meio do
+ * turno, o aviso da 1.23.0, que vem como texto do usuário depois dos `tool_result`). Só resultados
+ * ("Tentar de novo" depois de um erro entre chamadas) → `ENGINE_CONTINUE_TEXT`. null = sem
+ * resultados (tudo vai pelo stdin, como antes).
+ */
+export function engineTail(
+  input: ClaudeBlock[]
+): { results: ClaudeBlock[]; input: ClaudeBlock[] } | null {
+  const results = input.filter((b) => b.type === 'tool_result')
+  if (!results.length) return null
+  const rest = input.filter((b) => b.type !== 'tool_result')
+  return { results, input: rest.length ? rest : [{ type: 'text', text: ENGINE_CONTINUE_TEXT }] }
+}
+
 /** Tools da request (formato Messages API) → tools da ponte (nome do ClearChat). */
 export function bridgeToolsFrom(body: Record<string, unknown>): BridgeTool[] {
   const tools = Array.isArray(body.tools) ? (body.tools as Record<string, unknown>[]) : []
@@ -194,6 +211,10 @@ function untilGone(sig: AbortSignal): Promise<void> {
   })
 }
 
+/** Sessões nativas de turnos em andamento neste processo (a varredura de órfãs nunca as apaga). */
+const activeNative = new Set<string>()
+export const activeClaudeSessions = (): ReadonlySet<string> => activeNative
+
 export async function runClaudeTurn(
   i: ClaudeTurnInput,
   d: ClaudeTurnDeps
@@ -218,13 +239,16 @@ export async function runClaudeTurn(
   if (!resume) {
     const id = randomUUID()
     const history = messages.slice(0, -1)
-    // resultados de tool no começo da última mensagem (o pedido de resumo da compactação no meio do
-    // turno, uma mensagem depois de parar com tools em andamento): ficam na sessão importada, logo
-    // depois das chamadas — o stdin leva só o que é do usuário
-    const results = input.filter((b) => b.type === 'tool_result')
-    if (results.length && results.length < input.length) {
-      history.push({ role: 'user', content: results })
-      input = input.filter((b) => b.type !== 'tool_result')
+    // resultados de tool na última mensagem (o pedido de resumo da compactação no meio do turno, uma
+    // mensagem depois de parar com tools em andamento, a troca para o Claude Code ENTRE uma chamada e
+    // outra, "Tentar de novo" depois de um erro entre chamadas): SEMPRE na sessão importada, logo
+    // depois das chamadas — o stdin leva só o que é do usuário. Antes, uma última mensagem só com
+    // resultados ia inteira pelo stdin: o CLI fechava os tool_use sem resultado da sessão com
+    // "[Tool call interrupted…]" e os nossos viravam uma mensagem órfã (2026-12-07)
+    const tail = engineTail(input)
+    if (tail) {
+      history.push({ role: 'user', content: tail.results })
+      input = tail.input
     }
     if (history.length) {
       const dir = claudeProjectsDir(i.cwd, i.env)
@@ -360,6 +384,9 @@ export async function runClaudeTurn(
     string,
     { name: string; text: string; isError: boolean; blocks?: Record<string, unknown>[] }
   >()
+  // turno em andamento: a varredura de sessões órfãs (janitor) não toca nesta sessão nativa
+  const activeId = resume ?? sessionId
+  if (activeId) activeNative.add(activeId)
   try {
     const r = await runClaude(
       {
@@ -502,6 +529,7 @@ export async function runClaudeTurn(
     reg?.dispose()
     rmSync(promptFile, { force: true })
     const id = resume ?? sessionId
+    if (id) activeNative.delete(id)
     if (i.ephemeral && id)
       rmSync(join(claudeProjectsDir(i.cwd, i.env), `${id}.jsonl`), { force: true })
   }

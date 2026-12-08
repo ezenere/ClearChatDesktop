@@ -1,4 +1,4 @@
-// Shell do usuário para a tool `shell` e para process_start.
+// Shell do usuário para a tool `shell` (primeiro e segundo plano).
 // - Escolha: $SHELL se for zsh ou bash (e existir); senão bash (fish, sh, … → bash).
 // - Ambiente do usuário resolvido UMA VEZ (como o VS Code): `<shell> -ilc` imprime o env entre
 //   marcadores (o .zshrc pode poluir stdout); cacheado. Falha/timeout → process.env (e log).

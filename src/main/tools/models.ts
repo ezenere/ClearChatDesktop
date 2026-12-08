@@ -3,7 +3,9 @@
 // e2e/unit.test.ts sem rede.
 import { LIMITS } from '@shared/limits'
 import { isNetworkError } from '@shared/network'
-import type { ModelInfo } from '@shared/types'
+import type { MessageMeta, ModelInfo } from '@shared/types'
+import { failurePhrase } from '@shared/modelNotices'
+import { withTimeout } from './providerStatusLine'
 import {
   abortError,
   fail,
@@ -105,11 +107,17 @@ export function filterSortModels(models: ModelInfo[], opts: ModelListOptions): M
   })
 }
 
+/** "situação: …" (a linha de situação do provedor — `providerStatusLine.ts`) no cabeçalho dele. */
+const statusTag = (status?: string | null): string => (status ? ` · situação: ${status}` : '')
+/** A mesma situação numa frase solta (no fim de uma mensagem sem cabeçalho). */
+const statusNote = (status?: string | null): string =>
+  status ? ` Situação do provedor: ${status}.` : ''
+
 /** Filtra, ordena e formata a lista (uma linha por modelo), respeitando `maxChars`. */
 export function formatModelList(
   models: ModelInfo[],
   opts: ModelListOptions,
-  info: { providerName: string; current?: string; maxChars?: number }
+  info: { providerName: string; current?: string; maxChars?: number; status?: string | null }
 ): string {
   const query = (opts.query ?? '').trim()
   const list = filterSortModels(models, opts)
@@ -119,12 +127,12 @@ export function formatModelList(
     opts.freeOnly && 'free_only'
   ].filter(Boolean)
   if (list.length === 0) {
-    return `Nenhum modelo de ${fmtNum(models.length)} no provedor ${info.providerName} casa com ${filters.join(', ') || 'os filtros'}. Tente uma query mais curta (ex.: só o fornecedor, como "openai" ou "claude") ou sem filtros.`
+    return `Nenhum modelo de ${fmtNum(models.length)} no provedor ${info.providerName} casa com ${filters.join(', ') || 'os filtros'}. Tente uma query mais curta (ex.: só o fornecedor, como "openai" ou "claude") ou sem filtros.${statusNote(info.status)}`
   }
 
   const limit = clampModelLimit(opts.limit)
   const max = info.maxChars && info.maxChars > 0 ? info.maxChars : LIMITS.maxToolOutputChars
-  const budget = max - 400 // cabeçalho + dica
+  const budget = max - 400 - (info.status?.length ?? 0) // cabeçalho (com a situação) + dica
   const lines: string[] = []
   let used = 0
   for (const m of list.slice(0, limit)) {
@@ -133,7 +141,7 @@ export function formatModelList(
     lines.push(line)
     used += line.length + 1
   }
-  const header = `[${fmtNum(list.length)} modelos de ${fmtNum(models.length)} no provedor ${info.providerName}; mostrando ${fmtNum(lines.length)}]`
+  const header = `[${fmtNum(list.length)} modelos de ${fmtNum(models.length)} no provedor ${info.providerName}; mostrando ${fmtNum(lines.length)}${statusTag(info.status)}]`
   const out = [header, ...lines]
   if (lines.length < list.length) {
     out.push(
@@ -150,6 +158,12 @@ export interface ModelSource {
   /** Provedor da sessão chamadora (marca "(atual)" e vem primeiro). */
   isSession?: boolean
   list: () => Promise<ModelInfo[]>
+  /**
+   * A situação do provedor numa linha curta (cota da assinatura, última falha por crédito/limite
+   * ainda valendo, saldo/uso do OpenRouter — `providerStatusLine.ts`); null = nada a dizer. Nunca
+   * lança; o `list_models` espera no máximo `statusWait.ms`.
+   */
+  status?: () => Promise<string | null>
 }
 
 /** Resultado de um provedor: modelos ou o erro do /models. */
@@ -159,6 +173,8 @@ export interface ProviderModels {
   isSession?: boolean
   models?: ModelInfo[]
   error?: string
+  /** Situação do provedor (linha curta); ausente = nada a dizer. */
+  status?: string | null
 }
 
 export interface ProviderRef {
@@ -204,7 +220,8 @@ export function formatMultiProviderModels(
   const rows = ordered.map((g) => ({ g, list: g.models ? filterSortModels(g.models, opts) : [] }))
   const tag = (g: ProviderModels): string => (g.isSession ? `${g.name} (desta sessão)` : g.name)
   // orçamento: tira cabeçalho, títulos e erros; divide o resto entre os que têm resultados
-  const fixed = 600 + ordered.reduce((n, g) => n + g.name.length * 2 + 80, 0)
+  const fixed =
+    600 + ordered.reduce((n, g) => n + g.name.length * 2 + 80 + (g.status?.length ?? 0), 0)
   let budget = Math.max(400, max - fixed)
   let pending = rows.filter((r) => r.list.length).length
   const sections: string[] = []
@@ -213,13 +230,17 @@ export function formatMultiProviderModels(
   for (const { g, list } of rows) {
     if (g.error !== undefined) {
       counts.push(`${tag(g)}: falhou`)
-      sections.push(`[${g.name}] erro ao listar (GET /models): ${oneLine(g.error)}`)
+      sections.push(
+        `[${g.name}] erro ao listar (GET /models): ${oneLine(g.error)}${statusTag(g.status)}`
+      )
       continue
     }
     const total = g.models?.length ?? 0
     if (!list.length) {
       counts.push(`${tag(g)}: 0 de ${fmtNum(total)}`)
-      sections.push(`[${g.name}] nenhum modelo casa com os filtros (de ${fmtNum(total)})`)
+      sections.push(
+        `[${g.name}] nenhum modelo casa com os filtros (de ${fmtNum(total)})${statusTag(g.status)}`
+      )
       continue
     }
     const share = Math.floor(budget / Math.max(1, pending))
@@ -240,7 +261,7 @@ export function formatMultiProviderModels(
     hidden += more
     sections.push(
       [
-        `[${g.name}]${g.isSession ? ' (provedor desta sessão)' : ''}`,
+        `[${g.name}]${g.isSession ? ' (provedor desta sessão)' : ''}${statusTag(g.status)}`,
         ...lines,
         ...(more > 0 ? [`[… mais ${fmtNum(more)} em ${g.name}]`] : [])
       ].join('\n')
@@ -278,6 +299,22 @@ function parseOptions(args: Record<string, unknown>): ModelListOptions {
 const listFailText = (name: string, e: unknown): string =>
   `Erro: não foi possível listar os modelos do provedor ${name} (GET /models): ${(e as Error).message}. O endpoint pode não suportar /models; use o id do modelo diretamente se o conhecer.`
 
+/**
+ * Teto da espera pela situação de um provedor (o `list_models` nunca trava por causa dela): a linha
+ * de cada provedor já limita as próprias leituras a ~5 s; este é o cinto de segurança em cima.
+ * Objeto mutável só para os testes encurtarem.
+ */
+export const statusWait = { ms: 6_000 }
+
+const settleStatus = async (p: ModelSource): Promise<string | null> => {
+  if (!p.status) return null
+  try {
+    return (await withTimeout(p.status(), statusWait.ms)) ?? null
+  } catch {
+    return null
+  }
+}
+
 export async function listModelsTool(
   args: Record<string, unknown>,
   ctx: ToolContext
@@ -305,20 +342,28 @@ export async function listModelsTool(
       )
     sources = [m]
   }
-  const results = await Promise.allSettled(sources.map((p) => p.list()))
+  // a lista de cada provedor e a situação dele (cota, falha ainda valendo, saldo) em paralelo
+  const [results, statuses] = await Promise.all([
+    Promise.allSettled(sources.map((p) => p.list())),
+    Promise.all(sources.map(settleStatus))
+  ])
   if (ctx.signal.aborted) throw abortError()
   // um só provedor: formato simples (como antes)
   if (sources.length === 1) {
     const one = sources[0]
     const r = results[0]
-    if (r.status === 'rejected') return fail(listFailText(one.name, r.reason))
+    if (r.status === 'rejected')
+      return fail(listFailText(one.name, r.reason) + statusNote(statuses[0]))
     if (r.value.length === 0)
-      return ok(`O provedor ${one.name} não informou nenhum modelo em /models.`)
+      return ok(
+        `O provedor ${one.name} não informou nenhum modelo em /models.${statusNote(statuses[0])}`
+      )
     return ok(
       formatModelList(r.value, opts, {
         providerName: one.name,
         current: one.isSession ? src?.current : undefined,
-        maxChars: maxOutputOf(ctx)
+        maxChars: maxOutputOf(ctx),
+        status: statuses[0]
       })
     )
   }
@@ -327,7 +372,7 @@ export async function listModelsTool(
       `Erro: não foi possível listar os modelos de nenhum provedor (GET /models): ${sources
         .map(
           (p, i) =>
-            `${p.name}: ${oneLine(((results[i] as PromiseRejectedResult).reason as Error)?.message ?? '?', 160)}`
+            `${p.name}: ${oneLine(((results[i] as PromiseRejectedResult).reason as Error)?.message ?? '?', 160)}${statusTag(statuses[i])}`
         )
         .join(' · ')}`
     )
@@ -335,12 +380,13 @@ export async function listModelsTool(
   const groups: ProviderModels[] = sources.map((p, i) => {
     const r = results[i]
     return r.status === 'fulfilled'
-      ? { id: p.id, name: p.name, isSession: p.isSession, models: r.value }
+      ? { id: p.id, name: p.name, isSession: p.isSession, models: r.value, status: statuses[i] }
       : {
           id: p.id,
           name: p.name,
           isSession: p.isSession,
-          error: (r.reason as Error)?.message ?? String(r.reason)
+          error: (r.reason as Error)?.message ?? String(r.reason),
+          status: statuses[i]
         }
   })
   return ok(
@@ -470,6 +516,25 @@ export function delegateFailureText(model: string, error: string): string {
       ? 'Modelos grátis falham com frequência: tente outro modelo grátis ou um pago (delegate_task com "model"; veja list_models).'
       : 'Tente outro modelo (delegate_task com "model"; veja list_models) ou repita a tarefa.')
   )
+}
+
+/** O que identifica uma falha classificada (protocolo 1.23.0): `failure` + o par da chamada. */
+export type FailureInfo = Pick<MessageMeta, 'failure' | 'model' | 'modelName' | 'providerName'>
+
+/**
+ * Resultado de delegate_task / callback / message_subagent de um subagente que terminou com erro.
+ * Falha classificada (sem crédito, limite de uso — 1.23.0, §4.3.8): SÓ a frase do aviso, sem o
+ * HTTP cru ("Erro: Sem crédito no provedor …") — o agente pai sabe qual provedor evitar e até
+ * quando. Outro erro: `delegateFailureText`, como antes.
+ */
+export function delegateErrorText(
+  model: string,
+  error: string,
+  failure?: FailureInfo | null,
+  timeZone?: string
+): string {
+  const phrase = failurePhrase(failure, timeZone)
+  return phrase ? `Erro: ${phrase}` : delegateFailureText(model, error)
 }
 
 /** Resultado de delegate_task quando o subagente termina sem texto (comum em modelos instáveis). */

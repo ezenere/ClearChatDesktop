@@ -1,10 +1,29 @@
-import { ChevronRight, FolderOpen, Plus, RotateCcw, Server, Trash2 } from 'lucide-react'
+import {
+  ChevronRight,
+  CircleAlert,
+  CircleUser,
+  FolderOpen,
+  Plus,
+  RotateCcw,
+  Server,
+  SquareTerminal,
+  Trash2
+} from 'lucide-react'
 import { useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { DEFAULT_BASE_URL, DEFAULT_SYSTEM_PROMPT } from '@shared/defaults'
 import { defaultModelRef } from '@shared/models'
-import { inferProviderKind, PROVIDER_KIND_LABEL, providerKind } from '@shared/providerKinds'
+import {
+  inferProviderKind,
+  isDeviceLoginKind,
+  isEngineKind,
+  PROVIDER_KIND_LABEL,
+  providerKind,
+  type EngineKind
+} from '@shared/providerKinds'
 import type { Provider } from '@shared/types'
+import type { ChatgptLoginStatus } from '@shared/chatgpt'
+import { duplicateEngines, providerSaveBlock, splitProviders } from '@shared/providerRules'
 import { api, errorMessage } from '../lib/api'
 import { shortPath } from '../lib/format'
 import { useStore, type SettingsTab, type SettingsTarget } from '../store'
@@ -12,7 +31,13 @@ import { PresetsPages } from './presets/PresetsSettings'
 import { PresetIcon } from './presets/PresetIcon'
 import { ModelFieldInfo, SystemPromptInfo } from './apiDocs'
 import { ProviderFields, TestButton, TestResult } from './ProviderForm'
-import { draftToInput, useProviderTest, type ProviderDraft } from '../lib/provider'
+import {
+  draftToInput,
+  PROVIDER_KIND_NAME,
+  useNewProviderId,
+  useProviderTest,
+  type ProviderDraft
+} from '../lib/provider'
 import { AutoTextarea, Button, IconButton } from './ui/controls'
 import { Modal } from './ui/layers'
 import { ModelPicker } from './ui/ModelPicker'
@@ -35,6 +60,7 @@ import { buildPages, PageHeaderSlot, usePageNav } from './ui/pageNodes'
 import { SettingsGroup, SettingsRow } from './ui/settingsRows'
 import { SettingsPages } from './SettingsPages'
 import { AppearanceSettings } from './AppearanceSettings'
+import { ProviderUsageLine } from './chat/QuotaChip'
 
 function toDraft(p?: Provider): ProviderDraft {
   return p
@@ -65,11 +91,22 @@ function ProviderEditor({
   const [draft, setDraft] = useState(() => toDraft(provider))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [chatgpt, setChatgpt] = useState<ChatgptLoginStatus | null>(null)
   const { testing, result, test, reset } = useProviderTest()
   const refreshProviders = useStore((s) => s.refreshProviders)
   const loadModels = useStore((s) => s.loadModels)
+  // provedor novo: o id nasce aqui (o login do ChatGPT é feito nele antes de salvar; fechar sem
+  // salvar descarta o login)
+  const fresh = useNewProviderId()
+  const id = provider?.id ?? fresh.id
+  const block = providerSaveBlock({
+    kind: draft.kind,
+    isNew: !provider,
+    chatgptLoggedIn: !!chatgpt?.loggedIn
+  })
 
   const save = async (): Promise<void> => {
+    if (block) return setError(block)
     const input = draftToInput(draft)
     if (typeof input === 'string') return setError(input)
     setSaving(true)
@@ -77,7 +114,10 @@ function ProviderEditor({
       if (provider) {
         await api.providers.update(provider.id, input)
         void loadModels(provider.id, true)
-      } else await api.providers.create(input)
+      } else {
+        await api.providers.create({ ...input, id })
+        fresh.keep()
+      }
       await refreshProviders()
       onDone()
     } catch (err) {
@@ -88,10 +128,11 @@ function ProviderEditor({
   }
 
   return (
-    <div className="animate-fade-in">
+    <div className="animate-fade-in" data-testid="provider-editor" data-provider-id={id}>
       <ProviderFields
         draft={draft}
-        providerId={provider?.id}
+        providerId={id}
+        onChatgptStatus={setChatgpt}
         onChange={(d) => {
           setDraft(d)
           reset()
@@ -103,17 +144,53 @@ function ProviderEditor({
         {error && <TestResult result={{ ok: false, error }} />}
       </div>
       <div className="mt-5 flex items-center gap-2">
-        <TestButton testing={testing} onClick={() => void test(draft, provider?.id)} />
-        <div className="ml-auto flex gap-2">
+        <TestButton testing={testing} onClick={() => void test(draft, id)} />
+        <div className="ml-auto flex items-center gap-2">
+          {block && (
+            <span className="text-[12px] text-subtle" data-testid="provider-save-hint">
+              {block}
+            </span>
+          )}
           <Button variant="ghost" onClick={onDone}>
             Cancelar
           </Button>
-          <Button variant="primary" loading={saving} onClick={() => void save()}>
+          <Button
+            variant="primary"
+            loading={saving}
+            disabled={!!block}
+            title={block ?? undefined}
+            data-testid="provider-save"
+            onClick={() => void save()}
+          >
             {provider ? 'Salvar' : 'Adicionar'}
           </Button>
         </div>
       </div>
     </div>
+  )
+}
+
+const ENGINE_CLI: Record<EngineKind, string> = { 'claude-code': 'claude', antigravity: 'agy' }
+
+/** 2ª linha do ChatGPT na lista: a conta deste computador (o login nunca sincroniza). */
+function ChatgptRowDetail({ providerId }: { providerId: string }): React.JSX.Element {
+  const [st, setSt] = useState<ChatgptLoginStatus | null>(null)
+  useEffect(() => {
+    let alive = true
+    void api.chatgpt
+      .status(providerId)
+      .then((s) => alive && setSt(s))
+      .catch(() => undefined)
+    return () => {
+      alive = false
+    }
+  }, [providerId])
+  if (!st) return <>Neste computador</>
+  if (st.loggedIn) return <>Neste computador · {st.email ?? 'conectado'}</>
+  return (
+    <span className="text-warning">
+      {st.expired ? 'O login venceu — entre de novo' : 'Sem login neste computador'}
+    </span>
   )
 }
 
@@ -127,6 +204,7 @@ function ProviderRow({
   const [confirm, setConfirm] = useState(false)
   const run = useStore((s) => s.run)
   const refreshProviders = useStore((s) => s.refreshProviders)
+  const kind = providerKind(provider)
   // linha do card agrupado: a linha toda abre o provedor (botão "Editar …" que cobre a linha);
   // a lixeira aparece no hover e confirma no lugar (DESIGN §5 "Confirmação destrutiva")
   return (
@@ -135,7 +213,13 @@ function ProviderRow({
       onMouseLeave={() => setConfirm(false)}
     >
       <span className="icon-tile">
-        <Server className="stroke-[1.75] group-hover:text-fg" />
+        {kind === 'chatgpt' ? (
+          <CircleUser className="stroke-[1.75] group-hover:text-fg" />
+        ) : isEngineKind(kind) ? (
+          <SquareTerminal className="stroke-[1.75] group-hover:text-fg" />
+        ) : (
+          <Server className="stroke-[1.75] group-hover:text-fg" />
+        )}
       </span>
       <button
         type="button"
@@ -149,12 +233,30 @@ function ProviderRow({
             {PROVIDER_KIND_LABEL[providerKind(provider)]}
           </span>
         </span>
-        <span className="mt-0.5 block truncate font-mono text-[12px] leading-[18px] text-subtle">
-          {provider.baseUrl}
-          {provider.apiKey && (
-            <span className="ml-2 text-faint">•••• {provider.apiKey.slice(-4)}</span>
-          )}
-        </span>
+        {isDeviceLoginKind(kind) ? (
+          // assinatura: a URL é simbólica (motores) ou fixa (ChatGPT) — diz onde roda / a conta
+          <span
+            className="mt-0.5 block truncate text-[12px] leading-[18px] text-subtle"
+            data-testid="provider-row-detail"
+          >
+            {kind === 'chatgpt' ? (
+              <ChatgptRowDetail providerId={provider.id} />
+            ) : (
+              <>
+                Neste computador · CLI <span className="font-mono">{ENGINE_CLI[kind]}</span>
+              </>
+            )}
+          </span>
+        ) : (
+          <span className="mt-0.5 block truncate font-mono text-[12px] leading-[18px] text-subtle">
+            {provider.baseUrl}
+            {provider.apiKey && (
+              <span className="ml-2 text-faint">•••• {provider.apiKey.slice(-4)}</span>
+            )}
+          </span>
+        )}
+        {/* uso da assinatura (Claude Code / Antigravity / ChatGPT): anéis + texto curto */}
+        <ProviderUsageLine provider={provider} />
       </button>
       <div className="relative z-10 flex items-center gap-1.5">
         {confirm ? (
@@ -381,17 +483,46 @@ function DefaultsPages(): React.JSX.Element {
   return <SettingsPages root={root} />
 }
 
-/** Provedores: a lista; cada provedor (e o novo) abre numa subpágina com o formulário. */
+/**
+ * Provedores: a lista em dois grupos — as assinaturas deste computador (Claude Code e Antigravity,
+ * um de cada, e as contas ChatGPT) e os provedores de API; cada provedor (e o novo) abre numa
+ * subpágina com o formulário.
+ */
 function ProvidersList(): React.JSX.Element {
   const providers = useStore((s) => s.providers)
   const { open } = usePageNav()
-  return (
-    <div className="group-card">
-      {providers.map((p) => (
-        <ProviderRow key={p.id} provider={p} onEdit={() => open(p.id)} />
-      ))}
-      {!providers.length && (
+  const { subscriptions, apis } = splitProviders(providers)
+  const dups = duplicateEngines(providers)
+  const row = (p: Provider): React.JSX.Element => (
+    <ProviderRow key={p.id} provider={p} onEdit={() => open(p.id)} />
+  )
+  if (!providers.length)
+    return (
+      <div className="group-card">
         <div className="settings-row text-[13px] text-subtle">Nenhum provedor ainda.</div>
+      </div>
+    )
+  return (
+    <div className="space-y-6">
+      {subscriptions.length > 0 && (
+        <SettingsGroup title="Assinaturas" testId="providers-subscriptions">
+          {subscriptions.map(row)}
+        </SettingsGroup>
+      )}
+      {dups.length > 0 && (
+        // vindo do sync de outro computador (ou de antes da regra): nada é apagado — só avisa
+        <div className="alert alert-warning -mt-3" data-testid="providers-duplicate-engines">
+          <CircleAlert />
+          <span>
+            {dups.map((k) => `Há mais de um ${PROVIDER_KIND_NAME[k]}`).join('; ')}; os chats usam o
+            escolhido em cada um.
+          </span>
+        </div>
+      )}
+      {apis.length > 0 && (
+        <SettingsGroup title="APIs" testId="providers-apis">
+          {apis.map(row)}
+        </SettingsGroup>
       )}
     </div>
   )
@@ -422,6 +553,8 @@ function ProvidersPages(): React.JSX.Element {
         <>
           Endpoints compatíveis com a API da OpenAI (chat/completions), OpenRouter ou a API nativa
           da Anthropic — e provedores só de voz (ElevenLabs), usados em Configurações → Áudio.
+          Assinaturas: Claude Code e Antigravity usam o CLI deste computador (um de cada); o ChatGPT
+          entra com a sua conta (uma por provedor, quantas quiser).
         </>
       ),
       links: 'none',

@@ -173,8 +173,8 @@ export function defaultToolsPrompt(
       `- Subagentes irmãos (mesmo agente pai; veja check_subagents) podem se coordenar direto com message_subagent: no máximo ${LIMITS.siblingMaxPerWindow} mensagens por minuto por par, sem wait_for_reply; broadcast=true pergunta a todos os irmãos ativos — ao receber um broadcast, responda (direto, nunca com outro broadcast) só se for com você. Prefira terminar a sua tarefa; no resto, quem coordena é o agente pai.`,
     has('read_history') &&
       '- Depois de uma compactação, use read_history para recuperar detalhes do histórico original que não estejam no resumo.',
-    has('process_start') &&
-      '- Processos que precisam continuar rodando (dev server, emulador, watcher, logcat): process_start (com wait_for para esperar ficar pronto), process_logs (pattern/since_line) e process_stop — nunca `&`/nohup no shell.',
+    has('shell') &&
+      '- Comandos longos ou que ficam rodando (dev server, emulador, watcher, logcat): shell com background=true ou wait_for (regex de "pronto"); passando de timeout_ms (padrão 10 min) o comando segue em segundo plano. O aviso de término chega sozinho como mensagem; acompanhe com shell_logs (pattern/since_line) e encerre com shell_stop (também se travar) — nunca `&`/nohup.',
     has('send_to_chat') &&
       '- send_to_chat entrega uma mensagem a outro chat como se fosse o usuário (ids via list_chats). Mensagens vindas de outros chats começam com [Mensagem do chat "…" (id …)].',
     has('present_file') &&

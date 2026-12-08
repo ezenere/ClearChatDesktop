@@ -25,6 +25,11 @@ export interface SafetyCtx {
   root?: string
   /** Pastas de dados do app (userData) — protegidas além de ~/.config/ClearChat. */
   appData?: string[]
+  /**
+   * Pastas DENTRO dos dados do app que não são protegidas: a cópia isolada de um subagente
+   * (worktree, 1.25.0 — `<userData>/worktrees/<id>`), que é a raiz da sessão dele.
+   */
+  appDataExempt?: string[]
 }
 
 // ---------------- caminhos ----------------
@@ -163,10 +168,11 @@ export const PROTECTED_PATHS: ProtectedRule[] = [
     pattern: '~/.config/ClearChat/** (dados do app, userData)',
     label: 'dados do próprio ClearChat',
     test: (p, ctx) =>
-      inHome(p, ctx, '.config/ClearChat') ||
-      inHome(p, ctx, '.config/clearchat') ||
-      inHome(p, ctx, 'Library/Application Support/ClearChat') ||
-      (ctx.appData ?? []).some((d) => d && under(p, collapse(d)))
+      !(ctx.appDataExempt ?? []).some((d) => d && under(p, collapse(d))) &&
+      (inHome(p, ctx, '.config/ClearChat') ||
+        inHome(p, ctx, '.config/clearchat') ||
+        inHome(p, ctx, 'Library/Application Support/ClearChat') ||
+        (ctx.appData ?? []).some((d) => d && under(p, collapse(d))))
   },
   {
     id: 'credentials',

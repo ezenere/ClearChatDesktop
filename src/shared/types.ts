@@ -106,10 +106,14 @@ export type ToolName =
   | 'wait_subagents'
   | 'cancel_subagent'
   | 'message_subagent'
-  | 'process_start'
-  | 'process_logs'
-  | 'process_list'
-  | 'process_stop'
+  // mudanças de um subagente isolado num worktree (protocolo 1.25.0, só no computador): vem junto
+  // com o `delegate_task` (como check_subagents) e NÃO é escolhível em `enabledTools`
+  | 'subagent_changes'
+  // comandos do `shell` em segundo plano (protocolo 1.24.0; antes process_logs/process_list/
+  // process_stop — aliases em TOOL_ALIASES; `process_start` virou o `shell` com `background`)
+  | 'shell_logs'
+  | 'shell_list'
+  | 'shell_stop'
   | 'ask_user'
   // data e hora do aparelho que roda o turno (protocolo 1.11.0; portátil, sem aprovação)
   | 'datetime'
@@ -136,14 +140,15 @@ export type ToolName =
   | 'tool_search'
 
 /**
- * Tools cujo padrão global é PERGUNTAR (modo `lists`; ver approvalPolicy.ts) — os itens Comandos,
- * Processos, Páginas e Busca web. `process_stop` NÃO está aqui: o agente só enxerga/para processos
- * do próprio chat (registro por chat em tools/processes.ts), então nunca pede confirmação.
+ * Tools cujo padrão global é PERGUNTAR (modo `lists`; ver approvalPolicy.ts) — os itens Comandos e
+ * Processos (`shell`; com `background`/`wait_for` vale o item Processos), Páginas e Busca web.
+ * `shell_stop` NÃO está aqui: o agente só enxerga/para comandos do próprio chat (registro por chat
+ * em tools/processes.ts), então nunca pede confirmação.
  */
-export const CONFIRM_TOOLS: ToolName[] = ['shell', 'process_start', 'web_search', 'browse_url']
+export const CONFIRM_TOOLS: ToolName[] = ['shell', 'web_search', 'browse_url']
 /**
- * Item de aprovação (um por tool): shell · process_start · browse_url · web_search · write_file ·
- * edit_file · send_to_chat · delegate_task.
+ * Item de aprovação (um por tool; o `shell` tem dois): shell · shell com background/wait_for ·
+ * browse_url · web_search · write_file · edit_file · send_to_chat · delegate_task.
  */
 export type ApprovalItem =
   | 'commands'
@@ -190,9 +195,23 @@ export interface ApprovalSettings {
  */
 export const STORED_TOOL_RENAMES: Record<string, ToolName> = { bash: 'shell' }
 
+/**
+ * Tools de processos → tools do shell (protocolo 1.24.0, §4.3.6 "Shell em segundo plano"): as
+ * listas gravadas e as unidades `enabledTools.<t>` de `overrides` passam aos nomes novos
+ * (`process_start` sai; ligada, liga o `shell`); o histórico NÃO é regravado — as chamadas antigas
+ * são convertidas só na cópia enviada ao modelo (@shared/shellJobs → `legacyShellCall`).
+ */
+export const SHELL_JOB_TOOL_RENAMES: Record<string, ToolName> = {
+  process_start: 'shell',
+  process_logs: 'shell_logs',
+  process_list: 'shell_list',
+  process_stop: 'shell_stop'
+}
+
 /** Nomes antigos de tools → atuais (alias de leitura: configs/históricos antigos, modelos). */
 export const TOOL_ALIASES: Record<string, ToolName> = {
   ...STORED_TOOL_RENAMES,
+  ...SHELL_JOB_TOOL_RENAMES,
   search_tool: 'tool_search'
 }
 
@@ -247,7 +266,7 @@ export interface ChatConfig {
   cwd: string
   /** Tools de arquivo rejeitam caminhos fora do diretório raiz (após realpath). Padrão true. */
   confineToRoot: boolean
-  /** Roda o shell (tool `shell` e process_start) via bubblewrap (raiz gravável, resto do FS somente leitura). Padrão false. */
+  /** Roda o shell (tool `shell`, em primeiro ou segundo plano) via bubblewrap (raiz gravável, resto do FS somente leitura). Padrão false. */
   sandboxBash: boolean
   /**
    * Protocolo 1.20.0: junto de cada anexo vai o caminho de uma cópia para as tools (pasta temporária
@@ -711,6 +730,20 @@ export interface Usage {
   cost?: number
 }
 
+/**
+ * Falha do provedor classificada (protocolo 1.23.0, §4.3.8): `credit` = a conta do provedor está sem
+ * crédito/saldo (HTTP 402, "credit balance is too low", `insufficient_quota`…); `limit` = o limite
+ * de uso de uma assinatura acabou (motores de assinatura, assinatura ChatGPT). Rate limit comum
+ * (429 por minuto) não é nenhum dos dois. Classificação: @shared/providerFailure.
+ */
+export interface ProviderFailure {
+  kind: 'credit' | 'limit'
+  /** ms desde a época: quando o limite volta (se o provedor informa). */
+  resetsAt?: number
+  /** Rótulo curto da janela do limite ('5 h', 'semana'…), se conhecido. */
+  window?: string
+}
+
 export interface MessageMeta {
   /** Criado pelo app (não pelo usuário nem pelo modelo) — UI mostra (i) com o texto exato. */
   synthetic?: boolean
@@ -751,6 +784,11 @@ export interface MessageMeta {
      * o agente) ou aviso de cancelamento (não acorda) — role user, synthetic, `meta.schedule`.
      */
     | 'schedule'
+    /**
+     * Comando do `shell` em segundo plano terminou (protocolo 1.24.0, §4.3.8; @shared/shellJobs):
+     * role user, synthetic, `meta.shellJob` — vai ao modelo e acorda a sessão que o iniciou.
+     */
+    | 'shell-done'
   /** Resposta do assistente cortada pelo usuário. */
   interrupted?: boolean
   /**
@@ -782,6 +820,13 @@ export interface MessageMeta {
    */
   reasoningMs?: number
   error?: string
+  /**
+   * Protocolo 1.23.0 (§4.3.8 "Falha do provedor"): na mensagem de erro do turno (`kind: 'error'`),
+   * a falha classificada — sem crédito na conta do provedor ou limite de uso da assinatura —, junto
+   * com `model`/`modelName`/`providerName` da chamada que falhou. A request seguinte leva o aviso
+   * derivado (@shared/modelNotices); a tela mostra a frase curta no lugar do texto cru.
+   */
+  failure?: ProviderFailure
   /** Em mensagens tool de delegate_task. */
   subSessionId?: string
   toolStatus?: 'ok' | 'error' | 'denied' | 'cancelled'
@@ -853,6 +898,8 @@ export interface MessageMeta {
   voiceCall?: VoiceCallMark
   /** kind 'schedule': disparo ou aviso de cancelamento de agendamentos (@shared/schedule). */
   schedule?: import('./schedule').ScheduleMessageMeta
+  /** kind 'shell-done' (protocolo 1.24.0): o comando em segundo plano que terminou. */
+  shellJob?: import('./shellJobs').ShellJobMeta
   /**
    * Mensagem do usuário (desde 1.13.0, SYNC §4.3.8): o arquivo selecionado ao enviar (aberto na
    * pré-visualização ou "Mencionar no chat"). `path` relativo à raiz do chat no host (dentro dela)
@@ -1102,7 +1149,7 @@ export interface DirEntry {
   mtime: number
 }
 
-/** Processo em segundo plano iniciado por process_start (escopo: chat). */
+/** Comando do `shell` em segundo plano (background, wait_for ou passou do timeout_ms; escopo: chat). */
 export interface ProcessInfo {
   /** Id curto no chat ("p1", "p2"…). */
   id: string
@@ -1196,7 +1243,7 @@ export type AgentEvent =
       text?: string
     }
   | { type: 'error'; sessionId: string; error: string }
-  /** Processos em segundo plano (process_start) do chat mudaram (início, saída, parada). */
+  /** Comandos do `shell` em segundo plano do chat mudaram (início, saída, parada). */
   | { type: 'processes-updated'; chatId: string; processes: ProcessInfo[] }
   /** Agendamentos do chat mudaram (criado, disparou, parado, cancelado) — ativos + encerrados recentes. */
   | {

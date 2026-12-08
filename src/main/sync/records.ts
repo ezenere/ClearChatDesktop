@@ -13,6 +13,11 @@ import type { SyncScope } from '@shared/sync'
 import { toBranchSel, type BranchSel } from '@shared/branches'
 import { indexMessage } from '../searchIndex'
 import { ROOT_PARENT } from '../migrateBranches'
+import {
+  nativeRefsOfChat,
+  nativeRefsOfSessions,
+  releaseNativeSessions
+} from '../engines/nativeSessions'
 
 export type RecordType =
   | 'provider'
@@ -1125,7 +1130,10 @@ export function deleteLocal(conn: Database.Database, type: string, id: string): 
       break
     case 'chat': {
       const had = conn.prepare('SELECT 1 FROM chats WHERE id = ?').get(id)
+      // as sessões nativas dos motores (JSONL do Claude Code…) saem junto: ids lidos antes do cascade
+      const native = had ? nativeRefsOfChat(conn, id) : []
       conn.prepare('DELETE FROM chats WHERE id = ?').run(id)
+      releaseNativeSessions(native)
       if (had) res.events.push({ type: 'chat-deleted', chatId: id })
       res.scopes.add('chats')
       break
@@ -1143,7 +1151,9 @@ export function deleteLocal(conn: Database.Database, type: string, id: string): 
         doomed.push(sid)
       }
       visit(id)
+      const native = nativeRefsOfSessions(conn, [id]) // antes do cascade (JSONL do Claude Code…)
       conn.prepare('DELETE FROM sessions WHERE id = ?').run(id)
+      releaseNativeSessions(native)
       for (const sid of doomed)
         res.events.push({ type: 'session-deleted', sessionId: sid, chatId: s.chatId })
       break

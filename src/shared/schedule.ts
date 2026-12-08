@@ -139,6 +139,7 @@ export const UNSCHEDULABLE_TOOLS: readonly string[] = [
   'wait_subagents',
   'cancel_subagent',
   'message_subagent',
+  'subagent_changes',
   'send_to_chat',
   'present_file',
   'end_call',

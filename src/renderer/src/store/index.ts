@@ -258,7 +258,7 @@ interface State {
   chatConfig: { chatId: string; path: string[] } | null
   /** Anexos ainda não enviados, por sessão (composer). */
   pendingAttachments: Record<string, PendingAttachment[]>
-  /** Processos em segundo plano (process_start) por chat (evento `processes-updated`). */
+  /** Comandos do shell em segundo plano por chat (evento `processes-updated`). */
   processes: Record<string, ProcessInfo[]>
   /** Agendamentos (tool schedule) por chat: ativos + encerrados recentes (`schedules-updated`). */
   schedules: Record<string, ScheduleInfo[]>

@@ -52,6 +52,7 @@ import {
 } from '../../lib/modelPicker'
 import { useStore } from '../../store'
 import { ProviderQuota } from '../chat/QuotaChip'
+import { requestQuota } from '../../lib/useEngineQuota'
 import { Popover } from './layers'
 import { Button, IconButton, Spinner } from './controls'
 import { Tip } from './Tooltip'
@@ -179,6 +180,12 @@ export function ModelPicker({
   useEffect(() => {
     if (selected?.providerId && provider) void loadModels(selected.providerId)
   }, [selected?.providerId, provider, loadModels])
+
+  // lista aberta: a cota de cada provedor de assinatura (os anéis no cabeçalho do grupo), mesmo os
+  // que estão fora da área visível — o main segura em uma leitura por motor/login a cada 2 min
+  useEffect(() => {
+    if (open && !source) for (const p of chatProviders) requestQuota(p)
+  }, [open, source, chatProviders])
 
   const collapsed = useMemo(() => {
     const c = new Set(stored)
@@ -358,7 +365,7 @@ export function ModelPicker({
                   : r.total
                 : ''}
             </span>
-            {/* assinatura (Claude Code / Antigravity) funcionando: os anéis da cota, para referência */}
+            {/* assinatura (Claude Code / Antigravity / ChatGPT) com leitura: os anéis da cota */}
             {!source && <ProviderQuota providerId={r.providerId} />}
             <span className="ml-auto flex shrink-0 items-center">
               {r.status === 'loading' || r.status === 'idle' ? (

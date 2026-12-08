@@ -385,10 +385,21 @@ test('check_subagents: subagente vê os irmãos; o pai lista as mensagens (messa
   const onlyC = await callTool(sid, 'check_subagents', { messages: true, id: c })
   assert.match(onlyC, /\[1 mensagem entre os seus subagentes\]/)
   assert.ok(onlyC.includes('de gama para beta'))
-  // sem messages: lista normal (sem seção de irmãos na principal)
+  // sem messages: só os ativos por padrão (os três estão parados) — all=true lista todos (sem seção
+  // de irmãos na principal)
   const normal = await callTool(sid, 'check_subagents', {})
-  assert.match(normal, /\[3 subagentes;/)
-  assert.ok(!normal.includes('Irmãos'))
+  assert.match(normal, /^\[nenhum subagente ativo — 3 no total; all=true lista todos\]/)
+  const all = await callTool(sid, 'check_subagents', { all: true })
+  assert.match(all, /\[3 subagentes;/)
+  assert.ok(!all.includes('Irmãos'))
+  // um ativo aparece sozinho, com as últimas ações
+  mods!.runner.send(b, 'HOLD 1500')
+  await waitFor(() => mods!.runner.isRunning(b), 5000, 'B rodando')
+  const active = await callTool(sid, 'check_subagents', {})
+  assert.match(active, /^\[1 subagente ativo de 3 — all=true lista todos\]/)
+  assert.ok(active.includes(`${b} · "Beta"`) && !active.includes(`${a} · "Alfa"`))
+  assert.match(active, /últimas ações: .*message_subagent/)
+  await waitFor(() => !mods!.runner.isRunning(b), 5000, 'B parou')
 })
 
 // ---------------- broadcast ----------------

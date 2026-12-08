@@ -1,8 +1,14 @@
 // shell (tool `shell`, antes `bash`): roda o comando no shell do usuário (zsh ou bash — ver
 // shellEnv.ts: `-c` com o ambiente do shell de login/interativo resolvido uma vez) num process
-// group próprio (kill do grupo em abort/timeout). Helpers exportados são reusados por processes.ts.
+// group próprio, com o stdin fechado (/dev/null, sem terminal: comando interativo falha em vez de
+// esperar). Helpers exportados são reusados por processes.ts.
+// - Primeiro plano (padrão): espera até `timeout_ms` (padrão 10 min, sem teto); passando disso o
+//   comando NÃO é encerrado: vira um comando em segundo plano com id (processes.ts →
+//   adoptShellJob) e o resultado traz a saída até ali + o aviso. Parar (abort) encerra o grupo.
+// - `background: true` / `wait_for`: começa já em segundo plano (processes.ts → startShellJob).
 // - Começa no diretório do shell da sessão (ctx.shell.dir; 1ª chamada = diretório raiz) e, ao sair,
-//   um trap EXIT escreve o `pwd` final no fd 3 — o diretório persiste entre chamadas.
+//   um trap EXIT escreve o `pwd` final no fd 3 — o diretório persiste entre chamadas. Um comando
+//   que vai para o segundo plano não muda o diretório da sessão.
 // - Confinação: se o shell terminar fora do raiz, a próxima chamada volta ao raiz (e o resultado avisa).
 // - Sandbox opcional (bubblewrap): raiz gravável, resto do FS somente leitura, /tmp privado, rede ok.
 import { spawn, spawnSync } from 'child_process'
@@ -11,6 +17,8 @@ import { LIMITS } from '@shared/limits'
 import { withFileReader, type FileReader } from '@shared/tools'
 import { shellLaunch } from './shellEnv'
 export { shellLabel } from './shellEnv'
+import { fmtJobDuration } from '@shared/shellJobs'
+import { adoptShellJob, startShellJob } from './processes'
 import {
   abortError,
   fail,
@@ -18,15 +26,19 @@ import {
   isInside,
   maxOutputOf,
   ok,
+  optBool,
   optNumber,
+  optString,
   requireString,
   truncateHeadTail,
   type ToolContext,
   type ToolResult
 } from './util'
 
-const DEFAULT_TIMEOUT = 120_000
-const MAX_TIMEOUT = 30 * 60_000
+/** Espera padrão do primeiro plano (`timeout_ms`): 10 min — depois segue em segundo plano. */
+export const SHELL_DEFAULT_TIMEOUT_MS = 600_000
+/** Teto do timer do Node (2^31-1 ms ≈ 24,8 dias; acima disso dispararia na hora). Sem outro teto. */
+const MAX_TIMER_MS = 2_147_483_647
 const HEAD_KEEP = 200_000 // início da saída sempre preservado
 const TAIL_KEEP = 2_000_000 // fim da saída (o meio além disso é descartado e contado)
 
@@ -133,12 +145,19 @@ export function shellArgv(
     : [shellPath, [flag, script]]
 }
 
+/** Aviso do resultado quando o primeiro plano passa do `timeout_ms` e o comando segue em segundo plano. */
+export const backgroundNotice = (id: string, timeoutMs: number): string =>
+  `[passou de ${fmtJobDuration(timeoutMs)}: continua em segundo plano como ${id} — shell_logs id=${id} para acompanhar, shell_stop id=${id} para encerrar; você será avisado quando terminar]`
+
 export function shell(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const command = requireString(args, 'command')
   const timeoutMs = Math.min(
-    MAX_TIMEOUT,
-    Math.max(1000, Math.floor(optNumber(args, 'timeout_ms') ?? DEFAULT_TIMEOUT))
+    MAX_TIMER_MS,
+    Math.max(1000, Math.floor(optNumber(args, 'timeout_ms') ?? SHELL_DEFAULT_TIMEOUT_MS))
   )
+  // já em segundo plano: background=true ou esperar uma linha (wait_for)
+  if (optBool(args, 'background') || optString(args, 'wait_for'))
+    return startShellJob(args, ctx, timeoutMs)
   const root = ctx.cwd
   if (!existsSync(root)) return Promise.resolve(fail(`Erro: o diretório raiz não existe: ${root}`))
   if (ctx.signal.aborted) return Promise.reject(abortError())
@@ -154,8 +173,9 @@ export function shell(args: Record<string, unknown>, ctx: ToolContext): Promise<
   const max = maxOutputOf(ctx)
   const sandbox = !!ctx.sandbox && bwrapAvailable()
 
+  const name = optString(args, 'name')
   return shellLaunch({ CLEAR_START_DIR: start, CLEAR_ROOT_DIR: root }).then((launch) =>
-    runShell(launch, command, start, root, timeoutMs, notes, max, sandbox, ctx)
+    runShell(launch, command, start, root, timeoutMs, notes, max, sandbox, ctx, name)
   )
 }
 
@@ -168,7 +188,8 @@ function runShell(
   notes: string[],
   max: number,
   sandbox: boolean,
-  ctx: ToolContext
+  ctx: ToolContext,
+  name?: string
 ): Promise<ToolResult> {
   if (ctx.signal.aborted) return Promise.reject(abortError())
   return new Promise<ToolResult>((resolvePromise, reject) => {
@@ -183,6 +204,7 @@ function runShell(
       rootReal,
       sandboxBinds(ctx.roBinds)
     )
+    const startedAt = Date.now()
     const child = spawn(cmd, argv as string[], {
       cwd: start,
       env,
@@ -230,10 +252,44 @@ function runShell(
       killGroup(child.pid, 'SIGTERM')
       killTimer = setTimeout(() => killGroup(child.pid, 'SIGKILL'), 2000)
     }
-    const timer = setTimeout(() => {
-      timedOut = true
-      terminate()
-    }, timeoutMs)
+    // passou do timeout_ms: o comando segue em segundo plano com id (sem chat para registrá-lo —
+    // ex.: testes —, é encerrado como antes)
+    const toBackground = (): void => {
+      // já saiu (só os pipes seguem abertos por um filho): o fim chega pelo 'exit'
+      if (settled || child.exitCode !== null || child.signalCode !== null) return
+      if (!ctx.chatId) {
+        timedOut = true
+        terminate()
+        return
+      }
+      const output = dropped
+        ? `${head}\n[… ${fmtNum(dropped)} caracteres / ${fmtNum(droppedLines)} linhas descartados no meio …]\n${tail}`
+        : head + tail
+      // os ouvintes passam para o registro na MESMA volta do event loop (nada se perde)
+      child.stdout?.off('data', onData)
+      child.stderr?.off('data', onData)
+      const job = adoptShellJob(child, { command, cwd: start, startedAt, output, name }, ctx)
+      if (!job) {
+        child.stdout?.on('data', onData)
+        child.stderr?.on('data', onData)
+        return
+      }
+      settled = true
+      ctx.signal.removeEventListener('abort', onAbort)
+      const full = (head + tail).replace(/\s+$/, '')
+      const body = truncateHeadTail(
+        full,
+        Math.max(1000, max - 400),
+        LIMITS.bashHeadRatio,
+        bashHint(ctx.reader),
+        dropped ? { chars: dropped, lines: droppedLines } : undefined
+      )
+      const foot = `${backgroundNotice(job.id, timeoutMs)}${notes.length ? '\n' + notes.join('\n') : ''}`
+      const r = ok(`${body ? body + '\n' : '(sem saída até agora)\n'}${foot}`)
+      if (full) r.spill = { body: output.replace(/\s+$/, ''), foot: `\n${foot}`, tail: true }
+      resolvePromise(r)
+    }
+    const timer = setTimeout(toBackground, timeoutMs)
     const onAbort = (): void => {
       aborted = true
       terminate()

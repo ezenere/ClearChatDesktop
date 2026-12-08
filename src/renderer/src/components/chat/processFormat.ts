@@ -26,7 +26,7 @@ export type ProcessesChip =
   { kind: 'running'; count: number } | { kind: 'finished'; count: number; failed: number } | null
 
 /**
- * Chip do header a partir da lista do chat (a mesma do process_list): verde com os que rodam;
+ * Chip do header a partir da lista do chat (a mesma do shell_list): verde com os que rodam;
  * sem nenhum rodando mas com encerrados ainda listados → neutro (com aviso se algum falhou);
  * lista vazia → sem chip.
  */

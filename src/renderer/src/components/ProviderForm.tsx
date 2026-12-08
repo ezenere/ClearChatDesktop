@@ -6,12 +6,13 @@ import {
   AGY_PERSONAL_SETTING,
   isDeviceLoginKind,
   PROVIDER_KIND_LABEL,
-  PROVIDER_KINDS,
   type ProviderKind
 } from '@shared/providerKinds'
+import { providerFormKinds } from '@shared/providerRules'
 import { draftWithBaseUrl, draftWithKind, parseHeaders, type ProviderDraft } from '../lib/provider'
 import { cn } from '../lib/format'
 import { api } from '../lib/api'
+import { useStore } from '../store'
 import { Button, IconButton, Label, Switch } from './ui/controls'
 import { Select } from './ui/Select'
 import { ApiInfo, C } from './ui/Tooltip'
@@ -26,9 +27,6 @@ const KIND_DESCRIPTION: Record<ProviderKind, string> = {
   antigravity: 'Sua conta Google pelo Antigravity CLI instalado neste computador',
   chatgpt: 'Sua assinatura ChatGPT pelo login oficial “Sign in with ChatGPT” neste computador'
 }
-
-/** Tipos oferecidos no formulário. */
-const FORM_KINDS: ProviderKind[] = [...PROVIDER_KINDS]
 
 function EngineHelp({ kind }: { kind: ProviderKind }): React.JSX.Element | null {
   if (kind === 'chatgpt')
@@ -228,14 +226,27 @@ export function TestResult({
   )
 }
 
-/** ChatGPT: login deste computador ("Continue with ChatGPT" — o texto que a OpenAI exige). */
-function ChatgptLogin({ providerId }: { providerId?: string }): React.JSX.Element {
+const loginErrorText = (e: string): string =>
+  /cancelad/i.test(e) ? 'Login cancelado.' : `O login não foi concluído: ${e}`
+
+/**
+ * ChatGPT: login deste computador ("Continue with ChatGPT" — o texto que a OpenAI exige). Vale para
+ * o provedor salvo e para o novo (no id gerado pelo formulário — ver `useNewProviderId`).
+ */
+function ChatgptLogin({
+  providerId,
+  onStatus
+}: {
+  providerId: string
+  onStatus?: (s: ChatgptLoginStatus | null) => void
+}): React.JSX.Element {
   const [status, setStatus] = useState<ChatgptLoginStatus | null>(null)
   const [busy, setBusy] = useState<'login' | 'logout' | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [note, setNote] = useState<string | null>(null)
+  // o formulário precisa saber se entrou (o Adicionar do ChatGPT novo espera o login)
+  useEffect(() => onStatus?.(status), [status, onStatus])
   useEffect(() => {
-    if (!providerId) return
     let alive = true
     void api.chatgpt.status(providerId).then((s) => alive && setStatus(s))
     return () => {
@@ -243,19 +254,13 @@ function ChatgptLogin({ providerId }: { providerId?: string }): React.JSX.Elemen
       void api.chatgpt.cancelLogin(providerId)
     }
   }, [providerId])
-  if (!providerId)
-    return (
-      <p className="text-[13px] text-subtle" data-testid="chatgpt-login-hint">
-        Adicione o provedor; depois, em Editar, entre com a sua conta do ChatGPT.
-      </p>
-    )
   const login = async (): Promise<void> => {
     setBusy('login')
     setError(null)
     setNote(null)
     const r = await api.chatgpt.login(providerId)
     setBusy(null)
-    if (!r.ok) setError(r.error)
+    if (!r.ok) setError(loginErrorText(r.error))
     setStatus(await api.chatgpt.status(providerId))
   }
   const logout = async (): Promise<void> => {
@@ -306,6 +311,7 @@ function ChatgptLogin({ providerId }: { providerId?: string }): React.JSX.Elemen
             <Button
               size="sm"
               variant="ghost"
+              data-testid="chatgpt-login-cancel"
               onClick={() => void api.chatgpt.cancelLogin(providerId)}
             >
               Cancelar
@@ -318,7 +324,11 @@ function ChatgptLogin({ providerId }: { providerId?: string }): React.JSX.Elemen
       {busy === 'login' && (
         <p className="text-[13px] text-subtle">Conclua o login no navegador que abriu.</p>
       )}
-      {error && <TestResult result={{ ok: false, error }} />}
+      {error && (
+        <div data-testid="chatgpt-login-error">
+          <TestResult result={{ ok: false, error }} />
+        </div>
+      )}
       {note && <p className="text-[13px] text-subtle">{note}</p>}
     </div>
   )
@@ -329,27 +339,30 @@ export function ProviderFields({
   onChange,
   showHeaders = true,
   autoFocusKey,
-  providerId
+  providerId,
+  onChatgptStatus
 }: {
   draft: ProviderDraft
   onChange: (d: ProviderDraft) => void
   showHeaders?: boolean
   autoFocusKey?: boolean
-  /** Provedor já salvo (o login do ChatGPT é por provedor). */
-  providerId?: string
+  /**
+   * Id do provedor: o salvo ou, no novo, o gerado pelo formulário (`useNewProviderId`) — o login
+   * do ChatGPT é por provedor e acontece no próprio formulário, antes de salvar.
+   */
+  providerId: string
+  /** Estado do login do ChatGPT (null = tipo não é ChatGPT ou ainda carregando). */
+  onChatgptStatus?: (s: ChatgptLoginStatus | null) => void
 }): React.JSX.Element {
   const headersErr = typeof parseHeaders(draft.headersText) === 'string'
+  // Claude Code e Antigravity: um de cada (o CLI do computador é um só) — o tipo de um motor que
+  // outro provedor já usa não aparece; o atual sempre fica
+  const providers = useStore((s) => s.providers)
+  const kinds = providerFormKinds(providers, draft.kind, providerId)
+  // o tipo vem primeiro: ele decide quais campos aparecem (e o nome padrão)
   return (
     <div className="space-y-4">
-      <div>
-        <Label>Nome</Label>
-        <input
-          className="field"
-          value={draft.name}
-          onChange={(e) => onChange({ ...draft, name: e.target.value })}
-        />
-      </div>
-      <div>
+      <div data-testid="provider-kind-field">
         <Label
           info={
             <ApiInfo title="Tipo / API">
@@ -365,18 +378,28 @@ export function ProviderFields({
         </Label>
         <Select<ProviderKind>
           value={draft.kind}
-          options={(FORM_KINDS.includes(draft.kind) ? FORM_KINDS : [...FORM_KINDS, draft.kind]).map(
-            (k) => ({
-              value: k,
-              label: PROVIDER_KIND_LABEL[k],
-              description: KIND_DESCRIPTION[k]
-            })
-          )}
+          label="Tipo / API"
+          options={kinds.map((k) => ({
+            value: k,
+            label: PROVIDER_KIND_LABEL[k],
+            description: KIND_DESCRIPTION[k]
+          }))}
           onChange={(k) => onChange(draftWithKind(draft, k))}
         />
       </div>
+      <div data-testid="provider-name-field">
+        <Label>Nome</Label>
+        <input
+          className="field"
+          aria-label="Nome"
+          value={draft.name}
+          onChange={(e) => onChange({ ...draft, name: e.target.value })}
+        />
+      </div>
       {draft.kind === 'antigravity' && <AgyPersonalRisk />}
-      {draft.kind === 'chatgpt' && <ChatgptLogin providerId={providerId} />}
+      {draft.kind === 'chatgpt' && (
+        <ChatgptLogin providerId={providerId} onStatus={onChatgptStatus} />
+      )}
       {!isDeviceLoginKind(draft.kind) && (
         <>
           <div>

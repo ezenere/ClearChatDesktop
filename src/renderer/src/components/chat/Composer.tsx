@@ -1,5 +1,6 @@
 import {
   ArrowUp,
+  Bot,
   Check,
   Info,
   Lightbulb,
@@ -14,7 +15,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { modalityWarning, pastedFileName } from '@shared/attachments'
 import type { Chat, QueuedMessage, Session } from '@shared/types'
 import { api } from '../../lib/api'
-import { cn } from '../../lib/format'
+import { cn, sessionLabel } from '../../lib/format'
 import { splitInterChatText } from '@shared/interChat'
 import { splitSiblingText } from '@shared/siblings'
 import {
@@ -292,6 +293,7 @@ export function Composer({
   autoFocus?: boolean
 }): React.JSX.Element {
   const queue = useStore(selectQueue(session.id))
+  const isSubagent = session.depth > 0
   const chat = useStore((s) => s.chats.find((c) => c.id === session.chatId))
   const compaction = useStore((s) => s.compactions[session.id])
   const send = useStore((s) => s.send)
@@ -860,15 +862,33 @@ export function Composer({
                     )}
                   </div>
                 )}
+              {/* sessão de um SUBAGENTE aberta (pedido do usuário 2026-12-07 — "às vezes eu mando sem
+                  querer mensagens para o subagente"): a tarja "Subagente <rótulo>" presa ao card, na
+                  cor do tema, e a borda do card na mesma cor. Na principal nada muda. */}
+              {isSubagent && (
+                <div
+                  data-testid="subagent-tab"
+                  className="ml-4 flex w-fit max-w-[min(70%,420px)] items-center gap-1.5 rounded-t-lg bg-accent px-2.5 py-1 text-[12px] leading-none font-medium text-on-accent select-none"
+                >
+                  <Bot className="size-3.5 shrink-0" aria-hidden />
+                  <span className="min-w-0 truncate">Subagente {sessionLabel(session)}</span>
+                </div>
+              )}
               <div
                 ref={cardRef}
                 data-testid="composer-card"
+                data-subagent={isSubagent || undefined}
                 data-voice={voiceActive ? dictation.state : undefined}
                 className={cn(
                   'composer-card group relative rounded-card border bg-surface',
                   // pergunta / formulário do conector / falha de conexão no lugar do campo: card sem
-                  // anel (DESIGN §6 "Pergunta do agente"); campo de texto: borda forte, foco `subtle`
-                  blocked ? 'border-transparent' : 'border-border-strong focus-within:border-subtle'
+                  // anel (DESIGN §6 "Pergunta do agente"); campo de texto: borda forte, foco `subtle`;
+                  // subagente: a borda na cor do tema, sempre (com a tarja acima)
+                  isSubagent
+                    ? 'border-accent'
+                    : blocked
+                      ? 'border-transparent'
+                      : 'border-border-strong focus-within:border-subtle'
                 )}
                 onClick={() => (voiceActive ? draftRef.current : ref.current)?.focus()}
                 onKeyDown={(e) => {

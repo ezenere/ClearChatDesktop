@@ -1,12 +1,19 @@
 import { ArrowLeft, ArrowRight, Cloud, ExternalLink, KeyRound } from 'lucide-react'
 import { useState } from 'react'
 import { DEFAULT_BASE_URL, DEFAULT_PROVIDER_NAME } from '@shared/defaults'
-import { inferProviderKind } from '@shared/providerKinds'
+import { inferProviderKind, isDeviceLoginKind } from '@shared/providerKinds'
+import { providerSaveBlock } from '@shared/providerRules'
+import type { ChatgptLoginStatus } from '@shared/chatgpt'
 import { api, errorMessage } from '../lib/api'
 import { useStore } from '../store'
 import { Logo } from './Logo'
 import { ProviderFields, TestButton, TestResult } from './ProviderForm'
-import { draftToInput, useProviderTest, type ProviderDraft } from '../lib/provider'
+import {
+  draftToInput,
+  useNewProviderId,
+  useProviderTest,
+  type ProviderDraft
+} from '../lib/provider'
 import { Button } from './ui/controls'
 import { AccountFlow } from './sync/AccountFlow'
 
@@ -20,7 +27,15 @@ export function Onboarding(): React.JSX.Element {
   })
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [chatgpt, setChatgpt] = useState<ChatgptLoginStatus | null>(null)
   const { testing, result, test, reset } = useProviderTest()
+  // o id do provedor nasce aqui: o ChatGPT entra antes de salvar (sair sem salvar descarta o login)
+  const fresh = useNewProviderId()
+  const block = providerSaveBlock({
+    kind: draft.kind,
+    isNew: true,
+    chatgptLoggedIn: !!chatgpt?.loggedIn
+  })
   const refreshProviders = useStore((s) => s.refreshProviders)
   const sync = useStore((s) => s.sync)
   const run = useStore((s) => s.run)
@@ -32,12 +47,14 @@ export function Onboarding(): React.JSX.Element {
   const showForm = step === 'provider' || connected
 
   const submit = async (): Promise<void> => {
+    if (block) return setError(block)
     const input = draftToInput(draft)
     if (typeof input === 'string') return setError(input)
     setSaving(true)
     setError(null)
     try {
-      await api.providers.create(input)
+      await api.providers.create({ ...input, id: fresh.id })
+      fresh.keep()
       await refreshProviders()
     } catch (err) {
       setError(errorMessage(err))
@@ -77,6 +94,8 @@ export function Onboarding(): React.JSX.Element {
               >
                 <ProviderFields
                   draft={draft}
+                  providerId={fresh.id}
+                  onChatgptStatus={setChatgpt}
                   onChange={(d) => {
                     setDraft(d)
                     reset()
@@ -86,6 +105,11 @@ export function Onboarding(): React.JSX.Element {
                   autoFocusKey
                 />
                 <div className="mt-4 space-y-2 empty:hidden">
+                  {block && (
+                    <p className="text-[12px] text-subtle" data-testid="provider-save-hint">
+                      {block}
+                    </p>
+                  )}
                   <TestResult result={result} />
                   {error && <TestResult result={{ ok: false, error }} />}
                 </div>
@@ -103,12 +127,13 @@ export function Onboarding(): React.JSX.Element {
                     </Button>
                   )}
                   <span className="flex-1" />
-                  <TestButton testing={testing} onClick={() => void test(draft)} />
+                  <TestButton testing={testing} onClick={() => void test(draft, fresh.id)} />
                   <Button
                     type="submit"
                     variant="primary"
                     loading={saving}
-                    disabled={!draft.apiKey.trim()}
+                    title={block ?? undefined}
+                    disabled={!!block || (!isDeviceLoginKind(draft.kind) && !draft.apiKey.trim())}
                   >
                     Continuar <ArrowRight className="size-3.5" />
                   </Button>
@@ -122,7 +147,9 @@ export function Onboarding(): React.JSX.Element {
                 </p>
               ) : (
                 <p className="mt-5 text-center text-[12px] leading-relaxed text-subtle">
-                  A chave fica salva só neste computador e é enviada apenas ao endpoint configurado.
+                  {isDeviceLoginKind(draft.kind)
+                    ? 'O login fica só neste computador e nunca sincroniza.'
+                    : 'A chave fica salva só neste computador e é enviada apenas ao endpoint configurado.'}
                 </p>
               )}
             </>

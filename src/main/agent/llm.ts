@@ -1,7 +1,8 @@
 // Cliente SSE streaming: POST {baseUrl}/chat/completions (OpenAI-compatible) ou, com
 // BuiltRequest.kind === 'anthropic' / api === 'messages' (Messages API do OpenRouter, busca nativa
 // de tools), POST {baseUrl}/messages (SSE nativo — adapters/anthropic.ts).
-import type { StreamDraft, Usage } from '@shared/types'
+import type { ProviderFailure, StreamDraft, Usage } from '@shared/types'
+import { classifyProviderFailure } from '@shared/providerFailure'
 import { engineElsewhereText, isEngineKind } from '@shared/providerKinds'
 import { chatgptQuotaFromHeaders, redactSecrets, type ChatgptQuotaUpdate } from '@shared/chatgpt'
 import type { BuiltRequest } from './request'
@@ -104,9 +105,15 @@ export function reasoningDuration(acc: StreamAccumulator, now: number): number |
 
 export class LlmHttpError extends Error {
   status: number
-  constructor(message: string, status: number) {
+  /**
+   * Falha classificada pelo corpo CRU da resposta (protocolo 1.23.0 — @shared/providerFailure): sem
+   * crédito na conta / limite de uso da assinatura. Ausente = outro erro (ou não classificado).
+   */
+  failure?: ProviderFailure
+  constructor(message: string, status: number, failure?: ProviderFailure | null) {
     super(message)
     this.status = status
+    if (failure) this.failure = failure
   }
 }
 
@@ -394,9 +401,19 @@ async function doStream(
         chatgptQuota(providerId, {
           limitReached: e.info.resetsAt ? { resetsAt: e.info.resetsAt } : {}
         })
-      throw new LlmHttpError(e.text, res.status)
+      throw new LlmHttpError(
+        e.text,
+        res.status,
+        e.limit === 'usage'
+          ? { kind: 'limit', ...(e.info.resetsAt ? { resetsAt: e.info.resetsAt } : {}) }
+          : null
+      )
     }
-    throw new LlmHttpError(readableError(res.status, res.statusText, text), res.status)
+    throw new LlmHttpError(
+      readableError(res.status, res.statusText, text),
+      res.status,
+      classifyProviderFailure({ kind: req.kind, status: res.status, text })
+    )
   }
 
   const ctype = res.headers.get('content-type') ?? ''

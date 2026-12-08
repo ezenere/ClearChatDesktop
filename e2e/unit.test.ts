@@ -83,11 +83,14 @@ test('system + env + tools + cache_control na cópia', () => {
     { type: 'text', text: 'leia x', cache_control: { type: 'ephemeral' } }
   ])
   assert.equal(JSON.stringify(hist), before, 'histórico não pode ser mutado')
-  // inclui present_file, datetime, weather e os agendamentos (schedule/_list/_stop — só na principal)
+  // inclui present_file, datetime, weather e os agendamentos (schedule/_list/_stop — só na principal);
+  // 1.24.0: o `shell` cobre o antigo process_start (shell_logs/_list/_stop no lugar dos process_*)
+  // 1.25.0: + subagent_changes (vem com o delegate_task, fora de enabledTools)
   assert.equal(body.tools.length, 30)
+  assert.ok(body.tools.some((t: any) => t.function.name === 'subagent_changes'))
   // num subagente (sem ask_user: subagentes não perguntam ao usuário), as tools de gerenciar subagentes só aparecem depois do primeiro delegate_task
   const sub1 = buildRequest(mkChat(), { depth: 1, model: 'm' }, hist, orProvider, env).body as any
-  assert.equal(sub1.tools.length, 21)
+  assert.equal(sub1.tools.length, 20)
   assert.ok(!sub1.tools.some((t: any) => t.function.name === 'message_subagent'))
   assert.ok(!sub1.tools.some((t: any) => t.function.name.startsWith('schedule')))
   const delegated = [
@@ -102,7 +105,7 @@ test('system + env + tools + cache_control na cópia', () => {
     sm({ role: 'tool', tool_call_id: 'd1', content: 'ok' })
   ]
   const req2 = buildRequest(mkChat(), { depth: 1, model: 'm' }, delegated, orProvider, env)
-  assert.equal((req2.body as any).tools.length, 25)
+  assert.equal((req2.body as any).tools.length, 25, 'depois do delegate: + subagent_changes')
   assert.ok(!(req2.body as any).tools.some((t: any) => t.function.name === 'ask_user'))
   assert.equal(body.tools[0].function.name, 'list_dir')
   assert.ok(body.tools.some((t: any) => t.function.name === 'search_files'))
@@ -170,7 +173,7 @@ test('sem cache, sem env, system vazio → sem mensagem system; depth 2 sem dele
   assert.ok(!body.tools.some((t: any) => t.function.name === 'delegate_task'))
   // ferramentas de subagentes só existem com delegate_task disponível
   assert.ok(!body.tools.some((t: any) => t.function.name === 'check_subagents'))
-  assert.equal(body.tools.length, 20)
+  assert.equal(body.tools.length, 19)
 })
 
 test('toolsInPrompt usa só as tools disponíveis; nativeTools=false omite tools', () => {
@@ -1698,6 +1701,7 @@ import {
   SlidingWindowLimiter,
   subtreeIds
 } from '../src/main/agent/subagents.ts'
+import { actionSummary, isActiveSubagent, recentActions } from '../src/shared/subagentList.ts'
 import {
   isSiblingKind,
   siblingBroadcastText,
@@ -2173,6 +2177,108 @@ test('subagentes: posse (descendentes), resolução de id e subárvore', () => {
     list,
     /x2 · "Resumo" · m · concluído · bloqueante · duração 1min 5s · resultado devolvido no delegate_task · último: "pronto"/
   )
+})
+
+test('check_subagents: só os ativos por padrão, últimas ações e all=true', () => {
+  // ativo = rodando agora ou esperando alguém
+  assert.equal(isActiveSubagent('running', false), true)
+  assert.equal(isActiveSubagent('awaiting_approval', false), true)
+  assert.equal(isActiveSubagent('awaiting_input', false), true)
+  assert.equal(isActiveSubagent('awaiting_retry', false), true)
+  assert.equal(isActiveSubagent('waiting', false), true)
+  assert.equal(isActiveSubagent('done', false), false)
+  assert.equal(isActiveSubagent('error', false), false)
+  assert.equal(isActiveSubagent('idle', true), true, 'rodando antes de o status gravado mudar')
+
+  // resumo da chamada: o argumento que diz o que ela faz, cortado
+  assert.equal(
+    actionSummary('shell', '{"command":"npm run test:unit","timeout_ms":600000}'),
+    'shell "npm run test:unit"'
+  )
+  assert.equal(
+    actionSummary('edit_file', '{"path":"src/a.ts","old_string":"x"}'),
+    'edit_file "src/a.ts"'
+  )
+  assert.equal(actionSummary('Read', '{"file_path":"/abs/b.ts"}'), 'Read "/abs/b.ts"')
+  assert.equal(actionSummary('list_models', '{}'), 'list_models')
+  assert.equal(actionSummary('x', 'não é json'), 'x')
+  assert.equal(actionSummary('tool_search', '{"names":["a","b"]}'), 'tool_search "a, b"')
+  const long = actionSummary('shell', JSON.stringify({ command: 'a'.repeat(200) }))
+  assert.ok(long.length < 90 && long.endsWith('…"'), long)
+
+  // últimas ações, da mais antiga para a mais nova; texto antes das tools da mesma resposta
+  const call = (name: string, args: object): { function: { name: string; arguments: string } } => ({
+    function: { name, arguments: JSON.stringify(args) }
+  })
+  const msgs = [
+    { message: { role: 'user', content: 'faça X' }, meta: {} },
+    {
+      message: {
+        role: 'assistant',
+        content: 'Vou ler os arquivos.',
+        tool_calls: [call('read_file', { path: 'a.ts' }), call('search_files', { pattern: 'foo' })]
+      },
+      meta: {}
+    },
+    { message: { role: 'tool', content: 'x'.repeat(500) }, meta: {} },
+    { message: { role: 'tool', content: 'y' }, meta: {} },
+    {
+      message: {
+        role: 'assistant',
+        content: null,
+        tool_calls: [call('shell', { command: 'npm test' })]
+      },
+      meta: {}
+    },
+    { message: { role: 'tool', content: 'ok' }, meta: {} }
+  ]
+  assert.deepEqual(recentActions(msgs), [
+    'texto "Vou ler os arquivos."',
+    'read_file "a.ts"',
+    'search_files "foo"',
+    'shell "npm test"'
+  ])
+  assert.deepEqual(recentActions(msgs, 2), ['search_files "foo"', 'shell "npm test"'])
+  assert.deepEqual(
+    recentActions(
+      [
+        ...msgs,
+        { message: { role: 'user', content: '' }, meta: { kind: 'error', error: 'HTTP 400' } }
+      ],
+      2
+    ),
+    ['shell "npm test"', 'erro: HTTP 400']
+  )
+  assert.deepEqual(recentActions([]), [])
+
+  const row = {
+    id: 'x1',
+    title: 'Busca',
+    model: 'm',
+    status: 'running' as const,
+    background: true,
+    startedAt: 0,
+    result: 'pending' as const,
+    tail: 'resultado de tool (2 caracteres)',
+    actions: ['read_file "a.ts"', 'shell "npm test"']
+  }
+  // padrão (filtrado): cabeçalho com o total, sem o estado do resultado, com as últimas ações
+  const active = formatSubagentList([row], 90_000, { total: 27 })
+  assert.match(active, /^\[1 subagente ativo de 27 — all=true lista todos\]/)
+  assert.match(
+    active,
+    /x1 · "Busca" · m · rodando · em segundo plano · duração 1min 30s · últimas ações: read_file "a.ts" → shell "npm test"$/
+  )
+  assert.doesNotMatch(active, /resultado/)
+  assert.equal(
+    formatSubagentList([], 0, { total: 27 }),
+    '[nenhum subagente ativo — 27 no total; all=true lista todos]'
+  )
+  assert.equal(formatSubagentList([], 0, { total: 0 }), '[nenhum subagente nesta sessão]')
+  // all=true: o formato completo, com o estado do resultado
+  const full = formatSubagentList([row], 90_000, { total: 27, all: true })
+  assert.match(full, /^\[1 subagentes; 1 em execução\]/)
+  assert.match(full, /resultado ainda não entregue \(chegará como mensagem\) · últimas ações:/)
 })
 
 test('subagentes irmãos: alvo (descendente/irmão), textos, janela deslizante e listagens', () => {

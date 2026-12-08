@@ -123,6 +123,15 @@ test('modo: tabela de resolução (tipo × host × modelo × endpoints × bloque
   const gen = resolveToolSearchMode(mi({ kind: 'openai', baseUrl: 'https://api.openai.com/v1' }))
   assert.equal(gen.mode, 'local')
   assert.match(gen.reason!, /genérico/)
+  // motor Claude Code → local, com o motivo verdadeiro (a ponte do app; a busca do CLI desligada)
+  const engine = resolveToolSearchMode(
+    mi({ kind: 'claude-code', baseUrl: 'claude-code://local', model: 'opus' })
+  )
+  assert.equal(engine.mode, 'local')
+  assert.match(engine.reason!, /motor Claude Code: as tools vão pela ponte MCP/)
+  const agy = resolveToolSearchMode(mi({ kind: 'antigravity', baseUrl: 'antigravity://local' }))
+  assert.equal(agy.mode, 'local')
+  assert.match(agy.reason!, /motor Antigravity: as tools vão pela ponte MCP/)
   // falha lembrada (< 24 h) → local; vencida → nativa de novo
   const now = 1_800_000_000_000
   const caps = {

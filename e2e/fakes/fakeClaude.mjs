@@ -206,7 +206,8 @@ async function turn(msg, followUp) {
       type: 'result',
       subtype: 'error_during_execution',
       is_error: true,
-      result: 'Claude AI usage limit reached|1796544000',
+      // `errorResult` (config): o texto do erro (ex.: o limite de 5 h do CLI 2.1.x com o horário)
+      result: fileCfg.errorResult || 'Claude AI usage limit reached|1796544000',
       session_id: sessionId
     })
     return
@@ -437,6 +438,34 @@ rl.on('line', (line) => {
             { value: 'haiku', displayName: 'Haiku', supportedEffortLevels: ['low', 'high'] }
           ],
           account: { apiProvider: 'firstParty', subscriptionType: 'max', email: 'nao@deve.sair' }
+        }
+      }
+    })
+    return
+  }
+  // leitura de uso (sem modelo): como o CLI 2.1.337 — com CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC o
+  // GET /api/oauth/usage não sai e, sem retrato recente em ~/.claude.json, `rate_limits: null`
+  // (`usage: {fiveHour, sevenDay}` no .fake-claude.json troca os percentuais)
+  if (m.type === 'control_request' && m.request?.subtype === 'get_usage') {
+    log({ getUsage: true, nonessentialOff: !!process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC })
+    const u = fileCfg.usage ?? {}
+    const at = (h) => new Date(Date.now() + h * 3600_000).toISOString()
+    out({
+      type: 'control_response',
+      response: {
+        subtype: 'success',
+        request_id: m.request_id,
+        response: {
+          session: { total_cost_usd: 0 },
+          subscription_type: 'max',
+          rate_limits_available: true,
+          rate_limits: process.env.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+            ? null
+            : {
+                five_hour: { utilization: u.fiveHour ?? 100, resets_at: at(1.5) },
+                seven_day: { utilization: u.sevenDay ?? 9, resets_at: at(100) },
+                seven_day_opus: null
+              }
         }
       }
     })

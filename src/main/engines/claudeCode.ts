@@ -10,10 +10,18 @@
 //   settings ou hooks do usuário), CLAUDE_CODE_DISABLE_ATTACHMENTS (sem lembretes de ambiente,
 //   data, e-mail…), ENABLE_TOOL_SEARCH=false (sem a tool fantasma da busca). Verificado em
 //   2026-12-01 (claude 2.1.333): sobra no system só a linha fixa do SDK (`CLAUDE_CODE_PREFIX`).
+//   Busca de tools: a versão LOCAL do app (compactas + `tool_search` pela ponte). A busca do CLI
+//   (`ToolSearch`, ENABLE_TOOL_SEARCH=true + `--tools …,ToolSearch` + `_meta anthropic/alwaysLoad`)
+//   foi avaliada com o CLI real em 2026-12-07 (claude 2.1.337 — vinci-runtime/research/toolsearch):
+//   mesmas idas e voltas e os mesmos argumentos, ~1,6–2 mil tokens a menos por chamada com ~29 tools,
+//   mas com CLAUDE_CODE_DISABLE_ATTACHMENTS o CLI não anuncia as adiadas (o modelo não achou uma tool
+//   não nomeada sem a lista no prompt) e as chamadas `ToolSearch`/`tool_reference` entrariam no
+//   histórico canônico. Fica desligada.
 // - Histórico: a sessão do Claude Code é um JSONL cujo `message` é o formato da Messages API —
 //   o ClearChat escreve a sessão a partir do histórico canônico (`claudeSessionLines`) e retoma
 //   pelo caminho absoluto (`--resume <arquivo>`). Tool calls de outros provedores entram como
-//   `tool_use`/`tool_result` nativos (nome `mcp__clearchat__<tool>`), com imagens e PDFs.
+//   `tool_use`/`tool_result` nativos (nome `mcp__tools__<tool>`; as de `read_file` como a `Read`
+//   nativa — `CLAUDE_NATIVE_TOOLS`), com imagens e PDFs.
 import { spawn } from 'child_process'
 import { existsSync } from 'fs'
 import { delimiter, join } from 'path'
@@ -39,9 +47,17 @@ export const CLAUDE_TOOL_PREFIX = `mcp__${BRIDGE_SERVER}__`
  */
 export const BRIDGE_TOOL_TIMEOUT_MS = 100_000_000
 
+/**
+ * Tools NATIVAS do Claude Code que o app libera (`--tools`): vão e voltam com o nome delas (a cópia
+ * enviada já leva as chamadas de `read_file` como `Read` — engines/readerCalls.ts).
+ */
+export const CLAUDE_NATIVE_TOOLS: ReadonlySet<string> = new Set(['Read'])
+
 /** Nome da tool como o modelo do Claude Code vê ↔ nome no ClearChat. */
 export const toClaudeToolName = (name: string): string =>
-  name.startsWith(CLAUDE_TOOL_PREFIX) ? name : CLAUDE_TOOL_PREFIX + name
+  name.startsWith(CLAUDE_TOOL_PREFIX) || CLAUDE_NATIVE_TOOLS.has(name)
+    ? name
+    : CLAUDE_TOOL_PREFIX + name
 export const fromClaudeToolName = (name: string): string =>
   name.startsWith(CLAUDE_TOOL_PREFIX) ? name.slice(CLAUDE_TOOL_PREFIX.length) : name
 
@@ -125,9 +141,30 @@ export function claudeEnv(
   env.CLAUDE_CODE_DISABLE_ATTACHMENTS = '1'
   env.CLAUDE_CODE_DISABLE_CLAUDE_MDS = '1'
   env.ENABLE_TOOL_SEARCH = 'false'
+  // cache do prompt de 1 h fixo (CLI 2.1.337: a variável vence a lista de modelos que o servidor
+  // manda — motivo "env"; assinantes já usam 1 h por essa lista, aqui não depende dela)
+  env.CLAUDE_CODE_PROMPT_CACHE_TTL = '1h'
   if (opts.maxOutputTokens && opts.maxOutputTokens > 0)
     env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(Math.floor(opts.maxOutputTokens))
   return env
+}
+
+/**
+ * Ambiente da LEITURA DE USO (`get_usage`, sem modelo): o de `claudeEnv` SEM
+ * `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC`. 2026-12-07 ("o uso do Claude só aparece depois de
+ * mandar mensagem"): no CLI 2.1.337 esse modo ("essential-traffic-only") bloqueia o
+ * `GET /api/oauth/usage` antes de sair, e o `get_usage` só responde com o retrato que outro `claude`
+ * gravou em `~/.claude.json` (`cachedUsageUtilization`, válido por 1 h); sem retrato recente →
+ * `rate_limits: null`, e o chip só aparecia com o aviso de cota de um turno. No lugar, só cortamos
+ * telemetria, relatório de erro e atualização automática.
+ */
+export function claudeUsageEnv(env: Record<string, string>): Record<string, string> {
+  const out = { ...env }
+  delete out.CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC
+  out.DISABLE_TELEMETRY = '1'
+  out.DISABLE_ERROR_REPORTING = '1'
+  out.DISABLE_AUTOUPDATER = '1'
+  return out
 }
 
 // ---------------- argumentos ----------------
@@ -792,6 +829,27 @@ export function parseClaudeUsage(r: Record<string, unknown>): EngineQuotaWindow[
     })
   }
   return out
+}
+
+/**
+ * Quando o uso da resposta do `get_usage` foi medido (ms): o maior `as_of` em `rate_limits` ou num
+ * objeto logo dentro dele (no CLI 2.1.337, `rate_limits.seven_day_breakdown.as_of`). Igual à hora
+ * atual quando o CLI acabou de buscar; mais velho quando respondeu com o retrato guardado (até 1 h).
+ * undefined = a resposta não diz.
+ */
+export function claudeUsageAsOf(r: Record<string, unknown>): number | undefined {
+  const rl = r.rate_limits
+  if (!rl || typeof rl !== 'object') return undefined
+  let best: number | undefined
+  const take = (v: unknown): void => {
+    const t = typeof v === 'string' ? Date.parse(v) : NaN
+    if (Number.isFinite(t) && (best === undefined || t > best)) best = t
+  }
+  const o = rl as Record<string, unknown>
+  take(o.as_of)
+  for (const v of Object.values(o))
+    if (v && typeof v === 'object' && !Array.isArray(v)) take((v as Record<string, unknown>).as_of)
+  return best
 }
 
 /** `rate_limit_event` de um turno → janelas (utilização 0–1 → %; reset em segundos → ms). */

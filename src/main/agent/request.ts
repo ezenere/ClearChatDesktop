@@ -8,6 +8,7 @@ import { DEFAULT_APP_SIGNATURE, resolveAppSignatureHeaders } from '@shared/appSi
 import {
   END_CALL_TOOL,
   SKILL_TOOL_NAMES,
+  SUBAGENT_CHANGES_TOOL,
   TOOL_NAMES,
   toolDefinitionFor,
   withFileReader,
@@ -37,6 +38,15 @@ import { withOpenFiles } from '@shared/openFile'
 import { withCallNotes } from '@shared/voiceCallMarks'
 import { withoutCallAudioTags } from '@shared/audioTags'
 import { INTERRUPT_NOTICE, interruptPending, withInterruptNotices } from '@shared/interrupted'
+import {
+  failureNoticesAhead,
+  modelSwitchTargets,
+  withFailureNotices,
+  withModelSwitchNotices,
+  type RequestedId
+} from '@shared/modelNotices'
+import { modelNameFor, providerNameFor, type ModelPair } from '@shared/models'
+import { legacyShellCall } from '@shared/shellJobs'
 import { bwrapAvailable, shellLabel } from '../tools/bash'
 import { expandAttachments, hoistToolMedia } from '../attachments'
 import { attachmentCopyDir, withAttachmentPaths } from '../attachmentCopies'
@@ -51,6 +61,7 @@ import {
 } from './adapters/anthropic'
 import { asChatgptRequest } from './adapters/responses'
 import { CLAUDE_CODE_PREFIX, CLAUDE_TOOL_PREFIX } from '../engines/claudeCode'
+import { withReaderCalls } from '../engines/readerCalls'
 import { AGY_PROMPT_WRAP, AGY_TOOL_PREFIX } from '../engines/antigravity'
 import { chatProcessLogGlob, chatToolOutputDir } from '../tools/toolOutputs'
 import type {
@@ -124,6 +135,27 @@ export interface BuildOptions {
   replay?: boolean
   /** Ids de mensagens cujo `native` não é mais reenviado nesta sessão (recusado antes). */
   noReplay?: ReadonlySet<string>
+  /**
+   * Sem o aviso de troca da CHAMADA EM CURSO (1.23.0): chamadas que não são respostas da conversa
+   * (o pedido de resumo da compactação). Os avisos dos pontos de troca gravados continuam.
+   */
+  noCurrentSwitch?: boolean
+}
+
+/** Avisos derivados da 1.23.0 na cópia (@shared/modelNotices). */
+export interface SentNoticeOptions {
+  /** O par da chamada em curso (id PEDIDO): aviso de troca se ele difere da última resposta. */
+  current?: ModelPair | null
+}
+
+/**
+ * Id PEDIDO de uma resposta gravada (o `model` gravado é o que o provedor respondeu — apelido ou
+ * snapshot): o runner lembra em memória para o texto do aviso de troca ser o mesmo antes e depois
+ * de a resposta ser gravada. Padrão: nada (usa o gravado).
+ */
+let requestedSource: RequestedId = () => undefined
+export function setRequestedIdSource(fn: RequestedId): void {
+  requestedSource = fn
 }
 
 export { buildHeaders, chatCompletionsUrl }
@@ -179,14 +211,41 @@ export const nativeHostsForTests = (): string[] => [...nativeTestHosts]
  * chamada só ficam num turno de chamada com elas ligadas (`keepCallTags` — `withoutCallAudioTags`).
  * Parada manual (@shared/interrupted): o aviso "[Interrompido manualmente pelo usuário]" no começo
  * da mensagem do usuário seguinte ao trecho interrompido (a resposta vazia interrompida não vai).
+ * 1.23.0 (@shared/modelNotices): o aviso de troca de modelo logo antes de cada resposta de outro
+ * par (e da chamada em curso — `notices.current`) e os avisos de falha do provedor (erro com
+ * `meta.failure`) na mensagem do usuário seguinte. Ordem: falhas, interrupção, troca, notas da
+ * chamada, conteúdo (o arquivo selecionado no fim) — cada passo põe o seu na frente do anterior.
  */
-export const sentMessages = (history: StoredMessage[], keepCallTags = false): StoredMessage[] => {
+export const sentMessages = (
+  history: StoredMessage[],
+  keepCallTags = false,
+  notices: SentNoticeOptions = {}
+): StoredMessage[] => {
   const active = activeHistory(history)
-  const sent = withInterruptNotices(
-    withCallNotes(active).filter((m) => !isDisplayOnly(m.meta)),
-    interruptedBeforeBoundary(history, active)
+  const switched = withModelSwitchNotices(withCallNotes(active), history, {
+    current: notices.current,
+    requested: requestedSource
+  })
+  // falhas: pelo caminho com a mensagem do aviso de troca no meio do turno (ela é a 1ª do usuário
+  // depois de um erro entre os resultados de tool e a resposta do modelo novo)
+  const sent = withFailureNotices(
+    withInterruptNotices(
+      switched.filter((m) => !isDisplayOnly(m.meta)),
+      interruptedBeforeBoundary(history, active)
+    ),
+    [...history.slice(0, history.length - active.length), ...switched]
   )
   return withOpenFiles(keepCallTags ? sent : withoutCallAudioTags(sent))
+}
+
+/**
+ * O par (id PEDIDO, nome pela lista em cache, provedor) de uma chamada — o mesmo que o runner grava
+ * na resposta (`modelMeta`), para a comparação do aviso de troca (1.23.0).
+ */
+export function callPair(provider: Pick<Provider, 'id' | 'name'>, model: string): ModelPair {
+  const name = modelNameFor(model, modelInfoFor(provider.id, model)?.name)
+  const pname = providerNameFor(provider.name)
+  return { model, ...(name ? { modelName: name } : {}), ...(pname ? { providerName: pname } : {}) }
 }
 
 /**
@@ -378,6 +437,9 @@ export function availableTools(
       (!SCHEDULE_TOOL_NAMES.includes(n) || session.depth === 0) &&
       (!SUBAGENT_TOOLS.includes(n) || canDelegate || siblingOk(n))
   )
+  // 1.25.0: `subagent_changes` vem com o delegate_task (fora de enabledTools), logo depois das tools
+  // do chat; mesma regra das de gerenciar subagentes (só quem pode delegar tem subagentes a ver)
+  if (canDelegate) base.push(SUBAGENT_CHANGES_TOOL)
   // memória: pela config de memória do chat (não por enabledTools), sempre no fim
   const memory = memoryToolsSource(chat, session).filter((n) => !base.includes(n))
   // skills: pela config de skills (ligadas; subagentes só com `subagents`) — depois da memória
@@ -687,9 +749,10 @@ export function sentHistory(
   kind: ProviderKind,
   keepNative: boolean,
   noReplay?: ReadonlySet<string>,
-  keepCallTags = false
+  keepCallTags = false,
+  notices: SentNoticeOptions = {}
 ): ApiMessage[] {
-  const stored = sentMessages(history, keepCallTags).map((m) =>
+  const stored = sentMessages(history, keepCallTags, notices).map((m) =>
     noReplay?.has(m.id) && m.message.role === 'assistant' && m.message.native
       ? { ...m, message: { ...m.message, native: undefined } }
       : m
@@ -723,7 +786,12 @@ export function parseExtraBody(extra: string | undefined): Record<string, unknow
  * - remove `native` (blocos do provedor, 1.12.0) salvo `keepNative` (modo de busca nativa — quem
  *   monta confere o reenvio em prepareNativeReplay); nunca vai para outro formato de API;
  * - chamadas antigas de `search_tool` vão como `tool_search` (o nome novo — só na cópia; o
- *   histórico salvo não muda).
+ *   histórico salvo não muda);
+ * - chamadas antigas das tools de processos (protocolo 1.24.0, §4.3.6) vão com os nomes novos:
+ *   `process_start {command, name?, wait_for?, timeout_s?}` → `shell {command, background: true,
+ *   name?, wait_for?}`, as outras só pelo nome (@shared/shellJobs → legacyShellCall); a resposta
+ *   convertida perde o `native` (os blocos do provedor têm os nomes antigos — vai pela conversão
+ *   normal). Vale para toda cópia montada daqui (turnos, subagentes, motor Claude Code).
  */
 export function sanitizeHistory(
   messages: ApiMessage[],
@@ -763,6 +831,17 @@ export function sanitizeHistory(
         const { native: _n, ...rest } = a
         void _n
         a = rest
+      }
+      if (a.tool_calls?.some((t) => legacyShellCall(t.function.name, t.function.arguments))) {
+        const { native: _n, ...rest } = a
+        void _n
+        a = {
+          ...rest,
+          tool_calls: rest.tool_calls!.map((t) => {
+            const legacy = legacyShellCall(t.function.name, t.function.arguments)
+            return legacy ? { ...t, function: { ...t.function, ...legacy } } : t
+          })
+        }
       }
       if (a.tool_calls?.some((t) => wireToolName(t.function.name) !== t.function.name)) {
         a = {
@@ -898,9 +977,21 @@ export function buildRequest(
 
   // reenvio dos blocos nativos (mesmo provedor/API/modelo, ainda batendo com o texto) e as
   // adiadas que já foram usadas sem a descoberta no histórico enviado → carregadas
+  // aviso de troca da chamada em curso (1.23.0): o par desta chamada contra a última resposta
+  const current = opts.noCurrentSwitch ? null : callPair(provider, session.model)
+  const switchAfterTools =
+    !!current &&
+    [...modelSwitchTargets(history, { current, requested: requestedSource }).values()].some(
+      (t) => t.at === 'after-tools' && !t.before
+    )
+  // chamadas de leitura na tool desta request (read_file ↔ a Read nativa do Claude Code — só na cópia)
   const nd = nativeDeferral(
     plan,
-    sentHistory(history, kind, native, opts.noReplay, callTagsActive(chat, session)),
+    withReaderCalls(
+      sentHistory(history, kind, native, opts.noReplay, callTagsActive(chat, session), { current }),
+      reader,
+      cfg.cwd
+    ),
     opts.replay === false ? null : { providerId: provider.id, model: session.model }
   )
   // anexos (1.20.0, `attachmentPaths` — ausente = ligado): linha com o caminho de uma cópia para as
@@ -960,11 +1051,21 @@ export function buildRequest(
     ...toolSearchNotes(toolSearch, plan.full.length),
     ...support.notes,
     ...attachmentNotes,
-    ...(interruptNoticeAhead(history)
-      ? [
-          `A última resposta foi interrompida por você: a sua próxima mensagem vai ao modelo com "${INTERRUPT_NOTICE}" no começo.`
-        ]
-      : [])
+    // aviso de troca da chamada em curso numa mensagem nova depois dos resultados de tool: os
+    // avisos pendentes (interrupção, falha) já vão nela — nada fica para a próxima mensagem
+    ...(switchAfterTools
+      ? []
+      : [
+          ...(interruptNoticeAhead(history)
+            ? [
+                `A última resposta foi interrompida por você: a sua próxima mensagem vai ao modelo com "${INTERRUPT_NOTICE}" no começo.`
+              ]
+            : []),
+          ...failureNoticesAhead(history).map(
+            (n) =>
+              `A última chamada falhou: a sua próxima mensagem vai ao modelo com "${n}" no começo.`
+          )
+        ])
   ]
   const extras = { ...(notes.length ? { notes } : {}), toolSearch }
 

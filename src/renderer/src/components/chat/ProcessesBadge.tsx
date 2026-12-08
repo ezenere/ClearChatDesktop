@@ -1,6 +1,7 @@
-// Chip "N processos" no header do chat (processos em segundo plano de process_start) + popover
+// Chip "N processos" no header do chat (comandos do shell em segundo plano) + popover
 // com nome, comando, tempo, Parar e "Ver logs" (últimas linhas). A lista vem do main: rodando +
-// encerrados sozinhos (com o código); Parar/Remover tira da lista (= process_stop).
+// encerrados sozinhos (com o código); Parar/Remover tira da lista (= shell_stop; Parar daqui avisa o
+// agente com a mensagem shell-done).
 import { Activity, ChevronRight, CircleStop, ScrollText, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import type { ProcessInfo } from '@shared/types'
@@ -96,19 +97,22 @@ function ProcessRow({
         </Button>
         <span className="flex-1" />
         {running ? (
-          <Button
-            size="sm"
-            variant="ghost"
-            disabled={stopping}
-            className="!text-danger"
-            icon={<CircleStop className="size-3.5" />}
-            onClick={() => {
-              setStopping(true)
-              void stopProcess(chatId, p.id).finally(() => setStopping(false))
-            }}
-          >
-            {stopping ? 'Parando…' : 'Parar'}
-          </Button>
+          <Tip label="Encerrar o comando (o agente recebe o aviso de término)">
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="process-stop"
+              disabled={stopping}
+              className="!text-danger"
+              icon={<CircleStop className="size-3.5" />}
+              onClick={() => {
+                setStopping(true)
+                void stopProcess(chatId, p.id).finally(() => setStopping(false))
+              }}
+            >
+              {stopping ? 'Parando…' : 'Parar'}
+            </Button>
+          </Tip>
         ) : (
           <Tip label="Tirar da lista (o arquivo de log continua no disco)">
             <Button
@@ -172,7 +176,7 @@ export function ProcessesBadge({ chatId }: { chatId: string }): React.JSX.Elemen
   const s = n === 1 ? '' : 's'
   const tip = finished
     ? `${n} processo${s} encerrado${s}${failed ? ` (${failed} com falha)` : ''} — ver/remover`
-    : 'Processos em segundo plano deste chat (process_start)'
+    : 'Comandos do shell em segundo plano deste chat'
   return (
     <>
       <Tip side="bottom" label={tip}>

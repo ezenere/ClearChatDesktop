@@ -278,10 +278,10 @@ export function toolPhraseCategory(toolName: string): ToolPhraseCategory | null 
     /^fs_/.test(n)
   )
     return 'files'
-  if (n === 'shell' || /^process_/.test(n)) return 'shell'
+  if (n === 'shell' || /^(shell|process)_/.test(n)) return 'shell'
   if (/^memory_/.test(n)) return 'memory'
   if (
-    /^(delegate_task|send_to_chat|check_subagents|wait_subagents|cancel_subagent|message_subagent)$/.test(
+    /^(delegate_task|send_to_chat|check_subagents|wait_subagents|cancel_subagent|message_subagent|subagent_changes)$/.test(
       n
     )
   )

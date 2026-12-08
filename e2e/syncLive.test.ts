@@ -538,6 +538,148 @@ test('fluxo ao vivo: anúncio, lista decifrada, histórico, rec, send com anexo,
   assert.equal(serverHas(srv, userId, chatId), false)
 })
 
+test('history.list (1.22.0): order desc nas mensagens — inverso da ordem da sessão, cursor por ordem, large', async () => {
+  // direto no host (LiveHost.execute), sem servidor: o comando só lê o banco local
+  const A = device('Host desc')
+  const { chatId, sessionId } = addChat(A.conn, 'Mais novas primeiro')
+  const ids: string[] = []
+  for (let i = 0; i < 7; i++)
+    ids.push(addMessage(A.conn, sessionId, i % 2 ? 'assistant' : 'user', `m${i}`))
+  // `seq` negativo (o pull move uma mensagem para lá temporariamente, §7.3): a mais antiga na ordem
+  const neg = randomUUID()
+  A.conn
+    .prepare(
+      'INSERT INTO messages (id, session_id, seq, message_json, meta_json, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+    )
+    .run(neg, sessionId, -5, JSON.stringify({ role: 'user', content: 'neg' }), '{}', Date.now())
+  ids.unshift(neg)
+  const host = A.eng.live
+  const list = (p: Record<string, unknown>): Promise<any> =>
+    host.execute(chatId, 'history.list', { chatId, type: 'message', sessionId, after: null, ...p })
+  const all = async (p: Record<string, unknown>): Promise<{ ids: string[]; pages: any[] }> => {
+    const pages: any[] = []
+    let after: string | null = null
+    do {
+      const r = await list({ ...p, after })
+      pages.push(r)
+      after = r.next
+    } while (after)
+    return { ids: pages.flatMap((r) => r.items.map((x: any) => x.id)), pages }
+  }
+  const asc = await all({ limit: 3 })
+  assert.deepEqual(asc.ids, ids)
+  assert.ok(
+    asc.pages.every((r) => !('order' in r)),
+    'ordem da sessão: sem `order`'
+  )
+  const reversed = [...ids].reverse()
+  // páginas decrescentes = inverso da ordem da sessão, com `limit` respeitado e o resultado com order
+  for (const limit of [1, 3, 8, 500]) {
+    const d = await all({ order: 'desc', limit })
+    assert.deepEqual(d.ids, reversed, `limit ${limit}`)
+    assert.equal(
+      d.pages.length,
+      Math.ceil(ids.length / Math.min(limit, 200)),
+      `páginas, limit ${limit}`
+    )
+    for (const r of d.pages) {
+      assert.equal(r.order, 'desc')
+      assert.ok(r.items.length <= limit)
+      assert.ok(r.next === null || r.next.startsWith('md:'), r.next)
+      assert.equal(typeof r.epoch, 'number')
+      assert.equal(typeof r.lseq, 'number')
+    }
+    assert.equal(d.pages.at(-1).next, null)
+  }
+  const first = await list({ order: 'desc', limit: 2 })
+  assert.deepEqual(
+    first.items.map((x: any) => x.data.message.content),
+    ['m6', 'm5'],
+    'as mais novas primeiro, com os dados'
+  )
+  // cursor de uma ordem usado na outra → invalid (nos dois sentidos); cursor malformado também
+  const ascCursor = (await list({ limit: 2 })).next
+  assert.match(ascCursor, /^m:/)
+  await assert.rejects(list({ order: 'desc', after: ascCursor }), {
+    code: 'invalid',
+    message: 'Cursor inválido.'
+  })
+  await assert.rejects(list({ after: first.next }), {
+    code: 'invalid',
+    message: 'Cursor inválido.'
+  })
+  await assert.rejects(list({ order: 'asc', after: first.next }), { code: 'invalid' })
+  await assert.rejects(list({ order: 'desc', after: 'md:x:y' }), { code: 'invalid' })
+  // `order` com outro valor = ordem da sessão, sem eco
+  for (const order of ['asc', 'DESC', 1, null]) {
+    const r = await list({ order, limit: 3 })
+    assert.ok(!('order' in r), String(order))
+    assert.deepEqual(
+      r.items.map((x: any) => x.id),
+      ids.slice(0, 3)
+    )
+  }
+  // `order` ignorado em session e chat (sem eco, mesma resposta)
+  const sessPlain = await host.execute(chatId, 'history.list', {
+    chatId,
+    type: 'session',
+    after: null
+  })
+  const sessDesc = await host.execute(chatId, 'history.list', {
+    chatId,
+    type: 'session',
+    after: null,
+    order: 'desc'
+  })
+  assert.deepEqual(sessDesc, sessPlain)
+  assert.ok(!('order' in sessDesc))
+  assert.deepEqual(
+    (sessDesc.items as any[]).map((x) => x.id),
+    [sessionId]
+  )
+  const chatDesc = await host.execute(chatId, 'history.list', {
+    chatId,
+    type: 'chat',
+    after: null,
+    order: 'desc'
+  })
+  assert.ok(!('order' in chatDesc) && (chatDesc.items as any[])[0].id === chatId)
+  // item grande (a mais nova) vem `large` sem `data`; o orçamento de bytes corta a página e o
+  // primeiro item sempre vem. Teto inline = um item comum + folga (a grande passa bem dele)
+  const inline = Buffer.byteLength(JSON.stringify(first.items[0].data)) + 100
+  host.limits = { ...host.limits, itemInlineMaxBytes: inline }
+  const big = addMessage(A.conn, sessionId, 'assistant', 'resposta longa '.repeat(30))
+  const withBig = [big, ...reversed]
+  const p1 = await list({ order: 'desc', limit: 3 })
+  assert.equal(p1.items[0].id, big)
+  assert.ok(p1.items[0].large > inline && !('data' in p1.items[0]), 'large')
+  assert.ok(p1.items.slice(1).every((x: any) => x.data && !('large' in x)))
+  host.limits = { ...host.limits, historyPageMaxBytes: 100 }
+  const tight = await all({ order: 'desc', limit: 5 })
+  assert.deepEqual(tight.ids, withBig)
+  assert.ok(
+    tight.pages.every((r) => r.items.length === 1 && r.order === 'desc'),
+    'uma por página'
+  )
+  // mudança no meio da carga: a mensagem nova (acima do cursor) não entra, a apagada abaixo dele
+  // some e o resto vem sem pular nada (paginação por seq/id, não por posição)
+  host.limits = { ...host.limits, historyPageMaxBytes: 512 * 1024 }
+  const a = await list({ order: 'desc', limit: 3 })
+  assert.deepEqual(
+    a.items.map((x: any) => x.id),
+    withBig.slice(0, 3)
+  )
+  A.conn.prepare('DELETE FROM messages WHERE id = ?').run(withBig[4])
+  addMessage(A.conn, sessionId, 'user', 'nova no meio da carga')
+  const b = await list({ order: 'desc', limit: 50, after: a.next })
+  assert.deepEqual(
+    b.items.map((x: any) => x.id),
+    withBig.slice(3).filter((id) => id !== withBig[4])
+  )
+  assert.equal(b.next, null)
+  assert.equal(b.order, 'desc')
+})
+
 test('conversões: ao vivo → online (saved_online) e online → ao vivo (tombstone, host mantém)', async () => {
   const { email, userId } = await account()
   const A = device('PC')

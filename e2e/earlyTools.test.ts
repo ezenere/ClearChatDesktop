@@ -44,12 +44,22 @@ function queue(): { q: EarlyToolQueue<string>; ran: string[]; release: () => voi
 }
 
 test('lista: só leitura (sem efeito fora do app); nada que escreva, execute, envie ou pergunte', () => {
-  for (const n of ['read_file', 'browse_url', 'web_search', 'datetime', 'weather', 'memory_search'])
+  for (const n of [
+    'read_file',
+    'browse_url',
+    'web_search',
+    'datetime',
+    'weather',
+    'memory_search',
+    'shell_logs',
+    'shell_list'
+  ])
     assert.ok(EARLY_TOOLS.has(n), n)
   for (const n of [
     'shell',
     'write_file',
     'edit_file',
+    'shell_stop',
     'process_start',
     'process_stop',
     'send_to_chat',

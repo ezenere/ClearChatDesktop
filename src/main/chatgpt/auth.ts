@@ -312,6 +312,8 @@ async function startLoopback(): Promise<Loopback> {
 }
 
 const logins = new Map<string, AbortController>()
+/** Ids de formulários descartados (`discardChatgptLogin`): um login que termine depois é apagado. */
+const discarded = new Set<string>()
 
 /**
  * "Continue with ChatGPT": abre a autorização no navegador e espera o callback (até 5 min ou
@@ -354,6 +356,11 @@ export async function chatgptLogin(
         LOGIN_TIMEOUT_MS
       )
       t.unref?.()
+      // cancelado enquanto o navegador abria: o evento 'abort' já passou
+      if (ctl.signal.aborted) {
+        clearTimeout(t)
+        rej(new Error('login cancelado'))
+      }
       ctl.signal.addEventListener('abort', () => {
         clearTimeout(t)
         rej(new Error('login cancelado'))
@@ -412,12 +419,20 @@ export async function chatgptLogin(
       scopes,
       savedAt: Date.now()
     })
+    // cancelado (ou o formulário descartado) com a troca do código já em voo: os tokens emitidos
+    // não ficam — revoga; descartado, esquece também o resto
+    if (ctl.signal.aborted) {
+      await chatgptLogout(providerId).catch(() => undefined)
+      if (discarded.delete(providerId)) forgetChatgpt(providerId)
+      throw new Error('login cancelado')
+    }
     return { ok: true, ...(email ? { email } : {}) }
   } catch (e) {
     return { ok: false, error: (e as Error).message }
   } finally {
     loop.close()
     if (logins.get(providerId) === ctl) logins.delete(providerId)
+    discarded.delete(providerId)
   }
 }
 
@@ -549,4 +564,47 @@ export async function chatgptLogout(providerId: string): Promise<{ revoked: bool
   }
   writeRecord(providerId, Object.keys(keep).length ? keep : null)
   return { revoked }
+}
+
+/**
+ * Formulário de provedor novo fechado sem salvar (o ChatGPT entra antes de salvar, num id gerado
+ * pelo formulário): cancela o login em andamento, revoga o refresh token e apaga tudo do id — nem
+ * o cliente emitido fica (o provedor nunca existiu). Sem login nesse id, não faz nada.
+ */
+export async function discardChatgptLogin(providerId: string): Promise<void> {
+  // login ainda em voo: quando terminar, apaga (ver o fim de `chatgptLogin`)
+  if (logins.has(providerId)) discarded.add(providerId)
+  cancelChatgptLogin(providerId)
+  if (!readAll()[providerId]) return
+  await chatgptLogout(providerId).catch(() => undefined)
+  forgetChatgpt(providerId)
+}
+
+/**
+ * Ids de provedor NOVO com login feito no formulário e ainda não salvos (setting LOCAL): se o app
+ * fechar antes de salvar, o próximo início revoga e esquece (`sweepOrphanChatgptLogins`). Só estes
+ * ids são varridos — nunca o login de um provedor salvo.
+ */
+export const CHATGPT_PENDING_SETTING = 'chatgptPendingProviders'
+
+const readPending = (): string[] => {
+  const v = readSetting<unknown>(CHATGPT_PENDING_SETTING)
+  return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []
+}
+
+export function markChatgptPending(providerId: string, pending: boolean): void {
+  const cur = readPending().filter((x) => x !== providerId)
+  const next = pending ? [...cur, providerId] : cur
+  if (next.length) writeSetting(CHATGPT_PENDING_SETTING, next)
+  else getDb().prepare('DELETE FROM settings WHERE key = ?').run(CHATGPT_PENDING_SETTING)
+}
+
+/** Ao subir: login de formulário novo que ficou sem provedor (app fechado antes de salvar). */
+export async function sweepOrphanChatgptLogins(
+  exists: (providerId: string) => boolean
+): Promise<void> {
+  for (const id of readPending()) {
+    if (!exists(id) && !logins.has(id)) await discardChatgptLogin(id)
+    markChatgptPending(id, false)
+  }
 }

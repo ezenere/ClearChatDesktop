@@ -4,13 +4,14 @@
 // nova) e decide entrega/reivindicação com este registro.
 import { LIMITS } from '@shared/limits'
 import type { Session, SessionStatus } from '@shared/types'
-import { delegateEmptyText, delegateFailureText } from '../tools/models'
+import { delegateEmptyText, delegateErrorText, type FailureInfo } from '../tools/models'
 import { fmtNum, truncateHeadTail } from '../tools/util'
 
 export type RunOutcome =
   | { kind: 'final'; text: string }
   | { kind: 'aborted'; partial: string }
-  | { kind: 'error'; error: string }
+  /** `failure`: falha classificada (1.23.0) — o pai recebe só a frase do aviso. */
+  | { kind: 'error'; error: string; failure?: FailureInfo }
   /** O app foi fechado com a execução em andamento. */
   | { kind: 'app-closed' }
 
@@ -151,17 +152,22 @@ export function callbackHeader(
 export function callbackText(
   r: Pick<Report, 'title' | 'sessionId' | 'model' | 'update'>,
   outcome: RunOutcome,
-  maxChars: number = LIMITS.maxToolOutputChars
+  maxChars: number = LIMITS.maxToolOutputChars,
+  /** Subagente isolado num worktree (1.25.0): a nota "uma linha por repo" vai no fim, sem corte. */
+  worktreeNote = ''
 ): string {
   const header = callbackHeader(r.title, r.sessionId, outcome, r.update)
   let body: string
   if (outcome.kind === 'final') body = outcome.text.trim() || delegateEmptyText(r.model)
-  else if (outcome.kind === 'error') body = delegateFailureText(r.model, outcome.error)
+  else if (outcome.kind === 'error')
+    body = delegateErrorText(r.model, outcome.error, outcome.failure)
   else if (outcome.kind === 'aborted')
     body = outcome.partial.trim() ? `Resposta parcial:\n${outcome.partial.trim()}` : ''
   else body = '(interrompido: o app foi fechado)'
   const text = body ? `${header}\n${body}` : header
-  return truncateHeadTail(text, maxChars, 0.5)
+  if (!worktreeNote) return truncateHeadTail(text, maxChars, 0.5)
+  const room = Math.max(500, maxChars - worktreeNote.length - 2)
+  return `${truncateHeadTail(text, room, 0.5)}\n\n${worktreeNote}`
 }
 
 export const PARENT_MESSAGE_HEADER = '[Mensagem do agente pai]'
@@ -310,6 +316,8 @@ export interface SubagentRow {
   /** 'delivered' entregue; 'pending' ainda vai chegar como callback; 'tool' devolvido ao chamar (bloqueante). */
   result: 'delivered' | 'pending' | 'tool' | 'none'
   tail: string
+  /** Últimas ações (@shared/subagentList → `recentActions`); com elas, no lugar do `tail`. */
+  actions?: string[]
 }
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
@@ -339,11 +347,29 @@ const RESULT_LABEL: Record<SubagentRow['result'], string> = {
   none: 'sem resultado'
 }
 
-export function formatSubagentList(rows: SubagentRow[], now = Date.now()): string {
-  if (!rows.length) return '[nenhum subagente nesta sessão]'
+/**
+ * Lista do check_subagents. `opts.total` (sem `all`) = quantos subagentes a sessão tem ao todo: a lista
+ * veio filtrada só com os ativos (padrão desde 2026-12-07) e o cabeçalho diz isso e como ver todos.
+ */
+export function formatSubagentList(
+  rows: SubagentRow[],
+  now = Date.now(),
+  opts: { total?: number; all?: boolean } = {}
+): string {
+  const filtered = !opts.all && opts.total !== undefined
+  if (!rows.length) {
+    if (filtered && opts.total)
+      return `[nenhum subagente ativo — ${fmtNum(opts.total)} no total; all=true lista todos]`
+    return '[nenhum subagente nesta sessão]'
+  }
   const running = rows.filter((r) => r.finishedAt === undefined).length
   const lines = rows.map((r) => {
     const tail = r.tail.replace(/\s+/g, ' ').trim()
+    const last = r.actions?.length
+      ? `últimas ações: ${r.actions.join(' → ')}`
+      : tail
+        ? `último: "${tail.length > 160 ? `${tail.slice(0, 160)}…` : tail}"`
+        : ''
     return [
       r.id,
       `"${r.title.replace(/\s+/g, ' ')}"`,
@@ -351,13 +377,17 @@ export function formatSubagentList(rows: SubagentRow[], now = Date.now()): strin
       STATUS_LABEL[r.status] ?? r.status,
       r.background ? 'em segundo plano' : 'bloqueante',
       `duração ${fmtDuration((r.finishedAt ?? now) - r.startedAt)}`,
-      RESULT_LABEL[r.result],
-      tail ? `último: "${tail.length > 160 ? `${tail.slice(0, 160)}…` : tail}"` : ''
+      // ativos: o resultado ainda não existe (ou chega como mensagem logo depois desta chamada)
+      filtered ? '' : RESULT_LABEL[r.result],
+      last
     ]
       .filter(Boolean)
       .join(' · ')
   })
-  return `[${fmtNum(rows.length)} subagentes; ${fmtNum(running)} em execução]\n${lines.join('\n')}`
+  const head = filtered
+    ? `[${fmtNum(rows.length)} ${rows.length === 1 ? 'subagente ativo' : 'subagentes ativos'} de ${fmtNum(opts.total ?? rows.length)} — all=true lista todos]`
+    : `[${fmtNum(rows.length)} subagentes; ${fmtNum(running)} em execução]`
+  return `${head}\n${lines.join('\n')}`
 }
 
 // ---------------- irmãos (check_subagents num subagente / messages=true) ----------------

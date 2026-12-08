@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { join } from 'path'
 import Database from 'better-sqlite3'
 import { DB_FILENAME } from './migrate'
-import { migrateToolShellRename } from './migrateTools'
+import { migrateShellJobTools, migrateToolShellRename } from './migrateTools'
 import { migrateApprovalModes, migrateSmartApproveItems } from './migrateApprovals'
 import { migrateWebSearchEngines } from './migrateWebSearch'
 import { SCHEMA } from './dbSchema'
@@ -62,6 +62,17 @@ function migrate(conn: Database.Database): void {
       )
   } catch (e) {
     console.error('[clearchat] migração bash→shell', e)
+  }
+  // protocolo 1.24.0: process_* → shell (background) / shell_logs / shell_list / shell_stop nas
+  // configs de chats e personas (o histórico não muda) — uma vez
+  try {
+    const r = migrateShellJobTools(conn)
+    if (!r.skipped)
+      console.log(
+        `[clearchat] migração das tools do shell: ${r.chats} chats, ${r.presets} personas`
+      )
+  } catch (e) {
+    console.error('[clearchat] migração das tools do shell', e)
   }
   // "Auto-aprovar"/"sempre neste chat" + Smart-Approve por tool → modos por item — uma vez
   try {

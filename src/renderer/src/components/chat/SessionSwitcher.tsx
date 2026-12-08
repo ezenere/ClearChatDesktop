@@ -1,5 +1,5 @@
 import { Bot, Check, ChevronDown, ChevronRight, MessageSquare, Square } from 'lucide-react'
-import { useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Session, SessionStatus } from '@shared/types'
 import { cn, sessionLabel } from '../../lib/format'
 import { isBusy, useStore } from '../../store'
@@ -10,6 +10,7 @@ import { sessionProviderId } from '@shared/models'
 import { Chip } from '../ui/Chip'
 import { Tip } from '../ui/Tooltip'
 import { barAttrs, useBarLevel } from '../../lib/useBarCollapse'
+import { inSubtree, orderSessions } from '../../lib/sessionOrder'
 
 const STATUS_LABEL: Record<SessionStatus, string> = {
   idle: 'ociosa',
@@ -67,24 +68,43 @@ export function SessionSwitcher({
   const level = useBarLevel('session-switcher')
   /** Nós recolhidos (sessões com subagentes). */
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
+  /** "Mais antigos" aberto à mão (null = o padrão: aberto só se a sessão atual estiver lá). */
+  const [oldOpen, setOldOpen] = useState<boolean | null>(null)
+  /** Última atividade de cada sessão (do main, ao abrir): ordem e grupo "Mais antigos". */
+  const [activity, setActivity] = useState<Record<string, number>>({})
   const anchor = useRef<HTMLButtonElement>(null)
 
-  const { roots, children, list } = useMemo(() => {
-    const list = Object.values(all)
-      .filter((s) => s.chatId === chatId)
-      .sort((a, b) => a.createdAt - b.createdAt)
-    const children = new Map<string, Session[]>()
-    for (const s of list) {
-      if (!s.parentSessionId) continue
-      const arr = children.get(s.parentSessionId) ?? []
-      arr.push(s)
-      children.set(s.parentSessionId, arr)
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    api.sessions
+      .activity(chatId)
+      .then((a) => alive && setActivity(a))
+      .catch(() => undefined)
+    return () => {
+      alive = false
     }
-    return { roots: list.filter((s) => !s.parentSessionId), children, list }
-  }, [all, chatId])
+  }, [open, chatId])
+
+  const list = useMemo(
+    () =>
+      Object.values(all)
+        .filter((s) => s.chatId === chatId)
+        .sort((a, b) => a.createdAt - b.createdAt),
+    [all, chatId]
+  )
+  // mais recentes primeiro; parados há mais de 24 h num grupo recolhido (pedido 2026-12-08)
+  const order = useMemo(
+    () => orderSessions(list, activity, Date.now(), (s) => isBusy(s.status)),
+    // `open`: a hora de agora é a da abertura
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [list, activity, open]
+  )
+  const children = order.children
 
   if (list.length <= 1) return null
   const current = all[currentId]
+  const showOld = oldOpen ?? order.old.some((o) => inSubtree(order, o, currentId))
   const subs = list.filter((s) => s.depth > 0)
   const activeSubs = subs.filter((s) => isBusy(s.status)).length
   const counts = new Map<SessionStatus, number>()
@@ -114,7 +134,8 @@ export function SessionSwitcher({
     })
 
   const renderNode = (s: Session): React.JSX.Element => {
-    const kids = children.get(s.id) ?? []
+    // a principal mostra os subagentes de 1º nível à parte (recentes e "Mais antigos")
+    const kids = s.depth === 0 ? [] : (children.get(s.id) ?? [])
     const isCollapsed = collapsed.has(s.id)
     const busyKids = kids.filter((k) => isBusy(k.status)).length
     return (
@@ -227,7 +248,29 @@ export function SessionSwitcher({
             </div>
           )}
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto p-1.5 pt-0">{roots.map(renderNode)}</div>
+        <div className="min-h-0 flex-1 overflow-y-auto p-1.5 pt-0">
+          {order.roots.map(renderNode)}
+          {order.recent.map(renderNode)}
+          {order.old.length > 0 && (
+            <>
+              <button
+                type="button"
+                data-testid="sessions-old-toggle"
+                aria-expanded={showOld}
+                onClick={() => setOldOpen(!showOld)}
+                className="mt-1 flex min-h-8 w-full items-center gap-2 rounded-lg py-1 pr-2 pl-2.5 text-left text-[13px] text-subtle hover:bg-hover hover:text-fg"
+              >
+                <ChevronRight
+                  className={cn('size-3 shrink-0 transition-transform', showOld && 'rotate-90')}
+                />
+                <span className="font-medium">Mais antigos</span>
+                <span className="text-faint tabular-nums">({order.old.length})</span>
+                <span className="ml-auto text-[12px] text-faint">parados há mais de 24 h</span>
+              </button>
+              {showOld && order.old.map(renderNode)}
+            </>
+          )}
+        </div>
         {activeSubs > 0 && (
           <div className="shrink-0 border-t border-border p-1.5">
             <button

@@ -2,7 +2,8 @@
 // Funções puras — main (runner) e renderer (Configurações → Aprovações, "Testar", card).
 // Ver SPEC.md → "Aprovações".
 //
-// Itens: commands (shell) · processes (process_start) · pages (browse_url) · search (web_search) ·
+// Itens: commands (shell) · processes (shell com background/wait_for — desde 1.24.0; antes
+// process_start) · pages (browse_url) · search (web_search) ·
 // writeFile (write_file) · editFile (edit_file) · sendToChat (send_to_chat) · delegate (delegate_task) ·
 // memory_write · memory_rewrite · memory_delete (tools de memória — mesmos nomes) ·
 // schedule (criar agendamento — vale o mais restritivo entre ele e a tool agendada; @shared/schedule).
@@ -26,7 +27,6 @@ import {
 } from './approvalSafety'
 import { normalizeSmartDefaults } from './smartDefaults'
 import {
-  CONFIRM_TOOLS,
   type ApprovalCheck,
   type ApprovalCheckItem,
   type ApprovalItem,
@@ -69,7 +69,8 @@ export const APPROVAL_LISTS_SETTING = 'approvalLists'
 
 export const ITEM_TOOL: Record<ApprovalItem, ToolName> = {
   commands: 'shell',
-  processes: 'process_start',
+  // protocolo 1.24.0: `process_start` virou o `shell` com `background`/`wait_for` (toolItemFor)
+  processes: 'shell',
   pages: 'browse_url',
   search: 'web_search',
   writeFile: 'write_file',
@@ -84,7 +85,6 @@ export const ITEM_TOOL: Record<ApprovalItem, ToolName> = {
 
 export const TOOL_ITEM: Partial<Record<ToolName, ApprovalItem>> = {
   shell: 'commands',
-  process_start: 'processes',
   browse_url: 'pages',
   web_search: 'search',
   write_file: 'writeFile',
@@ -97,8 +97,40 @@ export const TOOL_ITEM: Partial<Record<ToolName, ApprovalItem>> = {
   schedule: 'schedule'
 }
 
-/** Tools que passam pelo gate de aprovação (uma por item). */
-export const APPROVAL_TOOLS: ToolName[] = APPROVAL_ITEMS.map((i) => ITEM_TOOL[i])
+/**
+ * Item de aprovação de uma chamada: o `shell` que começa em segundo plano (`background: true`) ou
+ * espera uma linha (`wait_for`) é o item Processos (o antigo `process_start` — mesmas listas); em
+ * primeiro plano, Comandos (mesmo que passe do `timeout_ms` e siga em segundo plano: a aprovação é a
+ * do início). As outras tools, TOOL_ITEM.
+ */
+export function toolItemFor(tool: ToolName, args?: unknown): ApprovalItem | undefined {
+  if (tool === 'shell') return isBackgroundShell(args) ? 'processes' : 'commands'
+  // 1.25.0: `subagent_changes` com `apply` grava na árvore original = uma edição de arquivos (item
+  // Editar arquivo); `show`/`discard` só mexem na cópia do subagente (dados do app) e rodam direto
+  if (tool === 'subagent_changes') return isApplyChanges(args) ? 'editFile' : undefined
+  return TOOL_ITEM[tool]
+}
+
+/** `subagent_changes` com `action: 'apply'` (aplica as mudanças do subagente na árvore original)? */
+export function isApplyChanges(args: unknown): boolean {
+  const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
+  return typeof a.action === 'string' && a.action.trim().toLowerCase() === 'apply'
+}
+
+/** Argumentos de `shell` que começam em segundo plano ou esperam uma linha (`wait_for`). */
+export function isBackgroundShell(args: unknown): boolean {
+  const a = (args && typeof args === 'object' ? args : {}) as Record<string, unknown>
+  return a.background === true || (typeof a.wait_for === 'string' && a.wait_for !== '')
+}
+
+/** Tools que passam pelo gate de aprovação (sem repetir: o `shell` cobre dois itens). */
+export const APPROVAL_TOOLS: ToolName[] = [...new Set(APPROVAL_ITEMS.map((i) => ITEM_TOOL[i]))]
+
+/** O que a UI mostra como "tool" de cada item (o `shell` em segundo plano é o item Processos). */
+export const ITEM_TOOL_LABEL: Record<ApprovalItem, string> = {
+  ...(ITEM_TOOL as Record<ApprovalItem, string>),
+  processes: 'shell (background / wait_for)'
+}
 
 export const ITEM_LABEL: Record<ApprovalItem, string> = {
   commands: 'Comandos',
@@ -746,7 +778,7 @@ function subItem(
   return entry ? { ...base, verdict: 'allow', entry } : { ...base, verdict: 'ask' }
 }
 
-/** Avalia um comando (shell / process_start) contra as listas de `item`. */
+/** Avalia um comando (`shell`; em segundo plano, item processes) contra as listas de `item`. */
 export function evaluateCommand(
   item: 'commands' | 'processes',
   command: string,
@@ -877,14 +909,15 @@ export const judgeConfigured = (sa: Partial<SmartApproveConfig> | null | undefin
  * Rota de uma chamada pelo modo efetivo do item: always → roda; smart → juiz (sem modelo →
  * usuário, fail-closed; nos itens com listas o runner aplica smartListPlan antes do juiz); lists →
  * listas (commands/processes/pages) ou pergunta simples. Tools que não são itens (leitura,
- * process_stop, ask_user…) → roda.
+ * shell_stop, ask_user…) → roda. `args` decide o item do `shell` (toolItemFor).
  */
 export function approvalRoute(
   cfg: Pick<ChatConfig, 'approvalModes'> & { smartApprove?: Partial<SmartApproveConfig> },
   globalModes: Partial<Record<ApprovalItem, ApprovalMode>> | null | undefined,
-  tool: ToolName
+  tool: ToolName,
+  args?: unknown
 ): ApprovalRoute {
-  const item = TOOL_ITEM[tool]
+  const item = toolItemFor(tool, args)
   if (!item) return { kind: 'run' }
   const mode = effectiveMode(cfg, globalModes, item)
   if (mode === 'always') return { kind: 'run' }
@@ -951,12 +984,26 @@ export interface ApprovalItemDecision {
 // ---------------- migração (≤ 0.3.0 → modos; ≤ 0.4.0 → Smart-Approve por item) ----------------
 
 /**
+ * Tools que pediam confirmação no formato ≤ 0.3.0 (`autoApprove`, `smartApprove.tools` sem lista) e
+ * o item de cada uma — com os nomes de então (`process_start` = Processos).
+ */
+const LEGACY_CONFIRM: Record<string, ApprovalItem> = {
+  shell: 'commands',
+  process_start: 'processes',
+  web_search: 'search',
+  browse_url: 'pages'
+}
+const isLegacyConfirm = (t: string): boolean =>
+  Object.prototype.hasOwnProperty.call(LEGACY_CONFIRM, t)
+
+/**
  * Config antiga (chat/persona, parcial) → modos por item. Legado = tem a chave `autoApprove`:
  * - tool em autoApprove → override `always` no item (shell→commands, process_start→processes,
- *   browse_url→pages, web_search→search; process_stop é ignorada — não pede mais confirmação);
+ *   browse_url→pages, web_search→search; process_stop é ignorada — não pede mais confirmação).
+ *   Os nomes são os de então (LEGACY_CONFIRM): o renome de 1.24.0 não toca nessas listas;
  * - Smart-Approve ligado (enabled) avaliando a tool (tools ausente = todas) e não em autoApprove →
  *   override `smart`;
- * - smartApprove.tools perde as de CONFIRM_TOOLS (ficam só os extras) e extras que estavam em
+ * - smartApprove.tools perde as de LEGACY_CONFIRM (ficam só os extras) e extras que estavam em
  *   autoApprove saem do juiz (rodavam direto);
  * - `autoApprove` é removido. Sem a chave (e sem `assumeLegacy`) → retorna o MESMO objeto.
  */
@@ -966,15 +1013,15 @@ export function migrateApprovalConfig<T extends Partial<ChatConfig>>(
 ): T {
   if (!cfg || typeof cfg !== 'object') return cfg
   // `assumeLegacy` (migração única do banco: tudo lá é de ≤ 0.3.0): também converte configs sem
-  // `autoApprove` cujo smartApprove esteja no formato antigo (tools ausente = CONFIRM_TOOLS, ou com
-  // tools de CONFIRM_TOOLS). O alias de leitura só usa a presença da chave `autoApprove`.
+  // `autoApprove` cujo smartApprove esteja no formato antigo (tools ausente = LEGACY_CONFIRM, ou com
+  // tools de LEGACY_CONFIRM). O alias de leitura só usa a presença da chave `autoApprove`.
   const sa0 = cfg.smartApprove as Partial<SmartApproveConfig> | undefined
   const legacySmart =
     !!sa0 &&
     typeof sa0 === 'object' &&
     'enabled' in sa0 &&
     (!Array.isArray(sa0.tools) ||
-      sa0.tools.some((t) => CONFIRM_TOOLS.includes(t) || t === 'process_stop'))
+      (sa0.tools as string[]).some((t) => isLegacyConfirm(t) || t === 'process_stop'))
   if (!('autoApprove' in cfg) && !(opts.assumeLegacy && legacySmart)) return cfg
   const out = { ...cfg } as T & { autoApprove?: unknown }
   const aa = Array.isArray(cfg.autoApprove) ? (cfg.autoApprove as string[]) : []
@@ -982,8 +1029,7 @@ export function migrateApprovalConfig<T extends Partial<ChatConfig>>(
   const modes: Partial<Record<ApprovalItem, ApprovalMode>> = normalizeChatModes(cfg.approvalModes)
   const sa = cfg.smartApprove
   const saTools: string[] | null = sa && Array.isArray(sa.tools) ? (sa.tools as string[]) : null
-  for (const tool of CONFIRM_TOOLS) {
-    const item = TOOL_ITEM[tool]!
+  for (const [tool, item] of Object.entries(LEGACY_CONFIRM)) {
     if (modes[item]) continue
     if (aa.includes(tool)) modes[item] = 'always'
     else if (sa?.enabled === true && (saTools === null || saTools.includes(tool)))
@@ -992,7 +1038,7 @@ export function migrateApprovalConfig<T extends Partial<ChatConfig>>(
   if (Object.keys(modes).length) out.approvalModes = modes
   if (sa && typeof sa === 'object') {
     const extras = (saTools ?? []).filter(
-      (t) => !CONFIRM_TOOLS.includes(t as ToolName) && t !== 'process_stop' && !aa.includes(t)
+      (t) => !isLegacyConfirm(t) && t !== 'process_stop' && !aa.includes(t)
     ) as ToolName[]
     out.smartApprove = { ...sa, tools: extras }
   }

@@ -16,14 +16,16 @@
 // digitou, a tarefa do subagente, nomes + args curtos + status das chamadas, caminhos tocados, o
 // que já foi aprovado, a decomposição e o começo dos scripts que o comando vai EXECUTAR.
 import { contentText } from './attachments'
-import { checkItemLabel, ITEM_TOOL } from './approvalPolicy'
+import { checkItemLabel, toolItemFor } from './approvalPolicy'
 import { scriptJudgeText } from './scriptPreview'
-import type {
-  ApprovalCheck,
-  ApprovalItem,
-  ApprovalList,
-  ApprovalListItem,
-  StoredMessage
+import {
+  TOOL_ALIASES,
+  type ApprovalCheck,
+  type ApprovalItem,
+  type ApprovalList,
+  type ApprovalListItem,
+  type StoredMessage,
+  type ToolName
 } from './types'
 
 export const JUDGE_CONTEXT_LIMITS = {
@@ -279,6 +281,16 @@ export function touchedFilesFrom(
 // ---------------- já aprovados ----------------
 
 /**
+ * Item de aprovação de uma chamada do histórico (nomes antigos inclusos: `process_start` era o item
+ * Processos — o `shell` em segundo plano de hoje).
+ */
+function callItem(c: { name: string; args: string }): ApprovalItem | undefined {
+  if (c.name === 'process_start') return 'processes'
+  const name = (TOOL_ALIASES[c.name] ?? c.name) as ToolName
+  return toolItemFor(name, argsObj(c.args))
+}
+
+/**
  * O que você aprovou antes nesta sessão: itens com "Sim" nos cards (meta.approval.userAllowed) e
  * chamadas liberadas por "Executar mesmo assim" (meta.smartOverride). Só do mesmo item de aprovação
  * (comandos com comandos…), o mais recente primeiro, sem repetir.
@@ -300,7 +312,7 @@ export function userApprovedFrom(history: StoredMessage[], item?: ApprovalItem |
       const c = calls.get(m.message.tool_call_id)
       // conectores: as aprovações de qualquer tool MCP contam como do mesmo item
       const same =
-        !item || (item === 'mcp' ? c?.name.startsWith('mcp__') : ITEM_TOOL[item] === c?.name)
+        !item || (item === 'mcp' ? c?.name.startsWith('mcp__') : !!c && callItem(c) === item)
       if (c && same) found.push(callSummary(c.name, c.args))
     }
     for (const f of found) {

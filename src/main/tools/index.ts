@@ -2,7 +2,7 @@
 // send_to_chat também (precisa do loop do chat de destino).
 import type { ToolName } from '@shared/types'
 import { shell } from './bash'
-import { processList, processLogs, processStart, processStop } from './processes'
+import { shellList, shellLogs, shellStop } from './processes'
 import { editFile, listDir, readFile, writeFile } from './files'
 import { findFiles, searchFiles } from './search'
 import { presentFileTool } from './present'
@@ -58,11 +58,11 @@ const IMPLS: Partial<Record<ToolName, Impl>> = {
   present_file: presentFileTool,
   write_file: writeFile,
   edit_file: editFile,
+  // `shell` cobre o primeiro e o segundo plano (background/wait_for — protocolo 1.24.0)
   shell,
-  process_start: processStart,
-  process_logs: processLogs,
-  process_list: processList,
-  process_stop: processStop,
+  shell_logs: shellLogs,
+  shell_list: shellList,
+  shell_stop: shellStop,
   web_search: webSearch,
   browse_url: browseUrl,
   list_models: listModelsTool,

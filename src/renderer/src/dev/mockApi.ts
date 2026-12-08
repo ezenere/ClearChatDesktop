@@ -7,12 +7,14 @@ import {
   type ScheduleInfo
 } from '@shared/schedule'
 import { DEFAULT_CHAT_CONFIG } from '@shared/defaults'
+import { shellDoneText, type ShellJobMeta } from '@shared/shellJobs'
 import { planTools } from '@shared/compactTools'
 import { resolveToolSearchMode, toolSearchView } from '@shared/toolSearch'
 import { TOOL_NAMES as MOCK_TOOL_NAMES, currentToolDefinition } from '@shared/tools'
 import { createMockVoiceCatalog } from './mockVoiceCatalog'
 import { createMockGpu } from './mockGpu'
 import { providerKind } from '@shared/providerKinds'
+import { newProviderError } from '@shared/providerRules'
 import {
   defaultSkillsSettings,
   normalizeSkillsSettings,
@@ -188,8 +190,8 @@ export function createMockApi(scenario: string): ClearApi {
             id: 'sch-k2m8p',
             chatId: 'csch',
             sessionId: 'ssch',
-            title: 'process_logs "p1"',
-            tool: { name: 'process_logs', args: { id: 'p1' } },
+            title: 'shell_logs "p1"',
+            tool: { name: 'shell_logs', args: { id: 'p1' } },
             startAt: t0 - 3 * 3_600_000,
             everyMs: 30 * 60_000,
             createdAt: t0 - 3 * 3_600_000,
@@ -315,8 +317,50 @@ export function createMockApi(scenario: string): ClearApi {
                   createdAt: now
                 }
               ]
+            : []),
+          // tela de provedores (?scenario=providers): um Claude Code e um ChatGPT já cadastrados
+          ...(scenario === 'providers' || scenario === 'providers-dup'
+            ? [
+                {
+                  id: 'p-cc',
+                  name: 'Claude Code',
+                  kind: 'claude-code' as const,
+                  baseUrl: 'claude-code://local',
+                  apiKey: '',
+                  headers: {},
+                  createdAt: now
+                },
+                {
+                  id: 'p-gpt',
+                  name: 'ChatGPT',
+                  kind: 'chatgpt' as const,
+                  baseUrl: 'https://api.openai.com/v1',
+                  apiKey: '',
+                  headers: {},
+                  createdAt: now
+                }
+              ]
+            : []),
+          // …e um 2º Claude Code (vindo do sync de outro computador): a lista avisa, nada some
+          ...(scenario === 'providers-dup'
+            ? [
+                {
+                  id: 'p-cc2',
+                  name: 'Claude Code (notebook)',
+                  kind: 'claude-code' as const,
+                  baseUrl: 'claude-code://local',
+                  apiKey: '',
+                  headers: {},
+                  createdAt: now
+                }
+              ]
             : [])
         ]
+  // ChatGPT: logins falsos por provedor (id → e-mail) e o login em andamento (id → cancelar)
+  const chatgptLogins = new Map<string, string>(
+    scenario === 'providers' || scenario === 'providers-dup' ? [['p-gpt', 'eu@exemplo.com']] : []
+  )
+  const chatgptPending = new Map<string, () => void>()
 
   const models: ModelInfo[] = [
     {
@@ -739,6 +783,42 @@ export function createMockApi(scenario: string): ClearApi {
   // Chat com VERSÕES (ramos): a resposta do 1º turno foi regenerada (2 versões, a mais nova ativa),
   // a pergunta do 2º foi editada (3 versões, a 2ª selecionada em branchSel) e o 3º turno só existe
   // na versão selecionada. ‹ i/n › e "Regenerar resposta" em todos os turnos.
+
+  // ?scenario=subagents-many → o chat c1 com vários subagentes de idades diferentes (seletor de
+  // sessões: mais recentes primeiro e "Mais antigos" recolhido — pedido 2026-12-08)
+  if (scenario === 'subagents-many') {
+    const H = 3_600_000
+    const add = (
+      sid: string,
+      title: string,
+      ageH: number,
+      lastH: number,
+      status: Session['status'] = 'done',
+      parent = 's1',
+      depth: 1 | 2 = 1
+    ): void => {
+      sessions.push({
+        id: sid,
+        chatId: 'c1',
+        parentSessionId: parent,
+        parentToolCallId: null,
+        depth,
+        model: 'anthropic/claude-haiku-4.5',
+        title,
+        task: null,
+        status,
+        createdAt: now - ageH * H
+      })
+      messages.push(msg(sid, { role: 'assistant', content: 'ok' }, {}, now - lastH * H))
+    }
+    add('sm1', 'Revisar o protocolo 1.25', 3, 0.2, 'running')
+    add('sm2', 'Testes do worktree', 5, 1)
+    add('sm3', 'Capturas do seletor (criado há 30 h)', 30, 2)
+    add('sm4', 'Auditoria visual antiga', 72, 70)
+    add('sm4a', 'Capturar referências', 71, 69, 'done', 'sm4', 2)
+    add('sm5', 'Pesquisa de preços', 120, 118, 'error')
+    add('sm6', 'Esperando aprovação há dias', 96, 95, 'awaiting_approval')
+  }
   if (scenario !== 'onboarding') {
     chats.push({
       id: 'cbr',
@@ -1769,6 +1849,184 @@ export function createMockApi(scenario: string): ClearApi {
     })
   }
 
+  // Shell em segundo plano (protocolo 1.24.0, ?scenario=shell-bg — chat cshell): chip "1 processo"
+  // (vite rodando + testes que terminaram com falha), os cards do `shell` que ficou em segundo plano
+  // (wait_for e timeout_ms) e os avisos shell-done (terminou sozinho com falha, parado por você, app
+  // fechado). Parar no chip grava o aviso "parado pelo usuário", como o main.
+  if (scenario === 'shell-bg') {
+    const SID = 'sshell'
+    chats.unshift({
+      id: 'cshell',
+      title: 'Servidor e testes',
+      config: cfg,
+      mainSessionId: SID,
+      createdAt: now - 40 * 60_000,
+      updatedAt: now - 10_000
+    })
+    sessions.push({
+      id: SID,
+      chatId: 'cshell',
+      parentSessionId: null,
+      parentToolCallId: null,
+      depth: 0,
+      model: cfg.model,
+      title: 'Principal',
+      task: null,
+      status: 'idle',
+      createdAt: now - 40 * 60_000
+    })
+    const log = (pid: string): string => `${HOME}/.config/ClearChat/processes/cshell-${pid}.log`
+    processes.push(
+      {
+        ...processes[0],
+        id: 'p1',
+        chatId: 'cshell',
+        sessionId: SID,
+        startedAt: now - 30 * 60_000,
+        logFile: log('p1')
+      },
+      {
+        ...processes[0],
+        id: 'p2',
+        chatId: 'cshell',
+        sessionId: SID,
+        name: '',
+        command: 'npm test',
+        pid: null,
+        status: 'exited',
+        exitCode: 1,
+        startedAt: now - 29 * 60_000,
+        endedAt: now - 12 * 60_000,
+        lines: 412,
+        lastLine: 'Tests: 2 failed, 41 passed, 43 total',
+        logFile: log('p2')
+      }
+    )
+    const call = (tid: string, args: unknown): StoredMessage['message'] => ({
+      role: 'assistant',
+      content: '',
+      tool_calls: [
+        { id: tid, type: 'function', function: { name: 'shell', arguments: JSON.stringify(args) } }
+      ]
+    })
+    const done = (j: ShellJobMeta, tail: string, at: number, inMemory = true): StoredMessage =>
+      msg(
+        SID,
+        {
+          role: 'user',
+          content: shellDoneText(j, tail, {
+            logHint: inMemory
+              ? `shell_logs id=${j.id} (pattern, since_line), read_file ou search_files`
+              : 'read_file ou search_files'
+          })
+        },
+        { kind: 'shell-done', synthetic: true, shellJob: j },
+        at
+      )
+    messages.push(
+      done(
+        {
+          id: 'p4',
+          name: 'emulador',
+          command: 'emulator -avd Pixel_8 -no-snapshot',
+          exitCode: null,
+          durationMs: 47 * 60_000,
+          endedBy: 'app-closed',
+          logPath: log('p4')
+        },
+        'INFO    | Boot completed in 21843 ms\nINFO    | Increasing screen off timeout',
+        now - 38 * 60_000,
+        false
+      ),
+      msg(
+        SID,
+        { role: 'user', content: 'Sobe o servidor e roda os testes.' },
+        {},
+        now - 31 * 60_000
+      ),
+      msg(
+        SID,
+        call('tc_sh1', { command: 'npm run dev', name: 'vite', wait_for: 'ready in' }),
+        {},
+        now - 30.5 * 60_000
+      ),
+      msg(
+        SID,
+        {
+          role: 'tool',
+          tool_call_id: 'tc_sh1',
+          content: `[wait_for casou em 2 s:   VITE v5.4.2  ready in 812 ms — o comando segue em segundo plano como p1]\n[processo p1 "vite" · rodando há 2 s (pid 4242)]\ncomando: npm run dev\ncwd: ${HOME}/projetos/clearchat\nlog completo: ${log('p1')}\n--- saída (3 linhas até agora) ---\n1\t> clearchat@0.14.0 dev\n2\t\n3\t  VITE v5.4.2  ready in 812 ms\n[próximo: shell_logs id=p1 since_line=3 para ler só o que for novo; shell_stop id=p1 para encerrar — você será avisado quando ele terminar]`
+        },
+        { toolStatus: 'ok', approval: { item: 'processes', mode: 'always' } },
+        now - 30.5 * 60_000
+      ),
+      msg(SID, call('tc_sh2', { command: 'npm test' }), {}, now - 30 * 60_000),
+      msg(
+        SID,
+        {
+          role: 'tool',
+          tool_call_id: 'tc_sh2',
+          content:
+            '> clearchat@0.14.0 test\n> vitest run\n\n ✓ src/shared/tools.test.ts (41)\n[passou de 10 min: continua em segundo plano como p2 — shell_logs id=p2 para acompanhar, shell_stop id=p2 para encerrar; você será avisado quando terminar]'
+        },
+        { toolStatus: 'ok', approval: { item: 'commands', mode: 'always' } },
+        now - 20 * 60_000
+      ),
+      msg(
+        SID,
+        {
+          role: 'assistant',
+          content:
+            'O servidor está no ar (p1). Os testes passaram de 10 min e seguem em segundo plano (p2): te aviso quando terminarem.'
+        },
+        {},
+        now - 20 * 60_000
+      ),
+      done(
+        {
+          id: 'p2',
+          command: 'npm test',
+          exitCode: 1,
+          durationMs: 17 * 60_000 + 12_000,
+          endedBy: 'exit',
+          logPath: log('p2')
+        },
+        '[… 382 linhas anteriores — use shell_logs]\n383\t FAIL  src/main/tools/processes.test.ts > shell em segundo plano\n384\tAssertionError: expected 1 to equal 0\n411\t Test Files  1 failed | 12 passed (13)\n412\tTests: 2 failed, 41 passed, 43 total',
+        now - 12 * 60_000
+      ),
+      msg(
+        SID,
+        {
+          role: 'assistant',
+          content:
+            'Os testes terminaram com **2 falhas** em `processes.test.ts` (código 1). Quer que eu olhe?'
+        },
+        {},
+        now - 12 * 60_000
+      ),
+      done(
+        {
+          id: 'p3',
+          name: 'watch',
+          command: 'npx tsc --noEmit --watch',
+          exitCode: null,
+          signal: 'SIGTERM',
+          durationMs: 6 * 60_000,
+          endedBy: 'user',
+          logPath: log('p3')
+        },
+        '57\t[14:02:11] Found 0 errors. Watching for file changes.',
+        now - 5 * 60_000
+      ),
+      msg(
+        SID,
+        { role: 'assistant', content: 'Certo, o watch do tsc foi parado por você.' },
+        {},
+        now - 5 * 60_000
+      )
+    )
+  }
+
   const resolveQuestion = (qid: string, content: string, meta: StoredMessage['meta']): void => {
     const q = questions.find((x) => x.id === qid)
     if (!q) return
@@ -2447,7 +2705,15 @@ export function createMockApi(scenario: string): ClearApi {
     providers: {
       list: () => delay(providers),
       create: async (p) => {
-        const np = { ...p, kind: providerKind(p), id: id('p'), createdAt: Date.now() }
+        // as mesmas regras do main (id do formulário, ChatGPT só já conectado)
+        const err = newProviderError({
+          id: p.id,
+          kind: providerKind(p),
+          exists: (pid) => providers.some((x) => x.id === pid),
+          chatgptLoggedIn: (pid) => chatgptLogins.has(pid)
+        })
+        if (err) throw new Error(err)
+        const np = { ...p, kind: providerKind(p), id: p.id ?? id('p'), createdAt: Date.now() }
         providers.push(np)
         return delay(np)
       },
@@ -2465,11 +2731,42 @@ export function createMockApi(scenario: string): ClearApi {
       listModels: () => delay(models, 300),
       test: () => delay({ ok: true, modelCount: 342 }, 600)
     },
+    // ChatGPT: login FALSO (nada abre o navegador): "entra" em ~0,8 s como voce@exemplo.com; o
+    // Cancelar no meio vira "login cancelado"; `window.__clearMockChatgptFail = 'texto'` faz o
+    // próximo login falhar com esse erro (specs)
     chatgpt: {
-      status: async () => ({ loggedIn: false }),
-      login: async () => ({ ok: false, error: 'indisponível no mock' }),
-      cancelLogin: async () => {},
-      logout: async () => ({ revoked: true })
+      status: async (pid) => ({
+        loggedIn: chatgptLogins.has(pid),
+        ...(chatgptLogins.has(pid) ? { email: chatgptLogins.get(pid) } : {})
+      }),
+      login: async (pid) => {
+        const w = window as unknown as { __clearMockChatgptFail?: string }
+        const fail = w.__clearMockChatgptFail
+        delete w.__clearMockChatgptFail
+        const r = await new Promise<'ok' | 'cancel'>((res) => {
+          const t = setTimeout(() => res('ok'), 800)
+          chatgptPending.set(pid, () => {
+            clearTimeout(t)
+            res('cancel')
+          })
+        })
+        chatgptPending.delete(pid)
+        if (r === 'cancel') return { ok: false as const, error: 'login cancelado' }
+        if (fail) return { ok: false as const, error: fail }
+        chatgptLogins.set(pid, 'voce@exemplo.com')
+        return { ok: true as const, email: 'voce@exemplo.com' }
+      },
+      cancelLogin: async (pid) => {
+        chatgptPending.get(pid)?.()
+      },
+      logout: async (pid) => {
+        chatgptLogins.delete(pid)
+        return { revoked: true }
+      },
+      discard: async (pid) => {
+        chatgptPending.get(pid)?.()
+        if (!providers.some((p) => p.id === pid)) chatgptLogins.delete(pid)
+      }
     },
     engines: {
       quota: async () => null
@@ -2531,6 +2828,14 @@ export function createMockApi(scenario: string): ClearApi {
     sessions: {
       list: (cid) => delay(sessions.filter((s) => s.chatId === cid)),
       messages: (sid) => delay(messages.filter((m) => m.sessionId === sid)),
+      activity: (cid) => {
+        const out: Record<string, number> = {}
+        for (const s of sessions.filter((x) => x.chatId === cid)) {
+          const own = messages.filter((m) => m.sessionId === s.id).map((m) => m.createdAt)
+          out[s.id] = Math.max(s.createdAt, ...own)
+        }
+        return delay(out)
+      },
       // modelo de um subagente (pílula do composer na subsessão)
       setModel: async (sid, ref) => {
         const s = sessions.find((x) => x.id === sid)
@@ -2923,6 +3228,34 @@ export function createMockApi(scenario: string): ClearApi {
       // como o main: parar (ou dispensar um encerrado) tira da lista
       stop: async (chatId, pid) => {
         const i = processes.findIndex((x) => x.chatId === chatId && x.id === pid)
+        // shell-bg: parar um que roda grava o aviso shell-done "parado pelo usuário" (como o main)
+        const was = i >= 0 ? processes[i] : null
+        if (scenario === 'shell-bg' && was?.status === 'running') {
+          const chat = chats.find((c) => c.id === chatId)
+          const j: ShellJobMeta = {
+            id: was.id,
+            ...(was.name ? { name: was.name } : {}),
+            command: was.command,
+            exitCode: null,
+            signal: 'SIGTERM',
+            durationMs: Date.now() - was.startedAt,
+            endedBy: 'user',
+            logPath: was.logFile
+          }
+          const m = msg(
+            chat?.mainSessionId ?? was.sessionId,
+            {
+              role: 'user',
+              content: shellDoneText(j, `${was.lines}\t${was.lastLine}`, {
+                logHint: `shell_logs id=${was.id} (pattern, since_line), read_file ou search_files`
+              })
+            },
+            { kind: 'shell-done', synthetic: true, shellJob: j },
+            Date.now()
+          )
+          messages.push(m)
+          setTimeout(() => emit({ type: 'message-added', message: m }), 50)
+        }
         if (i >= 0) {
           processes.splice(i, 1)
           emit({

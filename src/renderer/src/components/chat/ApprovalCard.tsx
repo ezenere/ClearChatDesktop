@@ -22,7 +22,7 @@ import { groupHeadings } from '@shared/shellParse'
 import {
   isListItem,
   ITEM_LABEL,
-  ITEM_TOOL,
+  ITEM_TOOL_LABEL,
   type ApprovalItemDecision
 } from '@shared/approvalPolicy'
 import type {
@@ -221,7 +221,7 @@ function ListsPrompt({
         </span>
         <span className="ml-auto shrink-0 text-[12px] text-faint">
           {ITEM_LABEL[item]} · {request.smartApprove ? 'listas + Smart-Approve' : 'listas'} ·{' '}
-          <span className="font-mono">{ITEM_TOOL[item]}</span>
+          <span className="font-mono">{ITEM_TOOL_LABEL[item]}</span>
         </span>
       </div>
       {request.smartApprove && (

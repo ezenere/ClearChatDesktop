@@ -19,6 +19,8 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
 
 const TMP = mkdtempSync(join(tmpdir(), 'cc-runner-'))
 const BIN = join(TMP, 'bin')
@@ -393,7 +395,7 @@ test('motor no runner: outro provedor respondeu no meio → o histórico é impo
   repo.messagesRepo.append(
     s.id,
     { role: 'assistant', content: 'resposta do GPT' },
-    { model: 'gpt-6.1' },
+    { model: 'gpt-6.1', providerName: 'OpenAI' },
     u.id
   )
   const n0 = runs().length
@@ -417,9 +419,21 @@ test('motor no runner: outro provedor respondeu no meio → o histórico é impo
     texts.some((t) => t.includes('resposta do GPT')),
     'a resposta do outro provedor foi importada'
   )
+  // 1.23.0 (@shared/modelNotices): a troca vai ao modelo — a do GPT na mensagem importada antes da
+  // resposta dele; a de volta ao Claude Code (chamada em curso) no começo do que vai pelo stdin
+  assert.ok(
+    texts.some((t) =>
+      t.includes(
+        'agora responde gpt-6.1 pelo provedor \\"OpenAI\\"; antes era haiku pelo provedor \\"Claude Code\\".]\\n\\npergunta pro GPT'
+      )
+    ),
+    texts.join('\n')
+  )
   assert.deepEqual(
     r.stdin.message.content.map((b: any) => b.text),
-    ['e agora, Claude?']
+    [
+      '[Troca de modelo: agora responde haiku pelo provedor "Claude Code"; antes era gpt-6.1 pelo provedor "OpenAI".]\n\ne agora, Claude?'
+    ]
   )
   assert.equal(cursors.engineCursors.get(sid)!.nativeSessionId, id)
 })
@@ -593,4 +607,171 @@ test('Antigravity no runner: o system prompt mudou → não retoma a conversa an
   const imp = after.find((l) => l.imported)
   assert.ok(imp, 'montou uma conversa nova (importada)')
   assert.notEqual(cursors.engineCursors.get(sid)!.promptHash, first.promptHash)
+})
+
+// ---------------- busca de tools no motor (versão local pela ponte) ----------------
+
+test('motor no runner: a tool_search da ponte segue o modo da request do CLI — mesmo depois de uma request de API no modo nativo na sessão', async () => {
+  const { repo } = await load()
+  const { setNativeTestHosts } = await import('../src/main/agent/request.ts')
+  // provedor de API falso no papel da Anthropic oficial (busca nativa): responde "ok" a tudo
+  const bodies: string[] = []
+  const srv = createServer((req, res) => {
+    let d = ''
+    req.on('data', (c) => (d += c))
+    req.on('end', () => {
+      if (req.method !== 'POST') {
+        res.writeHead(200, { 'Content-Type': 'application/json' })
+        res.end(JSON.stringify({ data: [] }))
+        return
+      }
+      bodies.push(d)
+      const ev = [
+        { type: 'message_start', message: { model: 'claude-sonnet-5-5', usage: {} } },
+        { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+        { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'ok' } },
+        { type: 'content_block_stop', index: 0 },
+        { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 1 } },
+        { type: 'message_stop' }
+      ]
+      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
+      res.end(ev.map((e) => `event: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`).join(''))
+    })
+  })
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r))
+  setNativeTestHosts(['127.0.0.1'])
+  try {
+    const api = repo.providersRepo.create({
+      name: 'Anthropic falsa',
+      kind: 'anthropic',
+      baseUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1`,
+      apiKey: 'sk-ant-falsa',
+      headers: {}
+    } as any)
+    const sid = await newChat({ enabledTools: ['read_file', 'list_dir', 'datetime'] })
+    const chatId = repo.sessionsRepo.get(sid)!.chatId
+    const engine = repo.chatsRepo.get(chatId)!.config.providerId
+    // 1) uma request de API no modo nativo (o modo da sessão fica 'native-anthropic')
+    repo.chatsRepo.update(chatId, { config: { providerId: api.id, model: 'claude-sonnet-5-5' } })
+    await turn(sid, 'oi')
+    assert.equal(bodies.length, 1)
+    assert.match(bodies[0], /"defer_loading":true/, 'a request de API foi no modo nativo')
+    // 2) troca para o Claude Code: as tools vão compactas pela ponte e o modelo chama a tool_search
+    repo.chatsRepo.update(chatId, { config: { providerId: engine, model: 'haiku' } })
+    scenario('tool', { toolName: 'tool_search', toolArgs: { names: ['list_dir'] } })
+    const n0 = runs().length
+    const msgs = await turn(sid, 'liste a pasta')
+    const bridge = readFileSync(LOG, 'utf8')
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l))
+      .filter((l) => l.bridgeTools)
+      .at(-1)
+    assert.ok(runs().length > n0, 'o turno foi pelo CLI')
+    assert.ok(bridge.bridgeTools.includes('tool_search'), 'a ponte serviu a tool_search')
+    assert.equal(bridge.bridgeResult.isError, undefined, JSON.stringify(bridge.bridgeResult))
+    const t = msgs.filter((m) => m.message.role === 'tool').at(-1)
+    assert.equal(t.meta.toolStatus, 'ok', String(t.message.content))
+    const defs = JSON.parse(String(t.message.content))
+    assert.equal(defs[0].name, 'list_dir')
+    assert.ok(defs[0].parameters.properties.path, 'a definição completa da compacta')
+    // a resposta do motor registra o modo em que foi gerada (como as de API)
+    const a = msgs.find((m) => m.message.role === 'assistant' && m.message.tool_calls)
+    assert.equal(a.meta.toolSearch?.mode, 'local')
+  } finally {
+    setNativeTestHosts([])
+    srv.close()
+  }
+})
+
+test('motor no runner: chamadas de read_file de outro provedor entram na sessão importada como a Read nativa (file_path absoluto); a Read do CLI volta como read_file para a API', async () => {
+  const { repo, runner } = await load()
+  scenario('text')
+  const sid = await newChat({ enabledTools: ['read_file', 'list_dir'] })
+  const s = repo.sessionsRepo.get(sid)!
+  // histórico de "outro provedor": read_file com caminho relativo + list_dir
+  const u = repo.messagesRepo.append(s.id, { role: 'user', content: 'leia o a.txt' }, {})
+  const a = repo.messagesRepo.append(
+    s.id,
+    {
+      role: 'assistant',
+      content: null,
+      tool_calls: [
+        {
+          id: 'call_r',
+          type: 'function',
+          function: { name: 'read_file', arguments: '{"path":"a.txt","offset":2,"limit":3}' }
+        },
+        { id: 'call_l', type: 'function', function: { name: 'list_dir', arguments: '{}' } }
+      ]
+    },
+    { model: 'gpt-6.1' },
+    u.id
+  )
+  const t1 = repo.messagesRepo.append(
+    s.id,
+    { role: 'tool', tool_call_id: 'call_r', content: '2\tB' },
+    {},
+    a.id
+  )
+  const t2 = repo.messagesRepo.append(
+    s.id,
+    { role: 'tool', tool_call_id: 'call_l', content: 'a.txt' },
+    {},
+    t1.id
+  )
+  repo.messagesRepo.append(s.id, { role: 'assistant', content: 'li' }, { model: 'gpt-6.1' }, t2.id)
+  const n0 = runs().length
+  await turn(sid, 'e agora?')
+  const id = arg(runs()[n0], '--resume')!
+  const file = join(
+    TMP,
+    '.claude',
+    'projects',
+    join(TMP, 'engines', 'claude-code').replace(/[^A-Za-z0-9]/g, '-'),
+    `${id}.jsonl`
+  )
+  const raw = readFileSync(file, 'utf8')
+  const uses = raw
+    .trim()
+    .split('\n')
+    .map((l) => JSON.parse(l))
+    .flatMap((l) => l.message.content)
+    .filter((b: any) => b.type === 'tool_use')
+  assert.deepEqual(
+    uses.map((b: any) => [b.name, b.input]),
+    [
+      ['Read', { file_path: join(TMP, 'a.txt'), offset: 2, limit: 3 }],
+      ['mcp__tools__list_dir', {}]
+    ]
+  )
+  assert.ok(
+    !raw.includes('mcp__tools__read_file'),
+    'nenhuma chamada a uma tool que não existe no CLI'
+  )
+  assert.ok(raw.includes('2\\tB'), 'o resultado vai como veio')
+  // a Read que o próprio CLI rodou fica gravada como Read; a request de API a leva como read_file
+  scenario('builtin')
+  await turn(sid, 'abra o pdf')
+  const read = repo.messagesRepo
+    .path(sid)
+    .flatMap((m) => m.message.tool_calls ?? [])
+    .find((c: any) => c.id === 'toolu_R')
+  assert.equal(read.function.name, 'Read', 'o histórico salvo não muda')
+  const api = repo.providersRepo.create({
+    name: 'OpenAI falsa',
+    kind: 'openai',
+    baseUrl: 'http://127.0.0.1:9/v1',
+    apiKey: 'sk-falsa',
+    headers: {}
+  } as any)
+  repo.chatsRepo.update(s.chatId, { config: { providerId: api.id, model: 'gpt-6.1' } })
+  const p = runner.previewRequest(sid) as any
+  const req = p.request ?? p
+  const sentCalls = req.body.messages.flatMap((m: any) => m.tool_calls ?? [])
+  const r = sentCalls.find((c: any) => c.id === 'toolu_R')
+  assert.equal(r.function.name, 'read_file')
+  assert.deepEqual(JSON.parse(r.function.arguments), { path: '/x/tool-results/a.pdf' })
+  assert.ok(sentCalls.some((c: any) => c.id === 'call_r' && c.function.name === 'read_file'))
+  assert.ok(!sentCalls.some((c: any) => c.function.name === 'Read'))
 })

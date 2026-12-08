@@ -8,7 +8,7 @@
 //
 // Puro (sem Node/Electron/DOM): o desktop e o mobile (vendora este arquivo) usam os mesmos nomes.
 import { TOOL_LABELS, TOOL_NAMES } from './tools'
-import type { ToolName } from './types'
+import { SHELL_JOB_TOOL_RENAMES, type ToolName } from './types'
 
 /** Tipo de aparelho que roda o turno. */
 export type DeviceKind = 'computer' | 'phone'
@@ -23,10 +23,10 @@ export const COMPUTER_TOOL_NAMES: readonly ToolName[] = [
   'write_file',
   'edit_file',
   'shell',
-  'process_start',
-  'process_logs',
-  'process_list',
-  'process_stop'
+  // desde 1.24.0 (antes process_start/process_logs/process_list/process_stop — aliases em TOOL_ALIASES)
+  'shell_logs',
+  'shell_list',
+  'shell_stop'
 ]
 
 /**
@@ -86,7 +86,8 @@ export const APP_TOOL_NAMES: readonly ToolName[] = [...TOOL_NAMES, ...PHONE_TOOL
 
 /** Tipo de aparelho de que a tool depende; null = roda em qualquer um. */
 export function toolDevice(name: string): DeviceKind | null {
-  const n = name === 'bash' ? 'shell' : name
+  // nomes antigos: bash e, desde 1.24.0, process_* (→ shell / shell_*)
+  const n = name === 'bash' ? 'shell' : (SHELL_JOB_TOOL_RENAMES[name] ?? name)
   if ((COMPUTER_TOOL_NAMES as readonly string[]).includes(n)) return 'computer'
   if ((COMPUTER_RUNTIME_TOOL_NAMES as readonly string[]).includes(n)) return 'computer'
   if (isPhoneTool(n)) return 'phone'

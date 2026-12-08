@@ -456,8 +456,8 @@ test('modos: padrão global, override do chat, normalização', () => {
     'always'
   )
   assert.equal(effectiveMode(null, null, 'pages'), 'lists')
-  assert.ok(!CONFIRM_TOOLS.includes('process_stop'), 'process_stop nunca pede confirmação')
-  assert.equal(approvalRoute({}, null, 'process_stop').kind, 'run')
+  assert.ok(!CONFIRM_TOOLS.includes('shell_stop'), 'shell_stop nunca pede confirmação')
+  assert.equal(approvalRoute({}, null, 'shell_stop').kind, 'run')
   assert.equal(approvalRoute({ approvalModes: { commands: 'smart' } }, null, 'shell').kind, 'user')
   assert.equal(
     approvalRoute(
@@ -645,7 +645,7 @@ test('itens novos: write_file/edit_file/send_to_chat/delegate_task — padrão S
     smartMissing: true
   })
   // leitura e afins nunca são itens
-  for (const t of ['read_file', 'list_dir', 'process_stop', 'ask_user', 'read_history'] as const)
+  for (const t of ['read_file', 'list_dir', 'shell_stop', 'shell_logs', 'ask_user'] as const)
     assert.equal(approvalRoute({ smartApprove: judge }, { commands: 'smart' }, t).kind, 'run', t)
 })
 
@@ -1200,7 +1200,7 @@ test('Smart-Approve: o juiz vê a decomposição ({{commands}})', async () => {
     /never automatic: .*expansão local/
   )
   assert.match(
-    commandsBlock('process_start', { command: 'ssh h uptime' }),
+    commandsBlock('shell', { command: 'ssh h uptime', background: true }),
     /^\nDecomposed commands/
   )
   assert.equal(commandsBlock('web_search', { query: 'x' }), '')

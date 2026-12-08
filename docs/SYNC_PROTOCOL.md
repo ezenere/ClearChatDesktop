@@ -1,6 +1,6 @@
 # ClearChat Sync — Protocolo v1 (contrato)
 
-> **Versão do protocolo: 1.21.0** · status: contrato inicial (ainda sem implementação) · data: 2026-12-07
+> **Versão do protocolo: 1.25.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-07
 >
 > ⚠️ **AVISO — CONTRATO COMPARTILHADO ENTRE OS REPOSITÓRIOS**
 > Fonte única: `docs/SYNC_PROTOCOL.md` e `docs/test-vectors/` do repositório pai `ezenere/ClearChat`.
@@ -733,7 +733,8 @@ ChatConfig.overrides?: { [unidade: string]: true }   // unidades próprias do ch
 
 **Tools de um tipo de aparelho (desde 1.10.0).** Algumas tools só rodam num tipo de aparelho: **só no
 computador** — `list_dir`, `read_file`, `search_files`, `find_files`, `present_file`, `write_file`,
-`edit_file`, `shell`, `process_start`, `process_logs`, `process_list`, `process_stop` (e as skills,
+`edit_file`, `shell`, `shell_logs`, `shell_list`, `shell_stop` (desde 1.24.0; antes `process_start`,
+`process_logs`, `process_list`, `process_stop` — ver "Shell em segundo plano" abaixo) (e as skills,
 `config.skills`) e, desde 1.15.0, `schedule`, `schedule_list`, `schedule_stop` (agendamentos — precisam
 do app aberto o tempo todo; **não** contam como ferramentas locais na §8.9); **só no celular** —
 `get_location`, `nearby_places`. A lista de tools do chat (a
@@ -756,6 +757,47 @@ Vale também para `voice.tools.enabledTools`. Regras:
   causa do aparelho): uma vez por dispositivo, depois de um pull completo, o cliente DEVERIA tirar de
   `overrides` de cada chat as unidades `enabledTools.<t>` de tools de um tipo de aparelho em que o chat
   nunca rodou (mesmo critério da migração) e enviar os chats alterados.
+
+**Shell em segundo plano (desde 1.24.0).** O `shell` passa a cobrir os comandos longos e os que ficam
+rodando; as tools de processos viram tools do shell:
+- `shell` ganha `background?: boolean` (começa já em segundo plano), `wait_for?: string` (regex: espera
+  uma linha da saída casar, ex.: "servidor pronto", e devolve com o comando seguindo em segundo plano) e
+  `name?`. Sem `background`, o comando roda em primeiro plano até `timeout_ms` (padrão 10 min, sem teto);
+  passando disso ele **não** é encerrado: continua em segundo plano e o resultado diz isso com o id dele
+  (o modelo decide se espera ou encerra). Um comando em segundo plano que termina sozinho gera a mensagem
+  `kind: 'shell-done'` (§4.3.8); encerrado pelo próprio agente com `shell_stop`, não.
+- **Renomes:** `process_logs` → `shell_logs`, `process_list` → `shell_list`, `process_stop` → `shell_stop`;
+  `process_start` deixa de existir (é o `shell` com `background`). Nas listas de tools (`enabledTools`,
+  `voice.tools.enabledTools`, `toolsFull`) e nas unidades `enabledTools.<t>` de `overrides`, escritores
+  ≥ 1.24.0 gravam os nomes novos quando regravam o registro (`process_start` sai; se ele estava ligado e o
+  `shell` não, liga o `shell`); leitores ≥ 1.24.0 aceitam os antigos como alias. As listas antigas de
+  aprovação (`autoApprove`, `smartApprove.tools`, do formato anterior aos itens de aprovação) ficam como
+  estão: nelas `process_start` continua valendo como o item **Processos**.
+- **Aprovação:** o `shell` com `background` ou `wait_for` usa o item **Processos** (`approvalModes.processes`);
+  em primeiro plano, o item **Comandos** — mesmo que passe do tempo e siga em segundo plano (vale a
+  aprovação do início).
+  Mensagens antigas não são regravadas: na cópia enviada ao modelo o host converte as chamadas antigas
+  (`process_start {command, name?, wait_for?, timeout_s?}` → `shell {command, background: true, name?,
+  wait_for?}`; o `cwd` antigo sai — o resultado gravado já mostra o diretório; as outras só pelo nome). Apps < 1.24.0 não conhecem os nomes novos: preservam-nos e um
+  computador antigo que hospede o chat fica sem as tools de processos até atualizar.
+
+**Subagente isolado num worktree (desde 1.25.0).** No computador, o `delegate_task` ganha
+`worktree?: string[]` — repositórios git (caminhos relativos à raiz do chat; `"."` = a própria raiz) em
+que o subagente trabalha numa cópia própria (`git worktree`, partindo do estado atual, inclusive as
+mudanças ainda não commitadas), para vários subagentes editarem o mesmo repositório sem se atrapalhar.
+Nada é commitado: ao terminar, as mudanças dele ficam guardadas como um patch por repositório e o agente
+pai as vê, aplica na árvore original ou descarta com a tool **`subagent_changes`** `{ id, action: 'show' |
+'apply' | 'discard' }` (só no computador; vem junto com o `delegate_task`, como o `check_subagents`, e não é
+uma unidade escolhível de `enabledTools`). Aplicar mostra os conflitos em vez de sobrescrever o que mudou
+na árvore original. No celular o parâmetro não existe (sem git): hosts que não o conhecem o ignoram e o
+subagente roda na raiz normal.
+
+**Limpeza de subagentes parados (desde 1.25.0).** O host de um chat PODE apagar sozinho as sessões de
+subagente (profundidade ≥ 1) paradas há mais de 30 dias — sem atividade nelas nem nos descendentes, sem
+estar rodando ou esperando e sem resultado pendente para o pai —, com a subárvore, pela exclusão comum
+(tombstone da `session` e das mensagens, §7.7). Só o dispositivo que hospeda o chat faz isso. O resultado
+que o subagente entregou continua na sessão do pai; leitores DEVEM aguentar um `meta.subSessionId` de
+sessão que não existe mais (ex.: "subagente apagado").
 
 **Tools compactadas e `datetime` (desde 1.11.0).**
 ```ts
@@ -1115,6 +1157,57 @@ Leitores DEVERIAM mostrar "Interrompida pelo usuário" na resposta interrompida;
 marca e o raciocínio (não o `content`). A extração de memórias, a busca e as prévias da lista PODEM
 ignorar o marcador.
 
+**Troca de modelo no contexto (desde 1.23.0).** Para o modelo saber em que modelo e provedor está (e
+escolher certo, por exemplo, o modelo dos subagentes), o host ≥ 1.23.0 DEVE, só na cópia enviada ao
+modelo, derivar um aviso em cada **ponto de troca** — a 1ª resposta cujo par (modelo, provedor) difere
+do da resposta anterior da mesma sessão, pela mesma comparação do separador acima (`modelSwitchIds`) — e
+também na chamada em curso quando o par dela difere do da última resposta comparável. Texto exato:
+```
+[Troca de modelo: agora responde <novo> pelo provedor "<provedor novo>"; antes era <antigo> pelo provedor "<provedor antigo>".]
+```
+`<novo>`/`<antigo>` = `modelName (model)` quando há nome diferente do id, senão só o `model` (o id, que é
+o que se usa para escolher modelo). Como id vale o que o host **pediu** quando ele o conhece (o
+`meta.model` gravado pode ser o que o provedor devolveu — um id datado ou um apelido resolvido —, e o
+aviso não deve mudar depois de gravada a resposta); senão o `meta.model`. Sem `providerName` de um dos
+lados, a parte `pelo provedor "…"` dele sai. Lugar: **logo antes da resposta do modelo novo** — no começo
+da mensagem `role: 'user'` imediatamente anterior a ela (parte de texto separada no começo; em texto,
+seguido de uma linha em branco); se o que vem antes da resposta é resultado de tool (troca no meio do
+turno), como **texto do usuário** logo depois dos resultados de tool, nunca dentro deles (texto dentro
+de uma saída de tool pode ser imitado pelo que a tool leu): no formato da Anthropic, um bloco de texto
+depois dos `tool_result` da mesma mensagem; em Chat Completions, uma mensagem `user` depois das `tool`;
+na Responses, uma mensagem do usuário depois dos `function_call_output`; nos motores de assinatura, a
+mensagem nova do turno. A chamada em curso põe o aviso no mesmo lugar em que
+ele ficará quando a resposta for gravada (o prefixo do cache não muda nas chamadas seguintes). Troca
+antes da fronteira de compactação não gera aviso. Sessão sem resposta anterior (1ª chamada,
+subagente novo): sem aviso.
+
+**Falha do provedor (desde 1.23.0).** A mensagem de erro do turno (`meta.kind: 'error'`, só exibição)
+PODE ter
+```ts
+MessageMeta.failure?: { kind: 'credit' | 'limit',
+                        resetsAt?: number,   // ms desde a época: quando o limite volta (se o provedor informa)
+                        window?: string }    // rótulo curto da janela do limite ('5 h', 'semana'…), se conhecido
+```
+junto com `meta.model`, `meta.modelName` e `meta.providerName` da chamada que falhou. `credit` = a conta
+do provedor está sem crédito ou saldo (ex.: HTTP 402, "credit balance is too low", `insufficient_quota`);
+`limit` = o limite de uso de uma assinatura acabou (as janelas dos motores de assinatura e da assinatura
+ChatGPT, §4.3.1). Rate limit comum de API (429 de requisições por minuto, que se resolve com nova
+tentativa) NÃO é `limit`. A classificação é do host que fez a chamada; leitores sem o campo mostram o
+erro como antes. O host ≥ 1.23.0 DEVE, só na cópia enviada ao modelo, derivar no começo da 1ª mensagem
+`role: 'user'` depois de cada mensagem de erro com `failure` (exceto a fronteira de compactação; outra
+resposta no meio NÃO anula este aviso) o texto exato:
+```
+credit:          [Sem crédito no provedor "<provedor>": a chamada a <modelo> falhou.]
+limit com volta: [Limite de uso atingido no provedor "<provedor>"<janela>: a chamada a <modelo> falhou; o limite volta às HH:MM de DD/MM/AAAA (<fuso IANA>).]
+limit sem volta: [Limite de uso atingido no provedor "<provedor>"<janela>: a chamada a <modelo> falhou.]
+```
+`<modelo>` como na troca de modelo; `<janela>` = ` (janela de <window>)` quando houver; a hora no fuso
+do host. Um aviso por mensagem de erro. Na mesma mensagem do usuário a ordem é: avisos de falha, aviso de
+interrupção, aviso de troca de modelo, notas da chamada de voz, conteúdo (o arquivo selecionado continua
+no fim). Um subagente que termina por uma falha com `failure` DEVERIA devolver ao agente pai (resultado
+do `delegate_task`) só essa frase, sem o resto do erro HTTP. Leitores PODEM mostrar a mesma frase no lugar
+do texto cru do erro (deixando o texto cru à mão, ex.: numa dica).
+
 **Arquivo selecionado (desde 1.13.0).** Uma mensagem `role: 'user'` PODE ter
 ```ts
 MessageMeta.openFile?: { path: string }   // o arquivo que o usuário tinha selecionado ao enviar
@@ -1143,6 +1236,24 @@ MessageMeta.schedule?:
 ```
 Clientes DEVERIAM mostrá-las como cards (disparo com o lembrete e a saída da tool; aviso com os ids) com o
 texto exato visível. Leitores < 1.15.0 ignoram `schedule`.
+
+**Comando em segundo plano terminado (desde 1.24.0).** Quando um comando do `shell` em segundo plano
+(§4.3.6, "Shell em segundo plano") termina sozinho — ou é encerrado pelo usuário, ou some porque o app
+fechou —, o host grava na sessão que o iniciou uma mensagem `role: 'user'`, `synthetic: true`,
+`meta.kind: 'shell-done'` — vai ao modelo como qualquer mensagem do usuário e acorda a sessão como um
+disparo de agendamento; o caso `app-closed` é gravado no início seguinte **sem** acordar a sessão (como
+o aviso de agendamentos cancelados) e, sem código nem sinal conhecidos, o cabeçalho diz que o app
+fechou — com
+```ts
+MessageMeta.shellJob?: { id: string, name?: string, command: string /* ≤ 500 caracteres */,
+                         exitCode: number | null, signal?: string, durationMs: number,
+                         endedBy?: 'exit' | 'user' | 'app-closed', logPath?: string }
+```
+e `content` começando por `[Comando em segundo plano terminou: <id>` (+ ` "<name>"`) seguido do código de
+saída (ou sinal) e da duração, depois as últimas linhas da saída e o caminho do log completo. Com o
+turno em andamento, entra no próximo passo; com a sessão ociosa, começa um turno. Clientes DEVERIAM
+mostrá-la como card (comando, código, duração, últimas linhas). Leitores < 1.24.0 mostram o `content`
+como uma mensagem do usuário.
 
 **Voz no histórico (desde 1.5.0)** — campos opcionais de `MessageMeta`, só exibição/custos (nunca
 mudam o que vai ao modelo; numa resposta interrompida o `content` já é só o trecho ouvido e o resto fica
@@ -1537,6 +1648,7 @@ O servidor valida formato (salt 16 bytes, `n` 12, `c` 48, `kdf` dentro dos limit
 | `GET /sync/changes?since=<seq>&limit=<n>&payload=1` | feed de mudanças (§7.3) |
 | `POST /sync/push` | push atômico (§7.4) |
 | `GET /records?type=<t>&scope=<id>&after=<seq>&limit=<n>&payload=1` | estado atual (sem tombstones), paginado por `seq` → `{ records: [Change], next, has_more, head }` (mesma paginação do feed: repetir com `after=next`) — usado pelo site, mobile, resync e resolução de divergência |
+| `GET /records?type=<t>&scope=<id>&order=desc&before=<seq>&limit=<n>&payload=1` | (desde 1.22.0) o mesmo estado atual em ordem **decrescente** de `seq` (o que mudou por último primeiro): só `seq < before` (`before` ausente = sem teto), mesmo orçamento de página → `{ records: [Change], next, has_more, head, order: 'desc' }`, com `next` = **menor** `seq` devolvido (se vazio: `before`, ou 0 sem `before`); repetir com `before=next`. `before` sem `order=desc`, `after` presente (mesmo `0`) junto com `order=desc`, `before` negativo ou `order` diferente dos valores exatos `asc`/`desc` → `invalid_request`. Servidor < 1.22.0 ignora os dois parâmetros e responde em ordem crescente, sem `order` — o cliente reconhece pela falta do campo (§7.3, "Mais novas primeiro") |
 | `POST /records/fetch` | `{ items: [{ type, id }] }` (≤ 500) → `{ records: [Change] }` (payload de registros omitidos; ~8 MiB por resposta, o resto volta `omitted: true` — §7.2) |
 | `GET /chat-states?since=<ssq>` | estados de host/divergência dos chats (§8.2), incremental por `ssq` → `{ chat_states: [ChatState], state_cursor }` |
 | `POST /chats/{chat_id}/divergence/resolve` | resolução de divergência (§9) → `{ state: ChatState }` (+ `results`, `head`, `chat_heads` como no push, em `keep: 'local'` com itens) |
@@ -1588,6 +1700,22 @@ pendente para o mesmo registro (outbox), aplicar a regra de conflito do tipo (§
 sobrescrever. Mensagens: a unicidade `(session_id, seq)` do app pode colidir no meio de um lote (o
 `insertAt` desloca vários `seq`): mover temporariamente a mensagem local conflitante para `seq` negativo
 e normalizar ao fim do lote; o que ainda estiver negativo espera a próxima revisão (a UI ordena por `seq`).
+
+**Mais novas primeiro (desde 1.22.0).** O feed vem em ordem de `seq`, então num cache vazio (instalação
+nova, resync) as mensagens de um chat chegam das mais antigas para as mais novas. Um cliente PODE, antes
+ou durante o pull, buscar à parte o fim de um chat — o que está aberto na tela e, no primeiro sync, os
+mais recentes da lista — com `GET /records?type=session&scope=X` e `GET /records?type=message&scope=X&
+order=desc&limit=…` (§6.7), e aplicar esses registros com as mesmas regras do pull (revisão, outbox, §9.2).
+O **cursor não muda** por causa disso: ele continua só do feed, que depois entrega os mesmos registros (a
+mesma revisão → só atualiza o `seq`, sem decifrar de novo) e o que veio a mudar. Enquanto o chat não
+estiver completo (o pull ainda não alcançou o `head` em que a busca começou), a tela trata as mensagens
+como a §23.5 (passo 2) trata um histórico parcial: `parentId` que ainda não chegou = raiz, sem seletor
+nem ações de versão; o que falta chega **acima** do que está na tela, sem movê-la. A marca "incompleto"
+é local e sobrevive a um reinício do app (até o feed passar do `head` anotado). Num chat incompleto o
+aparelho NÃO DEVE hospedar (rodar turno, compactar, editar ou criar versões, §8): o histórico mandado
+ao modelo e a mãe das mensagens novas dependem da sessão inteira. Comandos a outro host (controle
+remoto) continuam liberados. Servidor < 1.22.0 responde sem `order` (§6.7): o cliente desiste da busca
+e espera o feed, como antes.
 
 ### 7.4 Push
 
@@ -1898,7 +2026,7 @@ servidor atualizado antes dos clientes.
 | `fs.list` | `{ chatId, path }` | aba Arquivos (`fs.listDir`) do chat no host (desde 1.3.0; só leitura, sem janela — ver "Arquivos do host") |
 | `fs.read` | `{ chatId, path, offset, length }` | visualizador de arquivos do host, um pedaço por comando (desde 1.3.0; só leitura, sem janela) |
 | `schedule.stop` | `{ id }` | Parar um agendamento do chat no host (desde 1.15.0, §4.3.6; sem janela — não escreve conteúdo; o aviso que o agente recebe é o resultado de um disparo, nunca deste comando). Id desconhecido → `rejected`; hosts < 1.15.0 respondem `comando desconhecido` |
-| `history.list` | `{ chatId, type: 'chat'\|'session'\|'message', sessionId?, after: string \| null, limit? }` | histórico de um chat só ao vivo, paginado (desde 1.8.0; só leitura, sem janela — §23.5) |
+| `history.list` | `{ chatId, type: 'chat'\|'session'\|'message', sessionId?, after: string \| null, limit?, order?: 'desc' }` | histórico de um chat só ao vivo, paginado (desde 1.8.0; só leitura, sem janela — §23.5). `order: 'desc'` (desde 1.22.0): as mensagens das mais novas para as mais antigas (§23.5) |
 | `history.changes` | `{ chatId, since: number }` | o que mudou num chat só ao vivo depois de `lseq = since` (desde 1.8.0, §23.5) |
 | `history.item` | `{ chatId, items?: [{ type, id }], piece?: { type, id, offset } }` | itens por id, ou um pedaço de um item grande (desde 1.8.0, §23.5) |
 | `chat.update` | `{ chatId, title?: string, config?: Partial<ChatConfig> /* sem cwd */ }` | renomear / editar a config de um chat só ao vivo (desde 1.8.0, §23.7; nos chats online isso é o registro `chat`, §4.3.6) |
@@ -2053,7 +2181,8 @@ expiração nem entrega na reconexão.
 ### 8.9 Avisos de ferramentas locais e "fixar host"
 
 - `usesLocalTools(chat)` = `config.enabledTools` (a efetiva, desde 1.10.0) contém alguma de `list_dir, read_file, search_files,
-  find_files, write_file, edit_file, shell, process_start, process_logs, process_list, process_stop`
+  find_files, write_file, edit_file, shell, shell_logs, shell_list, shell_stop` (desde 1.24.0; os nomes
+  antigos `process_start`, `process_logs`, `process_list`, `process_stop` continuam contando)
   (e `present_file`, desde 1.10.0 — as tools "só no computador" da §4.3.6)
   (também em `config.voice.tools.enabledTools`, as tools liberadas na chamada de voz — desde 1.5.0), **ou**
   `config.skills.enabled`, **ou** (desde 1.14.0) algum conector ligado em `config.mcpServers` (rodam no
@@ -2897,6 +3026,10 @@ gastem o limite do dono do e-mail ou o bloqueiem.
 | 1.19.0 | 2026-12-01 | Adições compatíveis — **motores de assinatura**: `ProviderKind` ganha `claude-code` e `antigravity` (§4.3.1). O dispositivo que roda o turno dirige o CLI oficial instalado e logado nele (`claude`, `agy`), com a cota da assinatura; o registro `provider` não leva segredo (`baseUrl` = `claude-code://local`/`antigravity://local`, `apiKey` vazio), o login nunca sincroniza. Mensagens no formato de sempre (`usage` sem `cost`). Dispositivo sem o CLI não roda o turno. Apps < 1.19.0: inferem `openai` pela URL e o chat falha com erro de URL. **ChatGPT pela assinatura**: `ProviderKind` ganha `chatgpt` (Responses API com o login "Sign in with ChatGPT" feito em cada dispositivo; `baseUrl` = `https://api.openai.com/v1`, `apiKey` vazio; o login nunca sincroniza; apps < 1.19.0 inferem `openai` e recebem 401). Sem mudança no servidor além da versão. Merge do primeiro login (§12): personas e coleções **semeadas** pela instalação (ids fixos) e não alteradas não contam como dados locais e seguem o online (inclusive o tombstone) em qualquer prioridade. |
 | 1.20.0 | 2026-12-04 | Adição compatível — **caminho dos anexos para as tools** (§4.3.6): `ChatConfig.attachmentPaths` (`boolean`, ausente = ligado; unidade de herança, ausente vale `true`). Ligado, o host acrescenta na cópia enviada, depois de cada anexo de mensagem do usuário, o part `[cópia do anexo "<nome>" (<tipo>, <tamanho>) para as tools: <caminho>]` — o caminho de uma cópia numa pasta temporária do host (só leitura; liberada para as tools de leitura mesmo com `confineToRoot`; refeita a cada request; nunca sincroniza). A tool `delegate_task` ganha `attachments` (`string[]`, imagens/PDFs que o subagente recebe como anexos na mensagem de tarefa, com a decisão por capacidade do modelo dele). Apps < 1.20.0 ignoram o campo e o parâmetro. Sem mudança no servidor além da versão. |
 | 1.21.0 | 2026-12-07 | Adição compatível — **nome do modelo**: `MessageMeta.modelName` (nome legível de `meta.model`, ≤ 64 caracteres, só exibição, gravado pelo host quando conhece o nome pela lista em cache do provedor ou do motor de assinatura) e `MessageMeta.providerName` (o provedor que atendeu; com eles os leitores mostram onde o modelo/provedor mudou numa sessão) (§4.3.8); **interrupção pelo usuário**: o marcador `kind: 'interrupt-notice'` (resposta com o próprio texto do aviso, para apps antigos nunca mandarem uma resposta vazia) e o aviso `[Interrompido manualmente pelo usuário]` derivado na cópia enviada ao modelo (§4.3.8); `ChatConfig.autoCompactThreshold`/`PresetConfig.autoCompactThreshold` (limite próprio da compactação automática; ausente = o `compactThreshold`) (§4.3.6) e `LiveChatInfo.model.modelName` no anúncio dos chats só ao vivo (§23.4). Leitores sem o campo mostram o `model` como antes; apps < 1.21.0 o ignoram e o preservam. Textos de interface da §23 (sem "Ao vivo em": a seção do host é ícone + nome, "Reconectando <host>" na queda, status como indicador). Sem mudança no servidor além da versão. |
+| 1.22.0 | 2026-12-07 | Adições compatíveis — **mensagens mais novas primeiro**. Chats só ao vivo: `history.list` ganha `order: 'desc'` (só em `type: 'message'`; `seq`/`id` decrescentes, cursor válido só na mesma ordem, o resultado repete `order`) e o visualizador carrega uma primeira página pequena do fim da conversa e o resto em segundo plano, acima do que está na tela, com a regra do histórico parcial (`parentId` que ainda não chegou = raiz; seletor e ações de versão só com a sessão completa) (§8.6, §23.5). Chats online: `GET /records` ganha `order=desc` e `before=<seq>` (estado atual em `seq` decrescente, `next` = menor `seq`, resultado com `order: 'desc'`) (§6.7), e o cliente PODE buscar à parte o fim de um chat durante o pull sem mexer no cursor, com a marca local "incompleto" (mesma regra de tela; o aparelho não hospeda um chat incompleto) (§7.3). Hosts e servidores < 1.22.0 ignoram os campos e respondem na ordem antiga, sem `order`: os clientes reconhecem e seguem como antes. Servidor ≥ 1.22.0 precisa do parâmetro novo para a busca dos chats online; os chats só ao vivo dependem só do host. |
+| 1.23.0 | 2026-12-07 | Adições compatíveis — **o modelo sabe em que modelo está e quando um provedor falhou** (§4.3.8): aviso derivado `[Troca de modelo: agora responde … pelo provedor "…"; antes era …]` em cada ponto de troca (o mesmo do separador `modelSwitchIds`) e na chamada em curso, logo antes da resposta do modelo novo (começo da mensagem do usuário anterior, ou texto do usuário logo depois dos resultados de tool numa troca no meio do turno; o id é o pedido pelo host quando ele o conhece); `MessageMeta.failure` (`kind: 'credit' | 'limit'`, `resetsAt?`, `window?`) na mensagem de erro do turno, com `model`/`modelName`/`providerName` da chamada que falhou, e o aviso derivado `[Sem crédito no provedor …]` / `[Limite de uso atingido no provedor …; o limite volta às …]` na 1ª mensagem do usuário depois do erro; ordem dos avisos na mesma mensagem; o resultado do `delegate_task` de um subagente que falhou assim DEVERIA ser só essa frase. Só a cópia enviada ao modelo muda (nada do conteúdo gravado); hosts < 1.23.0 não derivam os avisos e preservam `failure` ao regravar. Sem mudança no servidor além da versão. |
+| 1.24.0 | 2026-12-07 | Mudança compatível com alias — **shell em segundo plano** (§4.3.6): `shell` ganha `background`, `wait_for` e `name`; sem `background`, roda até `timeout_ms` (padrão 10 min, sem teto) e, passando disso, continua em segundo plano em vez de ser encerrado; renomes `process_logs`→`shell_logs`, `process_list`→`shell_list`, `process_stop`→`shell_stop` e `process_start` substituída pelo `shell` com `background` (nomes novos gravados nas listas e unidades de herança, os antigos aceitos como alias; chamadas antigas convertidas só na cópia enviada ao modelo); mensagem `meta.kind: 'shell-done'` com `MessageMeta.shellJob` quando um comando em segundo plano termina sozinho, é encerrado pelo usuário ou some com o app fechado (vai ao modelo e acorda a sessão) (§4.3.8); listas das tools só do computador e de `usesLocalTools` atualizadas (§4.3.6, §8.9). Apps < 1.24.0 preservam os nomes novos sem conhecê-los (um computador antigo fica sem as tools de processos até atualizar) e mostram `shell-done` como mensagem do usuário. Sem mudança no servidor além da versão. |
+| 1.25.0 | 2026-12-08 | Adição compatível — **subagente isolado num worktree** (§4.3.6): `delegate_task.worktree` (repositórios em que o subagente trabalha numa cópia própria do git, partindo do estado atual com as mudanças não commitadas) e a tool `subagent_changes` (`show`/`apply`/`discard` do patch que ele deixou; só no computador, vem com o `delegate_task`, fora de `enabledTools`). Nada é commitado; aplicar mostra conflitos. Hosts < 1.25.0 e o celular ignoram o parâmetro. O host PODE apagar sozinho subagentes parados há mais de 30 dias (só quem hospeda; leitores aguentam `subSessionId` de sessão apagada). Sem mudança no servidor além da versão. |
 | 1.16.0 | 2026-11-16 | Adição compatível — **previsão do tempo**: tool `weather` (`place`/`country`, `latitude`+`longitude` ou a posição do aparelho que a fornece — o celular, com a aprovação de localização dele; `days`, `hours`, `past_days`), pelo Open-Meteo (geocodificação + previsão, sem chave; crédito CC BY 4.0 na saída) ou, escolhido em "Tempo e mapas", pelo Google (Maps Experience agent tools, um pedido por momento, atribuição na saída; o que ele não cobre e as falhas dele vão ao Open-Meteo); no padrão de tools do app, em qualquer aparelho, sem aprovação; chat antigo sem ela herda (§4.3.6). Settings novos `weatherProvider` e `googleMapsApiKey` (§4.3.2; apps < 1.16.0 ignoram os ids). Apps < 1.16.0 mostram a tool como desconhecida. Sem mudança no servidor além da versão. |
 | 1.15.0 | 2026-11-15 | Adição compatível — **agendamentos**: tools `schedule` (lembrete e/ou tool num horário fixo, daqui a X ou a cada X, com `times`), `schedule_list` e `schedule_stop` (só no computador, só na sessão principal; §4.3.6), item de aprovação `schedule` (padrão perguntar; vale o mais restritivo entre ele e a tool agendada; §4.3.2), mensagens `meta.kind: 'schedule'` (disparo que acorda o agente; aviso de cancelamento que não acorda) com `MessageMeta.schedule` (§4.3.8). Estado só do host e só com o app aberto (tabela local, §4.4): fechar o app ou o chat ir para outro aparelho cancela, com aviso. Stream: `snapshot.schedules` e o evento `schedules` (§11); comando `schedule.stop` (§8.6) — o servidor passa a aceitar o tipo. Apps < 1.15.0 mostram as tools como desconhecidas e as mensagens como sintéticas genéricas (vão ao modelo). |
 | 1.14.0 | 2026-11-15 | Adição compatível — **conectores (servidores MCP)**: registro `mcp_server` (LWW por campo; cadastro da conta: transporte stdio/HTTP, OAuth, aprovação por conector/tool, teto, última lista de tools vista) e a escolha por persona/chat em `ChatConfig.mcpServers` (unidade da herança por conector) e `mcpSubagents` (§4.3.10, §4.3.6). Estado do aparelho nunca sincronizado: stdio só roda depois de "Ativar neste computador" (comando exato; muda → confirma de novo), login OAuth e tokens por aparelho (`mcpLocal`/`mcpAuth`, §4.4). Servidor: aceita o tipo e anuncia `features.mcpServers` (§6.2); clientes só enviam o tipo com a feature. Merge do primeiro login deduplica conectores pelo nome e remapeia as chaves de `mcpServers` (§12). Conector ligado conta como ferramenta local na troca de host (§8.9). Apps < 1.14.0 ignoram o tipo (opaco) e preservam os campos da config. |
@@ -3343,7 +3476,7 @@ resposta). Recusa: `{ sv: 1, status: 'rejected', error: '<texto pt-BR>', code?: 
 
 | `kind` | Payload | Resultado (além de `epoch` e `lseq`) |
 |---|---|---|
-| `history.list` | `{ chatId, type, sessionId?, after: string \| null, limit? }` | `{ items: LiveItem[], next: string \| null }`. `type: 'chat'` → o item do chat; `'session'` → as sessões do chat (ordem `createdAt`, `id`); `'message'` → as mensagens de `sessionId` na ordem da sessão (`seq`, `id`, §4.3.8). Página até `limit` (≤ `HISTORY_PAGE_MAX_ITEMS`, padrão o máximo) e `HISTORY_PAGE_MAX_BYTES`; o primeiro item sempre vem (como `large`, se preciso). `next` = cursor opaco do host (≤ 200 caracteres) ou `null` no fim. |
+| `history.list` | `{ chatId, type, sessionId?, after: string \| null, limit?, order?: 'desc' }` | `{ items: LiveItem[], next: string \| null, order?: 'desc' }`. `type: 'chat'` → o item do chat; `'session'` → as sessões do chat (ordem `createdAt`, `id`); `'message'` → as mensagens de `sessionId` na ordem da sessão (`seq`, `id`, §4.3.8) ou, com `order: 'desc'` (desde 1.22.0, só em `type: 'message'`), na ordem **inversa** (`seq` decrescente, empate por `id` decrescente), e o resultado repete `order: 'desc'`. Página até `limit` (≤ `HISTORY_PAGE_MAX_ITEMS`, padrão o máximo) e `HISTORY_PAGE_MAX_BYTES`; o primeiro item sempre vem (como `large`, se preciso). `next` = cursor opaco do host (≤ 200 caracteres) ou `null` no fim; um cursor só vale com a mesma ordem em que foi emitido (outra → `invalid`). |
 | `history.changes` | `{ chatId, since: number }` | `{ changes: [{ type, id, lseq, deleted?: true }], reset?: true }` — referências (sem `data`) com `lseq > since`, em ordem de `lseq`. Mais que `HISTORY_CHANGES_MAX`, ou um `since` que o host não cobre mais → `reset: true` (sem `changes`): recarregar tudo. |
 | `history.item` | `{ chatId, items: [{ type, id }] }` (≤ 200) **ou** `{ chatId, piece: { type, id, offset } }` | `items` → `{ items: LiveItem[] }` (inexistente → `deleted: true`; o que não couber volta `omitted: true` e o visualizador pede de novo, como na §7.2). `piece` → `{ piece: { type, id, lseq, total, offset, data } }`: `data` = base64 (padrão) de até `HISTORY_CHUNK_BYTES` do JSON UTF-8 de `data` a partir de `offset`, `total` = tamanho desse JSON; o visualizador junta os pedaços e faz o parse; `lseq` mudou entre pedaços → recomeça. Item acima de `HISTORY_ITEM_MAX_BYTES` → `too_large`. |
 
@@ -3359,6 +3492,20 @@ esquecer as mais antigas (e responder `reset`).
    páginas — a mãe efetiva e o caminho ativo dependem das anteriores, §4.3.8; a tela mostra
    "carregando…" com progresso). Subsessões (subagentes) sob demanda. Itens `large`/`omitted` →
    `history.item`.
+   **Das mais novas para as mais antigas (desde 1.22.0).** O visualizador DEVERIA pedir as mensagens com
+   `order: 'desc'` e uma primeira página pequena (`limit` ≈ 50): o fim da conversa aparece com a primeira
+   resposta e o resto chega em segundo plano, página a página, **acima** do que já está na tela, sem
+   movê-la (a tela mostra "carregando as anteriores…" no topo até a última página). A paginação por
+   `(seq, id)` não pula nada: o que muda durante a carga (mensagem nova, edição, exclusão, `insertAt` da
+   compactação) chega pelos `rec` guardados (passo 1), e uma mensagem que não mudou mantém o `seq`.
+   Enquanto faltarem páginas, só na tela: uma mensagem cuja `parentId` aponta para uma mensagem que
+   ainda não chegou é tratada como **raiz** (em vez da mãe derivada da §4.3.8, que nesse momento seria
+   uma mensagem errada), de modo que o caminho ativo mostrado é o fim do caminho verdadeiro; o seletor de
+   versão (‹ i/n ›) e as ações de versão (`branch.*`) esperam a sessão terminar de carregar. Com a sessão
+   completa vale o algoritmo normal (se uma versão antiga foi escolhida num ponto que ainda não chegou,
+   a tela pode mostrar por alguns instantes o ramo mais novo). Host < 1.22.0 ignora o campo e responde
+   na ordem da sessão, sem repetir `order` no resultado: o visualizador então segue como antes (todas as
+   páginas e só depois a conversa).
 3. Juntar por item: **o maior `lseq` vence** (empate = a mesma versão); exclusões ficam guardadas (em
    memória) com o `lseq` delas. Os `rec` guardados entram com a mesma regra.
 4. `conhecido` = maior `lseq` visto (resultados e `rec`). Um `rec` com `lseq > conhecido + 1`, ou um

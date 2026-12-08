@@ -523,9 +523,9 @@ export function SandboxInfo(): React.JSX.Element {
   return (
     <ApiInfo title="Shell em sandbox (bubblewrap)" side="left">
       <p>
-        Localmente, o shell (tools <C>shell</C> e <C>process_start</C>) roda via <C>bwrap</C>: o
-        diretório raiz é montado com leitura e escrita, o resto do sistema de arquivos fica somente
-        leitura, <C>/tmp</C> é privado e a rede continua liberada.
+        Localmente, o shell (tool <C>shell</C>, em primeiro ou segundo plano) roda via <C>bwrap</C>:
+        o diretório raiz é montado com leitura e escrita, o resto do sistema de arquivos fica
+        somente leitura, <C>/tmp</C> é privado e a rede continua liberada.
       </p>
       <p>
         Com o bloco de ambiente ativo, adiciona ao system prompt a linha:{' '}
@@ -923,6 +923,27 @@ function originInfo(msg: StoredMessage): { title: string; body: React.ReactNode 
           </p>
           <p className="text-subtle">
             Primeira linha = cabeçalho do app; o resto = resposta final do subagente (ou a falha).
+          </p>
+        </>
+      )
+    }
+  if (k === 'shell-done')
+    return {
+      title: 'Comando em segundo plano terminou (criado pelo app)',
+      body: (
+        <>
+          <p>
+            Quando um comando do <C>shell</C> que estava em segundo plano (<C>background</C>,{' '}
+            <C>wait_for</C> ou que passou do <C>timeout_ms</C>) termina sozinho ou é parado por
+            você, o app grava este aviso como mensagem <C>{'role: "user"'}</C> sintética na sessão
+            que o iniciou: inicia um turno se o agente estava ocioso, ou entra na fila do próximo
+            passo se estava rodando. Se o app fechou com ele rodando, o aviso é gravado no início
+            seguinte, sem acordar o agente. Encerrado pelo próprio agente (<C>shell_stop</C>): sem
+            aviso.
+          </p>
+          <p className="text-subtle">
+            Primeira linha = cabeçalho do app (id, como terminou, duração); depois o comando, as
+            últimas linhas da saída e o caminho do log completo.
           </p>
         </>
       )

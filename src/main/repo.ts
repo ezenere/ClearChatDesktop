@@ -4,6 +4,11 @@ import { homedir } from 'os'
 import { getDb } from './db'
 import { indexMessage } from './searchIndex'
 import { ROOT_PARENT } from './migrateBranches'
+import {
+  nativeRefsOfChat,
+  nativeRefsOfSessions,
+  releaseNativeSessions
+} from './engines/nativeSessions'
 import { DEFAULT_CHAT_CONFIG } from '@shared/defaults'
 import { isChatProvider, providerKind } from '@shared/providerKinds'
 import { migrateConfigTools } from '@shared/toolRename'
@@ -121,9 +126,10 @@ export const providersRepo = {
       ProviderRow | undefined
     return r ? toProvider(r) : null
   },
-  create(p: ProviderInput): Provider {
+  /** `id`: já conferido por quem chama (o IPC aceita o do formulário — ver providers.create). */
+  create(p: ProviderInput & { id?: string }): Provider {
     const prov: Provider = {
-      id: randomUUID(),
+      id: p.id ?? randomUUID(),
       name: p.name?.trim() || 'Provider',
       baseUrl: normBaseUrl(p.baseUrl ?? ''),
       kind: providerKind({ baseUrl: p.baseUrl ?? '', kind: p.kind }),
@@ -264,6 +270,23 @@ export const sessionsRepo = {
       .all(parentSessionId) as SessionRow[]
     return rows.map(toSession)
   },
+  /**
+   * Última atividade de cada sessão do chat (ms): a mensagem mais recente dela (maior `seq` — o
+   * índice da sessão), senão a criação. Só local: o seletor de sessões ordena e agrupa por ela
+   * (pedido do usuário 2026-12-08); nunca vai ao sync nem ao stream.
+   */
+  lastActivity(chatId: string): Record<string, number> {
+    const rows = getDb()
+      .prepare(
+        `SELECT s.id, s.created_at AS created,
+           (SELECT m.created_at FROM messages m WHERE m.session_id = s.id ORDER BY m.seq DESC LIMIT 1) AS last
+         FROM sessions s WHERE s.chat_id = ?`
+      )
+      .all(chatId) as { id: string; created: number; last: number | null }[]
+    const out: Record<string, number> = {}
+    for (const r of rows) out[r.id] = Math.max(r.created, r.last ?? 0)
+    return out
+  },
   get(id: string): Session | null {
     const r = getDb().prepare('SELECT * FROM sessions WHERE id = ?').get(id) as
       SessionRow | undefined
@@ -271,12 +294,13 @@ export const sessionsRepo = {
     const s = toSession(r)
     return s.depth === 0 ? withMainModel(s, inheritedMainModel(s.chatId)) : s
   },
-  create(s: Omit<Session, 'id' | 'createdAt'>): Session {
+  /** `id` opcional: o subagente isolado num worktree (1.25.0) nasce com a pasta já criada. */
+  create(s: Omit<Session, 'id' | 'createdAt'> & { id?: string }): Session {
     const sess: Session = {
       ...s,
       providerId: s.providerId ?? null,
       branchSel: s.branchSel ?? {},
-      id: randomUUID(),
+      id: s.id ?? randomUUID(),
       createdAt: Date.now()
     }
     getDb()
@@ -305,7 +329,15 @@ export const sessionsRepo = {
     return sessionsRepo.get(id)
   },
   delete(id: string): void {
+    // as sessões nativas dos motores (JSONL do Claude Code…) saem junto: os ids vêm ANTES do cascade
+    let native: ReturnType<typeof nativeRefsOfSessions> = []
+    try {
+      native = nativeRefsOfSessions(getDb(), [id])
+    } catch (e) {
+      console.error('[clearchat] sessões nativas da sessão', e)
+    }
     getDb().prepare('DELETE FROM sessions WHERE id = ?').run(id)
+    releaseNativeSessions(native)
   },
   /**
    * Grava a seleção do ramo ativo (limpa: entradas inválidas/redundantes saem — o caminho é o
@@ -899,7 +931,15 @@ export const chatsRepo = {
     getDb().prepare('UPDATE chats SET updated_at = ? WHERE id = ?').run(Date.now(), id)
   },
   delete(id: string): void {
+    // as sessões nativas dos motores (JSONL do Claude Code…) saem junto: os ids vêm ANTES do cascade
+    let native: ReturnType<typeof nativeRefsOfChat> = []
+    try {
+      native = nativeRefsOfChat(getDb(), id)
+    } catch (e) {
+      console.error('[clearchat] sessões nativas do chat', e)
+    }
     getDb().prepare('DELETE FROM chats WHERE id = ?').run(id)
+    releaseNativeSessions(native)
   },
   /**
    * Migração única dos chats antigos para a herança ao vivo (§4.3.6) — ver
