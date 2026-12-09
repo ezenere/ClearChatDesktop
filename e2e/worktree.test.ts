@@ -13,6 +13,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   readlinkSync,
   rmSync,
   symlinkSync,
@@ -42,7 +43,10 @@ import {
 } from '../src/main/agent/worktree.ts'
 
 // o git do usuário (config global: hooks, assinatura, autocrlf…) não entra nos testes
-const TMP = mkdtempSync(join(process.env.CLEARCHAT_TEST_TMP || tmpdir(), 'clearchat-wt-'))
+// caminho real: no macOS o tmpdir é /var/… → /private/var/… e o worktree resolve os caminhos
+const TMP = realpathSync(
+  mkdtempSync(join(process.env.CLEARCHAT_TEST_TMP || tmpdir(), 'clearchat-wt-'))
+)
 const GITCONF = join(TMP, 'gitconfig')
 writeFileSync(
   GITCONF,

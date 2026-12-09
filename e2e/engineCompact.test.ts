@@ -14,6 +14,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   symlinkSync,
   writeFileSync
 } from 'node:fs'
@@ -21,7 +22,8 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { autoCompactThreshold, compactThreshold } from '../src/shared/context.ts'
 
-const TMP = mkdtempSync(join(tmpdir(), 'cc-compact-'))
+// caminho real: no macOS o tmpdir é /var/… → /private/var/… e o CLI vê o cwd resolvido
+const TMP = realpathSync(mkdtempSync(join(tmpdir(), 'cc-compact-')))
 const BIN = join(TMP, 'bin')
 mkdirSync(BIN)
 symlinkSync(resolve('e2e/fakes/fakeClaude.mjs'), join(BIN, 'claude'))
