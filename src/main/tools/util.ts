@@ -121,6 +121,12 @@ export interface ChatListEntry {
   status: 'idle' | 'running' | 'awaiting_approval' | 'awaiting_input' | 'awaiting_retry'
   updatedAt: number
   self: boolean
+  /**
+   * Protocolo 1.26.0: nome do OUTRO dispositivo conectado que executa o chat agora (online com host
+   * `online`, ou só ao vivo anunciado por ele). Presente = o chat é "remoto" e vai na seção "Rodam em
+   * outros dispositivos" (sem wait_for_reply); ausente = chat deste dispositivo.
+   */
+  device?: string
 }
 
 export interface ToolResult {

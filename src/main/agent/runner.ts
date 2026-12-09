@@ -69,6 +69,7 @@ import {
   wouldCreateWaitCycle,
   type WaitEdge
 } from '@shared/interChat'
+import { interChatSync, type InterChatPlan, type RemoteLiveChat } from './interChatSync'
 import {
   activeHistory,
   autoCompactThreshold,
@@ -3792,29 +3793,76 @@ function chatToolsCtx(chat: Chat, session: Session): ToolContext['chats'] {
         )
       })()
     }),
-    list: () =>
-      chatsRepo.list().map((c) => ({
-        id: c.id,
-        title: c.title,
-        model: c.config.model,
-        status: chatStatus(c.id),
-        updatedAt: c.updatedAt,
-        self: c.id === chat.id
-      }))
+    list: () => listChatsForAgent(chat.id)
   }
+}
+
+/**
+ * Chats do list_chats (protocolo 1.26.0): os deste dispositivo (como sempre) e, com `device`, os que
+ * rodam agora em OUTRO dispositivo conectado — chats online cujo host está `online` e os só ao vivo
+ * anunciados por ele (`formatChatList` os põe na seção "Rodam em outros dispositivos"). Online com host
+ * offline/em tolerância, chat divergente e sem conexão com o servidor ficam FORA da lista (o envio
+ * falharia). Sem sync instalado/ativo: tudo é deste dispositivo.
+ */
+function listChatsForAgent(selfId: string): ChatListEntry[] {
+  const sync = interChatSync()
+  const out: ChatListEntry[] = []
+  for (const c of chatsRepo.list()) {
+    const self = c.id === selfId
+    const where = !sync || self ? ({ kind: 'here' } as const) : sync.placement(c.id)
+    if (where.kind === 'hidden') continue
+    out.push({
+      id: c.id,
+      title: c.title,
+      model: c.config.model,
+      status: where.kind === 'elsewhere' ? where.status : chatStatus(c.id),
+      updatedAt: c.updatedAt,
+      self,
+      ...(where.kind === 'elsewhere' ? { device: where.device } : {})
+    })
+  }
+  for (const l of sync?.liveChats() ?? [])
+    if (l.available)
+      out.push({
+        id: l.id,
+        title: l.title,
+        model: l.model,
+        status: l.status,
+        updatedAt: l.updatedAt,
+        self: false,
+        device: l.device
+      })
+  // mais recentes primeiro (os só ao vivo entram no meio dos online)
+  return out.sort((a, b) => b.updatedAt - a.updatedAt)
 }
 
 /** Esperas em andamento (send_to_chat com wait_for_reply): chat que espera → chat aguardado. */
 const waitEdges: (WaitEdge & { id: number })[] = []
 let waitSeq = 0
 
-/** Id exato ou prefixo único (≥ 4 caracteres) — modelos às vezes abreviam UUIDs. */
-function resolveChatRef(ref: string): Chat | 'ambiguous' | null {
+/** Destino do send_to_chat: um chat guardado aqui, ou um só ao vivo de OUTRO dispositivo (1.26.0). */
+type ChatTarget = { chat: Chat } | { live: RemoteLiveChat }
+
+/**
+ * Id exato ou prefixo único (≥ 4 caracteres) — modelos às vezes abreviam UUIDs. Vale para os chats
+ * daqui e para os só ao vivo de outros dispositivos (mesmo os em reconexão: o envio dá o motivo);
+ * o prefixo ambíguo conta os dois grupos juntos.
+ */
+function resolveChatRef(ref: string): ChatTarget | 'ambiguous' | null {
   const exact = chatsRepo.get(ref)
-  if (exact) return exact
+  if (exact) return { chat: exact }
+  const lives = interChatSync()?.liveChats() ?? []
+  const exactLive = lives.find((l) => l.id === ref)
+  if (exactLive) return { live: exactLive }
   const r = ref.toLowerCase()
   if (r.length < 4) return null
-  const m = chatsRepo.list().filter((c) => c.id.startsWith(r))
+  const m: ChatTarget[] = [
+    ...chatsRepo
+      .list()
+      .filter((c) => c.id.startsWith(r))
+      .map((chat) => ({ chat })),
+    ...lives.filter((l) => l.id.startsWith(r)).map((live) => ({ live }))
+  ]
   return m.length === 1 ? m[0] : m.length > 1 ? 'ambiguous' : null
 }
 
@@ -3911,29 +3959,11 @@ async function waitForTurn(
   }
 }
 
-// ---------------- roteamento do send_to_chat (sync) ----------------
-
-/** Onde a mensagem entre chats foi parar: aqui (entrega local) ou no host remoto do destino. */
-export type InterChatRoute =
-  { kind: 'local' } | { kind: 'remote'; queued: boolean; hostName: string }
-
-/**
- * Instalado pelo sync: decide se o chat de destino roda aqui (entrega local) ou em outro
- * dispositivo (comando `send` ao host). Lança com o motivo quando não dá para entregar (host
- * offline, chat divergente, sem conexão com o chat rodando em outro lugar) — entregar localmente
- * nesses casos criaria conteúdo só deste dispositivo e levaria à divergência.
- */
-type InterChatRouter = (
-  targetChatId: string,
-  sessionId: string,
-  text: string,
-  meta: InterChatSendMeta
-) => Promise<InterChatRoute>
-let interChatRouter: InterChatRouter | null = null
-
-export function setInterChatRouter(fn: InterChatRouter | null): void {
-  interChatRouter = fn
-}
+// ---------------- entrega do send_to_chat entre dispositivos (sync) ----------------
+// O sync instala `InterChatSync` (./interChatSync.ts): decide se o destino roda aqui (entrega local) ou
+// em outro dispositivo (comando `send` ao host) e lança com o motivo quando não dá para entregar (host
+// offline, chat divergente, sem conexão com o chat rodando em outro lugar) — entregar localmente
+// nesses casos criaria conteúdo só deste dispositivo e levaria à divergência.
 
 /**
  * `send` remoto com origem entre chats (protocolo ≥ 1.6.0, §8.6) executado neste host: grava a
@@ -3980,43 +4010,83 @@ async function runSendToChat(
   if (!ref)
     return fail('Erro: argumento obrigatório "chat_id" ausente. Use list_chats para ver os ids.')
   if (!message) return fail('Erro: argumento obrigatório "message" ausente ou vazio.')
-  const target = resolveChatRef(ref)
-  if (target === 'ambiguous')
+  const found = resolveChatRef(ref)
+  if (found === 'ambiguous')
     return fail(
       `Erro: "${ref}" corresponde a mais de um chat. Use o id completo (veja list_chats).`
     )
-  if (!target) return fail(`Erro: chat não encontrado: "${ref}". Use list_chats para ver os ids.`)
-  if (target.id === chat.id)
+  if (!found) return fail(`Erro: chat não encontrado: "${ref}". Use list_chats para ver os ids.`)
+  // destino guardado aqui (`target`, com sessão principal) ou só ao vivo de outro dispositivo (`liveTarget`)
+  const liveTarget = 'live' in found ? found.live : null
+  const target = 'chat' in found ? found.chat : null
+  const targetId = liveTarget ? liveTarget.id : target!.id
+  const targetTitle = liveTarget ? liveTarget.title : target!.title
+  if (targetId === chat.id)
     return fail(
       'Erro: não é possível enviar uma mensagem para o próprio chat. Para falar com o usuário, responda normalmente.',
-      target.id
+      targetId
     )
-  const tname = `"${target.title || 'Novo chat'}" (id ${target.id})`
-  const targetSession = sessionsRepo.get(target.mainSessionId)
-  if (!targetSession) return fail(`Erro: o chat ${tname} não tem sessão principal.`, target.id)
+  const tname = `"${targetTitle || 'Novo chat'}" (id ${targetId})`
+  const targetSession = target ? sessionsRepo.get(target.mainSessionId) : null
+  if (target && !targetSession)
+    return fail(`Erro: o chat ${tname} não tem sessão principal.`, targetId)
 
   // Laço entre chats: o turno atual deste chat já veio de uma cadeia de mensagens entre chats?
   const { hops, allowed } = nextInterChatHops(messagesRepo.path(chat.mainSessionId))
   if (!allowed)
     return fail(
       `Erro: limite de ${LIMITS.interChatMaxHops} saltos entre chats atingido — este turno já faz parte de uma cadeia de ${hops - 1} mensagens entre chats. A mensagem NÃO foi enviada; responda normalmente em vez de reenviar.`,
-      target.id
+      targetId
     )
-  const wait = args.wait_for_reply === true || args.wait_for_reply === 'true'
+  const wantWait = args.wait_for_reply === true || args.wait_for_reply === 'true'
   const rawT = typeof args.timeout_s === 'number' ? args.timeout_s : Number(args.timeout_s)
   const timeoutS =
     Number.isFinite(rawT) && rawT > 0
       ? Math.min(LIMITS.interChatMaxTimeoutS, Math.max(1, Math.round(rawT)))
       : LIMITS.interChatDefaultTimeoutS
-  if (wait && wouldCreateWaitCycle(waitEdges, chat.id, target.id))
+
+  // Onde o destino roda: aqui (entrega local) ou em outro dispositivo (comando `send` ao host). Lança
+  // com o motivo quando não dá para entregar (host offline, divergente, sem conexão…) — sem fila.
+  const sync = interChatSync()
+  let plan: InterChatPlan = { kind: 'local' }
+  try {
+    if (liveTarget) {
+      if (!sync) throw new Error('sem sincronização ativa neste dispositivo.')
+      plan = await sync.plan(liveTarget.id, null)
+    } else if (sync) plan = await sync.plan(target!.id, target!.mainSessionId)
+  } catch (e) {
+    return fail(
+      `Erro: não foi possível entregar ao chat ${tname}${liveTarget ? ` (roda em ${liveTarget.device})` : ''}: ${(e as Error).message} A mensagem NÃO foi enviada.`,
+      targetId
+    )
+  }
+  if (liveTarget && plan.kind !== 'remote')
+    return fail(
+      `Erro: não foi possível entregar ao chat ${tname}: ele roda em outro dispositivo e não há conexão com ele. A mensagem NÃO foi enviada.`,
+      targetId
+    )
+  // Destino em outro dispositivo: NUNCA espera (a rede pode oscilar no meio) — a mensagem vai e a
+  // resposta, se o agente de lá quiser, volta como mensagem entre chats (que acorda este chat).
+  const remote = plan.kind === 'remote' ? plan : null
+  const wait = wantWait && !remote
+  if (wait && wouldCreateWaitCycle(waitEdges, chat.id, targetId))
     return fail(
       `Erro: ciclo de espera — o chat ${tname} já está aguardando (direta ou indiretamente) uma resposta deste chat; aguardá-lo travaria os dois. A mensagem NÃO foi enviada. Responda normalmente (sua resposta final volta para ele) ou envie sem wait_for_reply.`,
-      target.id
+      targetId
     )
 
+  // "Pode responder?" (§8.6): a dica de resposta só quando o destino tem o send_to_chat E o chat de
+  // origem é alcançável a partir do dispositivo dele. No mesmo dispositivo a origem sempre é.
+  const targetHasSend =
+    remote?.canSendToChat ??
+    (target && targetSession
+      ? availableTools(target, targetSession).includes('send_to_chat')
+      : false)
+  const canReply = targetHasSend && (!remote || !!sync?.reachable(chat.id))
   const header = interChatHeader(chat.title, chat.id, {
     waitForReply: wait,
-    canReply: availableTools(target, targetSession).includes('send_to_chat')
+    canReply,
+    waitedRemote: wantWait && !!remote
   })
   const meta: MessageMeta = {
     kind: 'inter-chat',
@@ -4026,43 +4096,53 @@ async function runSendToChat(
     interChatHops: hops
   }
   const text = interChatText(header, message)
-  let route: InterChatRoute = { kind: 'local' }
-  if (interChatRouter) {
+  if (remote) {
+    let queued: boolean
     try {
-      route = await interChatRouter(target.id, targetSession.id, text, {
-        kind: 'inter-chat',
-        fromChatId: chat.id,
-        fromSessionId: session.id,
-        fromChatTitle: chat.title,
-        interChatHops: hops
-      })
+      queued = (
+        await remote.deliver(text, {
+          kind: 'inter-chat',
+          fromChatId: chat.id,
+          fromSessionId: session.id,
+          fromChatTitle: chat.title,
+          interChatHops: hops
+        })
+      ).queued
     } catch (e) {
       return fail(
-        `Erro: não foi possível entregar ao chat ${tname}: ${(e as Error).message} A mensagem NÃO foi enviada.`,
-        target.id
+        `Erro: não foi possível entregar ao chat ${tname} (roda em ${remote.hostName}): ${(e as Error).message} A mensagem NÃO foi enviada.`,
+        targetId
       )
     }
-  }
-  if (route.kind === 'remote') {
-    const fresh = chatsRepo.get(target.id)
+    const fresh = target ? chatsRepo.get(target.id) : null
     if (fresh) emit({ type: 'chat-updated', chat: fresh })
-    const where = `O chat ${tname} roda em outro dispositivo (${route.hostName})`
     return {
-      content: `${where}: mensagem ${route.queued ? 'enfileirada lá (ele está ocupado)' : 'entregue, iniciou um turno lá'}. ${wait ? 'Aguardar a resposta de um chat executado em outro dispositivo não é suportado; a' : 'A'} resposta ficará naquele chat (veja depois com get_chat_info/read_history) — não reenvie.`,
+      content: [
+        `Mensagem ${queued ? 'enfileirada no' : 'entregue ao'} chat ${tname}, que roda em outro dispositivo (${remote.hostName}): ${queued ? 'ele está ocupado e a recebe no próximo passo dele' : 'iniciou um turno lá'}.`,
+        wantWait
+          ? 'wait_for_reply só vale para chats deste dispositivo (a rede pode oscilar), então não aguardei — a mensagem foi enviada normalmente.'
+          : 'Não há espera pela resposta de chats de outros dispositivos (a rede pode oscilar).',
+        canReply
+          ? 'Encerre o turno ou continue; se o agente de lá responder, a resposta chega como mensagem e te acorda. Não reenvie.'
+          : 'O agente de lá não tem como te responder por mensagem (sem send_to_chat, ou este chat não é alcançável a partir dele): a resposta não chega. Não reenvie.'
+      ].join(' '),
       status: 'ok',
-      targetChatId: target.id
+      targetChatId: targetId
     }
   }
+  // daqui em diante: destino deste dispositivo (sempre um chat guardado aqui, com sessão principal)
+  const tsession = targetSession!
+  const tchat = target!
   // registra a espera ANTES de entregar: o destino pode tentar aguardar este chat de imediato
-  const edge = wait ? { id: ++waitSeq, from: chat.id, to: target.id } : null
+  const edge = wait ? { id: ++waitSeq, from: chat.id, to: tchat.id } : null
   if (edge) waitEdges.push(edge)
   const done = (
     content: string,
     status: ToolOutcome['status'] = 'ok'
-  ): Omit<ToolOutcome, 'durationMs'> => ({ content, status, targetChatId: target.id })
+  ): Omit<ToolOutcome, 'durationMs'> => ({ content, status, targetChatId: tchat.id })
   try {
-    const d = deliverToSession(targetSession, text, meta)
-    const fresh = chatsRepo.get(target.id)
+    const d = deliverToSession(tsession, text, meta)
+    const fresh = chatsRepo.get(tchat.id)
     if (fresh) emit({ type: 'chat-updated', chat: fresh }) // sidebar: ordem / "atualizado"
     if (!wait)
       return done(
@@ -4072,7 +4152,7 @@ async function runSendToChat(
       )
     let r: TurnWait
     try {
-      r = await waitForTurn(targetSession.id, d.queuedId, signal, timeoutS * 1000)
+      r = await waitForTurn(tsession.id, d.queuedId, signal, timeoutS * 1000)
     } catch (e) {
       if (signal.aborted || (e as Error).name === 'AbortError')
         return done(
@@ -4093,7 +4173,7 @@ async function runSendToChat(
         )
       case 'timeout':
         return done(
-          `[O chat ${tname} ainda está rodando após ${timeoutS}s; a resposta ficará no chat ${target.id}. A mensagem foi entregue — não reenvie; verifique depois com list_chats.]`
+          `[O chat ${tname} ainda está rodando após ${timeoutS}s; a resposta ficará no chat ${tchat.id}. A mensagem foi entregue — não reenvie; verifique depois com list_chats.]`
         )
       case 'undelivered':
         return done(

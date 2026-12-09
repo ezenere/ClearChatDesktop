@@ -60,8 +60,10 @@ export const TOOL_SHORT_DESCRIPTIONS: Record<string, string> = {
     'Delega tarefa a um subagente (primeiro ou segundo plano), com modelo, esforço e imagens/PDFs opcionais.',
   get_chat_info:
     'Informações deste chat: título, modelo, esforço de raciocínio, provedor, diretório raiz e ids da sessão.',
-  list_chats: 'Lista os outros chats do app, com id, título, modelo e status.',
-  send_to_chat: 'Envia uma mensagem a outro chat como se fosse o usuário.',
+  list_chats:
+    'Lista os outros chats do app (id, título, modelo, status); os de outros dispositivos vêm à parte.',
+  send_to_chat:
+    'Envia uma mensagem a outro chat como se fosse o usuário (wait_for_reply só vale para chats deste dispositivo).',
   read_history:
     'Busca ou lê mensagens antigas do histórico, inclusive de antes de uma compactação ou de outros chats.',
   check_subagents:

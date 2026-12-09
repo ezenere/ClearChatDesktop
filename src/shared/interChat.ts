@@ -5,20 +5,42 @@ import { LIMITS } from './limits'
 import { isDisplayOnly } from './context'
 
 /**
+ * Nota antes da seção "Rodam em outros dispositivos" do `list_chats` (protocolo 1.26.0, §8.6): o
+ * modelo precisa saber que esses chats NÃO têm `wait_for_reply`. Fonte única (desktop e celular).
+ */
+export const REMOTE_CHATS_NOTE =
+  'Estes rodam em outros dispositivos: sem wait_for_reply (a rede pode oscilar). Mande a mensagem e encerre o turno ou continue; se o agente de lá responder, a resposta chega como mensagem e te acorda.'
+
+/**
+ * Última linha do `list_chats`, sempre: um chat que mandou mensagem e sumiu da lista foi apagado ou
+ * roda num dispositivo offline — responder a ele não funciona.
+ */
+export const CHATS_UNLISTED_NOTE =
+  'Um chat que te mandou mensagem e não aparece aqui provavelmente foi apagado ou está num dispositivo offline: a resposta não chega.'
+
+/**
  * Cabeçalho da mensagem entregue ao chat de destino (primeira linha do `content` persistido).
  * O modelo de destino sabe de onde veio e, conforme o modo, como responder.
+ *
+ * - `waitForReply`: o remetente aguarda (destino no MESMO dispositivo): a resposta final volta sozinha.
+ * - `canReply`: o destino tem o `send_to_chat` E o chat de origem é alcançável a partir do dispositivo
+ *   dele (§8.6, "Pode responder?") — só então há a dica de resposta.
+ * - `waitedRemote` (desde 1.26.0): o remetente pediu `wait_for_reply`, mas o destino roda em OUTRO
+ *   dispositivo (onde nunca se espera): a dica fica mais forte. Só vale junto com `canReply`.
  */
 export function interChatHeader(
   fromTitle: string,
   fromChatId: string,
-  opts: { waitForReply?: boolean; canReply?: boolean } = {}
+  opts: { waitForReply?: boolean; canReply?: boolean; waitedRemote?: boolean } = {}
 ): string {
   const title = (fromTitle || 'Novo chat').replace(/\s+/g, ' ').trim()
   const hint = opts.waitForReply
     ? ' — o remetente aguarda: sua resposta final neste turno será devolvida a ele automaticamente'
-    : opts.canReply
-      ? ` — se precisar responder, use send_to_chat com chat_id "${fromChatId}"`
-      : ''
+    : opts.canReply && opts.waitedRemote
+      ? ` — o remetente queria aguardar a sua resposta, mas roda em outro dispositivo: se for possível e necessário, responda a ele com send_to_chat chat_id "${fromChatId}"`
+      : opts.canReply
+        ? ` — se precisar responder, use send_to_chat com chat_id "${fromChatId}"`
+        : ''
   return `[Mensagem do chat "${title}" (id ${fromChatId})${hint}]`
 }
 

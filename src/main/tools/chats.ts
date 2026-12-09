@@ -2,6 +2,7 @@
 // Os dados vêm do runner (ToolContext.chats); a formatação é pura — testada em e2e/unit.test.ts.
 // send_to_chat é tratado pelo runner (precisa do loop do chat de destino).
 import { LIMITS } from '@shared/limits'
+import { CHATS_UNLISTED_NOTE, REMOTE_CHATS_NOTE } from '@shared/interChat'
 import {
   fail,
   fmtNum,
@@ -82,42 +83,79 @@ export function clampChatsLimit(v: number | undefined): number {
   return Math.min(LIMITS.chatsMaxResults, Math.max(1, Math.floor(v)))
 }
 
+/** O chat roda em OUTRO dispositivo conectado (seção "Rodam em outros dispositivos")? */
+export const isRemoteChat = (c: ChatListEntry): boolean => c.device !== undefined
+
+/**
+ * list_chats. Seção 1: os chats deste dispositivo (que ele executa ou pode executar). Seção 2 (só se
+ * houver, protocolo 1.26.0): os que rodam agora em OUTRO dispositivo conectado (`device` preenchido) —
+ * com a nota de que não têm `wait_for_reply`. A busca por título vale nas duas; `limit` vale por seção.
+ * A última linha é sempre a nota de que chat que sumiu da lista não recebe resposta.
+ */
 export function formatChatList(
   chats: ChatListEntry[],
   opts: { query?: string; limit?: number },
   info: { maxChars?: number; now?: number } = {}
 ): string {
   const q = opts.query?.trim().toLowerCase()
-  const matched = q ? rankChatsByTitle(chats, q) : chats
+  const here = chats.filter((c) => !isRemoteChat(c))
+  const there = chats.filter(isRemoteChat)
+  const matchedHere = q ? rankChatsByTitle(here, q) : here
+  const matchedThere = q ? rankChatsByTitle(there, q) : there
   const limit = clampChatsLimit(opts.limit)
   const max = info.maxChars ?? LIMITS.maxToolOutputChars
   const hint = q
     ? `\n[para procurar "${opts.query}" no conteúdo das conversas: read_history com scope "all" e query]`
     : ''
-  if (!matched.length)
-    return q
-      ? `[nenhum chat de ${chats.length} tem "${opts.query}" no título]${hint}`
-      : '[nenhum chat]'
-  const lines: string[] = []
-  let used = 200
-  for (const c of matched.slice(0, limit)) {
-    const line = [
-      `${c.id}${c.self ? ' (este chat)' : ''}`,
-      `"${(c.title || 'Novo chat').replace(/\s+/g, ' ')}"`,
-      c.model || '(sem modelo)',
-      STATUS_LABEL[c.status],
-      `atualizado ${fmtAgo(c.updatedAt, info.now)}`
-    ].join(' · ')
-    if (used + line.length + 1 > max) break
-    lines.push(line)
-    used += line.length + 1
+  const last = `\n[${CHATS_UNLISTED_NOTE}]`
+  if (!matchedHere.length && !matchedThere.length)
+    return (
+      (q
+        ? `[nenhum chat de ${chats.length} tem "${opts.query}" no título]${hint}`
+        : '[nenhum chat]') + last
+    )
+  // o teto de caracteres é um só para as duas seções (as notas fixas já entram na conta)
+  let used = 200 + CHATS_UNLISTED_NOTE.length + (matchedThere.length ? REMOTE_CHATS_NOTE.length : 0)
+  const section = (
+    list: ChatListEntry[]
+  ): { lines: string[]; total: number; tail: string; count: string } => {
+    const lines: string[] = []
+    for (const c of list.slice(0, limit)) {
+      const line = [
+        `${c.id}${c.self ? ' (este chat)' : ''}`,
+        `"${(c.title || 'Novo chat').replace(/\s+/g, ' ')}"`,
+        c.model || '(sem modelo)',
+        STATUS_LABEL[c.status],
+        `atualizado ${fmtAgo(c.updatedAt, info.now)}`,
+        ...(isRemoteChat(c) ? [`em ${c.device || 'outro dispositivo'}`] : [])
+      ].join(' · ')
+      if (used + line.length + 1 > max) break
+      lines.push(line)
+      used += line.length + 1
+    }
+    return {
+      lines,
+      total: list.length,
+      tail:
+        lines.length < list.length
+          ? `\n[${fmtNum(list.length - lines.length)} não listados — refine com query ou aumente limit]`
+          : '',
+      count: `${fmtNum(list.length)} ${list.length === 1 ? 'chat' : 'chats'}`
+    }
   }
-  const head = `[${fmtNum(matched.length)} ${matched.length === 1 ? 'chat' : 'chats'}${q ? ` com "${opts.query}"` : ''}; mostrando ${lines.length}]`
-  const tail =
-    lines.length < matched.length
-      ? `\n[${fmtNum(matched.length - lines.length)} não listados — refine com query ou aumente limit]`
-      : ''
-  return `${head}\n${lines.join('\n')}${tail}${hint}`
+  const blocks: string[] = []
+  if (matchedHere.length) {
+    const s = section(matchedHere)
+    // com a seção 2 no ar, a 1 diz que é "deste dispositivo" (sem ela, o formato de sempre)
+    const head = `[${s.count}${there.length ? ' deste dispositivo' : ''}${q ? ` com "${opts.query}"` : ''}; mostrando ${s.lines.length}]`
+    blocks.push(`${head}\n${s.lines.join('\n')}${s.tail}`)
+  }
+  if (matchedThere.length) {
+    const s = section(matchedThere)
+    const head = `[Rodam em outros dispositivos — ${s.count}${q ? ` com "${opts.query}"` : ''}; mostrando ${s.lines.length}]`
+    blocks.push(`${head}\n${REMOTE_CHATS_NOTE}\n${s.lines.join('\n')}${s.tail}`)
+  }
+  return `${blocks.join('\n')}${hint}${last}`
 }
 
 const norm = (s: string): string => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()

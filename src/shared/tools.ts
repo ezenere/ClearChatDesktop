@@ -599,7 +599,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   list_chats: def(
     'list_chats',
-    `Lista os chats do app (id, título, modelo, estado — ocioso, rodando ou aguardando aprovação — e última atualização), mais recentes primeiro; marca este chat. Com query, filtra pelo título (sem acentos/maiúsculas, mais parecidos primeiro). Para achar um chat pelo que foi DISCUTIDO nele, use read_history com scope "all". Padrão ${L.chatsDefaultResults} (máx. ${L.chatsMaxResults}).`,
+    `Lista os chats do app (id, título, modelo, estado — ocioso, rodando ou aguardando aprovação — e última atualização), mais recentes primeiro; marca este chat. Com query, filtra pelo título (sem acentos/maiúsculas, mais parecidos primeiro). Os chats que rodam AGORA em outros dispositivos conectados (computador ou celular) vêm numa seção à parte, com o nome do dispositivo: esses não têm wait_for_reply; os de dispositivo desligado ou offline não aparecem. Para achar um chat pelo que foi DISCUTIDO nele, use read_history com scope "all". Padrão ${L.chatsDefaultResults} (máx. ${L.chatsMaxResults}).`,
     {
       query: {
         type: 'string',
@@ -613,13 +613,14 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   send_to_chat: def(
     'send_to_chat',
-    `Envia uma mensagem a OUTRO chat (id via list_chats), como se o usuário a digitasse lá: inicia um turno, ou entra na fila se o chat estiver ocupado. O destinatário vê de qual chat ela veio. Com wait_for_reply=true, aguarda o fim do turno e retorna a resposta final dele. Não envia para este próprio chat; cadeias de mensagens entre chats param em ${L.interChatMaxHops} saltos.`,
+    `Envia uma mensagem a OUTRO chat (id via list_chats), como se o usuário a digitasse lá: inicia um turno, ou entra na fila se o chat estiver ocupado. O destinatário vê de qual chat ela veio. Com wait_for_reply=true, aguarda o fim do turno e retorna a resposta final dele — só para chats DESTE dispositivo. Chat de outro dispositivo (seção à parte do list_chats): a mensagem vai, mas nunca há espera (a rede pode oscilar); encerre o turno ou continue e, se o agente de lá responder, a resposta chega como mensagem e te acorda. Chat apagado ou em dispositivo offline: erro (sem fila). Não envia para este próprio chat; cadeias de mensagens entre chats param em ${L.interChatMaxHops} saltos.`,
     {
       chat_id: { type: 'string', description: 'Id do chat de destino.' },
       message: { type: 'string', description: 'Texto a entregar.' },
       wait_for_reply: {
         type: 'boolean',
-        description: 'Aguardar e retornar a resposta do chat (padrão false).'
+        description:
+          'Aguardar e retornar a resposta do chat (padrão false). Só vale para chats deste dispositivo; em outro dispositivo a mensagem vai sem espera.'
       },
       timeout_s: {
         type: 'number',

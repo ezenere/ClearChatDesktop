@@ -458,7 +458,7 @@ import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync, realpathSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after } from 'node:test'
-import { resolveToolPath, truncateHeadTail } from '../src/main/tools/util.ts'
+import { resolveToolPath, truncateHeadTail, type ChatListEntry } from '../src/main/tools/util.ts'
 import { listDir, readFile, renderFileWindow, writeFile } from '../src/main/tools/files.ts'
 import { bash, BASH_HINT } from '../src/main/tools/bash.ts'
 import { _setRipgrep, findFiles, globToRegExp, searchFiles } from '../src/main/tools/search.ts'
@@ -1676,8 +1676,10 @@ import {
   readHistoryTool,
   searchHistory
 } from '../src/main/tools/history.ts'
-import { formatChatInfo, formatChatList } from '../src/main/tools/chats.ts'
+import { formatChatInfo, formatChatList, isRemoteChat } from '../src/main/tools/chats.ts'
 import {
+  CHATS_UNLISTED_NOTE,
+  REMOTE_CHATS_NOTE,
   currentInterChatHops,
   interChatHeader,
   interChatText,
@@ -2034,6 +2036,121 @@ test('get_chat_info / list_chats: formato, filtro, (este chat) e teto', () => {
   )
   assert.match(formatChatList(chats, { limit: 1 }, { now }), /2 não listados/)
   assert.match(formatChatList(chats, { query: 'zzz' }, { now }), /nenhum chat de 3/)
+})
+
+test('mensagens entre chats (1.26.0): "Pode responder?" — dica só com canReply; wait remoto (waitedRemote) dá a dica forte; wait local tem precedência', () => {
+  const id = 'abc-123'
+  // sem canReply (destino sem send_to_chat OU origem não alcançável): cabeçalho puro, com ou sem waitedRemote
+  assert.equal(interChatHeader('Carro', id), '[Mensagem do chat "Carro" (id abc-123)]')
+  assert.equal(
+    interChatHeader('Carro', id, { canReply: false, waitedRemote: true }),
+    '[Mensagem do chat "Carro" (id abc-123)]'
+  )
+  assert.equal(
+    interChatHeader('Carro', id, { waitedRemote: true }),
+    '[Mensagem do chat "Carro" (id abc-123)]'
+  )
+  // dica normal
+  assert.equal(
+    interChatHeader('Carro', id, { canReply: true }),
+    '[Mensagem do chat "Carro" (id abc-123) — se precisar responder, use send_to_chat com chat_id "abc-123"]'
+  )
+  // dica forte: o remetente pediu wait_for_reply para um destino em outro dispositivo (texto exato do contrato)
+  const strong = interChatHeader('Pesquisa  X', id, { canReply: true, waitedRemote: true })
+  assert.equal(
+    strong,
+    '[Mensagem do chat "Pesquisa X" (id abc-123) — o remetente queria aguardar a sua resposta, mas roda em outro dispositivo: se for possível e necessário, responda a ele com send_to_chat chat_id "abc-123"]'
+  )
+  // espera local (mesmo dispositivo) vence tudo
+  assert.match(
+    interChatHeader('A', id, { waitForReply: true, canReply: true, waitedRemote: true }),
+    /— o remetente aguarda: sua resposta final neste turno será devolvida/
+  )
+  // o cabeçalho (qualquer variante) continua reconhecido por splitInterChatText
+  for (const header of [
+    strong,
+    interChatHeader('Carro', id, { canReply: true }),
+    interChatHeader('Carro', id),
+    interChatHeader('Carro', id, { waitForReply: true })
+  ]) {
+    const text = interChatText(header, 'corpo\nem duas linhas')
+    assert.deepEqual(splitInterChatText(text), { header, body: 'corpo\nem duas linhas' })
+  }
+})
+
+test('list_chats (1.26.0): duas seções, nota antes das linhas, busca nas duas, limit por seção e a última linha sempre', () => {
+  const now = 10_000_000
+  const mk = (
+    id: string,
+    title: string,
+    device?: string,
+    ago = 0,
+    status: 'idle' | 'running' = 'idle'
+  ): ChatListEntry => ({
+    id,
+    title,
+    model: 'm',
+    status,
+    updatedAt: now - ago * 60_000,
+    self: id === 'aaa',
+    ...(device !== undefined ? { device } : {})
+  })
+  const chats = [
+    mk('aaa', 'Agente do carro'),
+    mk('bbb', 'Pesquisa de preços', undefined, 5),
+    mk('ccc', 'Build do site', 'PC de casa', 1, 'running'),
+    mk('ddd', 'Projeto no celular', 'Celular', 2),
+    mk('eee', 'Relatório de preços', 'PC de casa', 3)
+  ]
+  assert.equal(isRemoteChat(chats[0]), false)
+  assert.equal(isRemoteChat(chats[2]), true)
+  const out = formatChatList(chats, {}, { now })
+  const [aqui, resto] = out.split('\n[Rodam em outros dispositivos')
+  assert.match(aqui, /^\[2 chats deste dispositivo; mostrando 2\]\naaa \(este chat\) · /)
+  assert.doesNotMatch(aqui, /ccc|ddd|eee/)
+  // a nota vem logo abaixo do título da seção, antes das linhas
+  assert.equal(
+    resto.split('\n').slice(0, 3).join('\n'),
+    ` — 3 chats; mostrando 3]\n${REMOTE_CHATS_NOTE}\nccc · "Build do site" · m · rodando · atualizado há 1 min · em PC de casa`
+  )
+  assert.match(out, /^ddd · "Projeto no celular" · m · ocioso · atualizado há 2 min · em Celular$/m)
+  assert.ok(out.endsWith(`\n[${CHATS_UNLISTED_NOTE}]`))
+  // busca por título nas duas seções
+  const q = formatChatList(chats, { query: 'preços' }, { now })
+  assert.match(q, /^\[1 chat deste dispositivo com "preços"; mostrando 1\]\nbbb/)
+  assert.match(q, /\n\[Rodam em outros dispositivos — 1 chat com "preços"; mostrando 1\]\n/)
+  assert.match(q, /eee · "Relatório de preços"/)
+  assert.doesNotMatch(q, /Build do site|Agente do carro/)
+  // só a seção 2 casa → só ela (sem o bloco vazio da 1)
+  const onlyRemote = formatChatList(chats, { query: 'celular' }, { now })
+  assert.match(onlyRemote, /^\[Rodam em outros dispositivos — 1 chat com "celular"; mostrando 1\]/)
+  assert.doesNotMatch(onlyRemote, /deste dispositivo/)
+  // só a seção 1 casa → só ela
+  const onlyHere = formatChatList(chats, { query: 'carro' }, { now })
+  assert.match(onlyHere, /^\[1 chat deste dispositivo com "carro"; mostrando 1\]/)
+  assert.doesNotMatch(onlyHere, /Rodam em outros dispositivos/)
+  // limit vale por seção
+  const lim = formatChatList(chats, { limit: 1 }, { now })
+  assert.match(lim, /\[2 chats deste dispositivo; mostrando 1\][^]*\n\[1 não listados/)
+  assert.match(lim, /\[Rodam em outros dispositivos — 3 chats; mostrando 1\][^]*\n\[2 não listados/)
+  // sem nenhum remoto: o formato de sempre (sem "deste dispositivo", sem seção), mas com a última linha
+  const local = formatChatList(chats.slice(0, 2), {}, { now })
+  assert.match(local, /^\[2 chats; mostrando 2\]\n/)
+  assert.doesNotMatch(local, /deste dispositivo|Rodam em outros/)
+  assert.ok(local.endsWith(`\n[${CHATS_UNLISTED_NOTE}]`))
+  // vazio / sem resultado: a última linha também
+  assert.equal(formatChatList([], {}, { now }), `[nenhum chat]\n[${CHATS_UNLISTED_NOTE}]`)
+  const none = formatChatList(chats, { query: 'zzz' }, { now })
+  assert.match(none, /^\[nenhum chat de 5 tem "zzz" no título\]\n\[para procurar "zzz"/)
+  assert.ok(none.endsWith(`\n[${CHATS_UNLISTED_NOTE}]`))
+  // device vazio (anúncio sem nome) → "outro dispositivo"
+  assert.match(
+    formatChatList([mk('xxx', 'Sem nome', '')], {}, { now }),
+    /atualizado agora · em outro dispositivo$/m
+  )
+  // o teto de caracteres é um só para as duas seções, e as notas fixas nunca são cortadas
+  const small = formatChatList(chats, {}, { now, maxChars: 900 })
+  assert.ok(small.includes(REMOTE_CHATS_NOTE) && small.endsWith(`[${CHATS_UNLISTED_NOTE}]`))
 })
 
 test('subagentes: callbacks em ordem, reivindicação, pendentes e texto', () => {

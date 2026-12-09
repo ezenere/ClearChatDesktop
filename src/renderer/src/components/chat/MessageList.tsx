@@ -1190,11 +1190,16 @@ function InterChatMessage({
   const enter = useEnter(msg.id)
   const run = useStore((s) => s.run)
   const openChat = useStore((s) => s.openChat)
+  const openLiveChat = useStore((s) => s.openLiveChat)
   const source = useStore((s) => s.chats.find((c) => c.id === msg.meta.fromChatId))
+  // 1.26.0: a origem pode ser um chat só ao vivo de outro dispositivo (abre como chat ao vivo)
+  const liveSource = useStore((s) =>
+    source ? undefined : s.liveChats.find((c) => c.chatId === msg.meta.fromChatId)
+  )
   const [editing, setEditing] = useState(false)
   const text = msg.message.role === 'user' ? messageText(msg.message.content) : ''
   const { body } = splitInterChatText(text)
-  const title = source?.title || msg.meta.fromChatTitle || 'outro chat'
+  const title = source?.title || liveSource?.title || msg.meta.fromChatTitle || 'outro chat'
   return (
     <div
       data-testid="inter-chat-message"
@@ -1221,16 +1226,19 @@ function InterChatMessage({
           <OriginLabel>
             <MessagesSquare className="size-3" />
             De:{' '}
-            {source ? (
+            {source || liveSource ? (
               <button
                 type="button"
-                onClick={() => void openChat(source.id)}
+                onClick={() =>
+                  void (source ? openChat(source.id) : openLiveChat(liveSource!.chatId))
+                }
                 className="underline-offset-2 hover:underline"
               >
                 {title}
               </button>
             ) : (
-              <span>{title} (chat apagado)</span>
+              // fora das listas: apagado, ou o dispositivo dele está offline (1.26.0)
+              <span>{title} (apagado ou offline)</span>
             )}
             {msg.meta.interChatHops && msg.meta.interChatHops > 1 ? (
               <span className="font-normal text-faint">

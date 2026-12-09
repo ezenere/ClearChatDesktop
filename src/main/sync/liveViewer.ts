@@ -407,6 +407,43 @@ export class LiveViewer {
     })
   }
 
+  // ---------------- mensagem entre chats sem abrir (1.26.0, §8.6) ----------------
+
+  /**
+   * O que o `send` de uma mensagem entre chats precisa de um chat ao vivo SEM abri-lo (nada de espelho
+   * nem de histórico): a sessão principal e a config efetiva (as tools) vêm do item `chat` de um
+   * `history.list` — leitura, sem janela. O `epoch` do resultado é o ao vivo do host agora; se não
+   * for o do anúncio, o host reiniciou no meio (o anúncio novo ainda vem a caminho): falha em vez de
+   * mandar a mensagem para um chat que já mudou.
+   */
+  async peekChat(
+    chatId: string
+  ): Promise<{ epoch: number; mainSessionId: string; title: string; config: ChatConfig }> {
+    const entry = this.list.get(chatId)
+    if (!entry) throw new LiveViewError('Este chat ao vivo não está disponível agora.')
+    const r = await this.cmd(chatId, 'history.list', { type: 'chat', after: null })
+    const epoch = Number(r.epoch)
+    if (!Number.isSafeInteger(epoch) || epoch !== this.list.get(chatId)?.epoch)
+      throw new LiveViewError(
+        `O chat ao vivo foi reiniciado em ${this.hostName(chatId)} — tente de novo em instantes.`,
+        'epoch'
+      )
+    let it = ((r.items as LiveItem[]) ?? []).find((x) => x.type === 'chat' && x.id === chatId)
+    if (it?.omitted && !it.data) {
+      const r2 = await this.cmd(chatId, 'history.item', { items: [{ type: 'chat', id: chatId }] })
+      it = ((r2.items as LiveItem[]) ?? []).find((x) => x.type === 'chat' && x.id === chatId)
+    }
+    const d = it?.data
+    const mainSessionId = String(d?.mainSessionId ?? '')
+    if (!d || it?.deleted || !mainSessionId)
+      throw new LiveViewError(`${this.hostName(chatId)} não devolveu o chat ao vivo.`)
+    const config: ChatConfig = effectiveFromJson(
+      this.engine.conn,
+      JSON.stringify({ ...((d.config ?? {}) as Partial<ChatConfig>) })
+    )
+    return { epoch, mainSessionId, title: String(d.title ?? entry.info.title ?? ''), config }
+  }
+
   // ---------------- abrir (§23.5) ----------------
 
   /** Abre o chat ao vivo (carrega o histórico do host). Devolve o Chat montado. */

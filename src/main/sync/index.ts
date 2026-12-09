@@ -26,6 +26,8 @@ import * as skills from '../skills'
 import { clearSkillsCache } from '../skills/discovery'
 import { SyncEngine, type SecretStore } from './engine'
 import { cmdPurpose, NoHostError, type RunnerAdapter } from './host'
+import { setInterChatSync } from '../agent/interChatSync'
+import { createInterChatSync } from './interChat'
 import type { Presence } from './push'
 import { AWAY_IDLE_S } from '@shared/push'
 
@@ -385,41 +387,14 @@ export async function gateChat<T>(
 }
 
 /**
- * send_to_chat do agente (runner) → o chat de destino roda aqui ou em outro dispositivo? Mesmo
- * portão das mensagens do usuário: host remoto online recebe um comando `send`; host offline,
- * chat divergente ou sem conexão com o chat rodando em outro lugar → recusa (entregar aqui criaria
- * conteúdo só deste dispositivo). O celular recusa comandos remotos nos chats que ele executa — o
- * motivo volta para o agente.
+ * list_chats / send_to_chat do agente (runner) entre DISPOSITIVOS (protocolo 1.26.0, §8.6): quais chats
+ * rodam agora em outro dispositivo, a entrega (comando `send` ao host — online ou só ao vivo; nunca
+ * espera resposta) e se o chat de origem é alcançável a partir de lá. Host offline, chat divergente
+ * ou sem conexão com o chat rodando em outro lugar → recusa (entregar aqui criaria conteúdo só deste
+ * dispositivo). O celular recusa o que não for mensagem entre chats (ou em segundo plano) — o motivo
+ * volta para o agente. A lógica está em `./interChat.ts` (sem Electron, testada).
  */
-runner.setInterChatRouter(async (chatId, sessionId, text, meta) => {
-  const e = engine
-  if (!e || !e.active) return { kind: 'local' }
-  const mode = e.host.mode(chatId)
-  const name = e.host.hostName(chatId)
-  if (mode === 'remote') {
-    try {
-      const r = await e.host.sendCommand(chatId, 'send', {
-        sessionId,
-        text,
-        attachments: [],
-        skills: [],
-        createdAt: Date.now(),
-        meta
-      })
-      return { kind: 'remote', queued: !!r.queued, hostName: name }
-    } catch (err) {
-      if (!(err instanceof NoHostError)) throw err
-      return { kind: 'local' }
-    }
-  }
-  if (mode === 'host-offline')
-    throw new Error(`o dispositivo que executa esse chat (${name}) está offline.`)
-  if (mode === 'diverged')
-    throw new Error('esse chat está divergente (o usuário precisa escolher a versão).')
-  if (mode === 'offline' && e.host.hostedElsewhere(chatId))
-    throw new Error(`sem conexão com o servidor, e esse chat roda em outro dispositivo (${name}).`)
-  return { kind: 'local' }
-})
+setInterChatSync(createInterChatSync(() => engine))
 
 /**
  * Agendamentos (1.15.0): só disparam neste aparelho se ele executa o chat. Outro aparelho é o host
