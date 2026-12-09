@@ -9,7 +9,7 @@ import { isDisplayOnly } from './context'
  * modelo precisa saber que esses chats NÃO têm `wait_for_reply`. Fonte única (desktop e celular).
  */
 export const REMOTE_CHATS_NOTE =
-  'Estes rodam em outros dispositivos: sem wait_for_reply (a rede pode oscilar). Mande a mensagem e encerre o turno ou continue; se o agente de lá responder, a resposta chega como mensagem e te acorda.'
+  'Estes rodam em outros dispositivos: sem wait_for_reply (a rede pode oscilar). Mande a mensagem e encerre o turno ou continue; se o agente de lá responder, a resposta chega como mensagem e te acorda. O read_history só lê os que também ficam salvos aqui; os só ao vivo não ficam (ele responde que o chat roda em outro dispositivo): para saber o que se passa num deles, pergunte ao agente de lá com send_to_chat.'
 
 /**
  * Última linha do `list_chats`, sempre: um chat que mandou mensagem e sumiu da lista foi apagado ou
@@ -75,10 +75,97 @@ export function currentInterChatHops(history: StoredMessage[]): number {
   return 0
 }
 
-/** Saltos da próxima mensagem e se ela é permitida (≤ LIMITS.interChatMaxHops). */
-export function nextInterChatHops(history: StoredMessage[]): { hops: number; allowed: boolean } {
-  const hops = currentInterChatHops(history) + 1
-  return { hops, allowed: hops <= LIMITS.interChatMaxHops }
+/**
+ * Saltos da próxima mensagem (só exibição — a bolha "Nº salto entre chats"; desde 1.27.0 não há
+ * teto: o limite é a janela por par de chats, abaixo).
+ */
+export function nextInterChatHops(history: StoredMessage[]): { hops: number } {
+  return { hops: currentInterChatHops(history) + 1 }
+}
+
+// ---- janela móvel por par de chats (protocolo 1.27.0, §8.6) ----
+// No máximo LIMITS.interChatWindowMax mensagens entre os MESMOS dois chats (nos dois sentidos) em
+// qualquer janela de LIMITS.interChatWindowMs; cada mensagem deixa de contar ao completar a janela
+// (envios em 0, 20 e 50 s → a próxima libera em 60 s, a seguinte em 80 s). Cada dispositivo conta o
+// que ele mesmo entregou ou recebeu; o registro é só em memória (reiniciar o app zera).
+
+export interface InterChatRate {
+  allowed: boolean
+  /** Quanto falta para a próxima poder ir (0 se `allowed`). */
+  waitMs: number
+  /** Horários (ms) das mensagens do par ainda dentro da janela, em ordem. */
+  recent: number[]
+}
+
+/** Decisão pura da janela: `times` = horários das mensagens do par (qualquer ordem). */
+export function interChatRateCheck(
+  times: readonly number[],
+  now: number,
+  max: number = LIMITS.interChatWindowMax,
+  windowMs: number = LIMITS.interChatWindowMs
+): InterChatRate {
+  const recent = times.filter((t) => t > now - windowMs && t <= now).sort((a, b) => a - b)
+  if (recent.length < max) return { allowed: true, waitMs: 0, recent }
+  // libera quando a mensagem que precisa sair (a (len-max+1)-ésima mais antiga) completa a janela
+  const freeAt = recent[recent.length - max] + windowMs
+  return { allowed: false, waitMs: Math.max(1, freeAt - now), recent }
+}
+
+const pairKey = (a: string, b: string): string => (a < b ? `${a}|${b}` : `${b}|${a}`)
+
+/** Registro em memória das mensagens entre pares de chats deste dispositivo. */
+export class InterChatRateLog {
+  private readonly log = new Map<string, number[]>()
+  private readonly windowMs: number
+
+  constructor(windowMs: number = LIMITS.interChatWindowMs) {
+    this.windowMs = windowMs
+  }
+
+  check(a: string, b: string, now = Date.now()): InterChatRate {
+    return interChatRateCheck(this.log.get(pairKey(a, b)) ?? [], now)
+  }
+
+  /** Registra uma mensagem do par; devolve uma função que desfaz (entrega que falhou). */
+  record(a: string, b: string, at = Date.now()): () => void {
+    const key = pairKey(a, b)
+    const kept = (this.log.get(key) ?? []).filter((t) => t > at - this.windowMs)
+    kept.push(at)
+    this.log.set(key, kept)
+    return () => {
+      const cur = this.log.get(key)
+      const i = cur ? cur.indexOf(at) : -1
+      if (cur && i >= 0) cur.splice(i, 1)
+    }
+  }
+
+  clear(): void {
+    this.log.clear()
+  }
+}
+
+/** Registro do processo (main do desktop / app do celular). */
+export const interChatRates = new InterChatRateLog()
+
+/** hh:mm:ss local. */
+const clock = (t: number): string => {
+  const d = new Date(t)
+  const p = (n: number): string => String(n).padStart(2, '0')
+  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`
+}
+
+/** Erro da janela (desktop e celular): o limite, quando foram as mensagens e quanto esperar. */
+export function interChatRateError(
+  rate: InterChatRate,
+  targetLabel: string,
+  now = Date.now()
+): string {
+  const s = Math.ceil(rate.waitMs / 1000)
+  const win = LIMITS.interChatWindowMs / 1000
+  const times = rate.recent.map(clock)
+  const list =
+    times.length > 1 ? `${times.slice(0, -1).join(', ')} e ${times[times.length - 1]}` : times[0]
+  return `Erro: limite de mensagens entre chats — no máximo ${LIMITS.interChatWindowMax} a cada ${win} s entre este chat e ${targetLabel} (janela móvel: cada mensagem, enviada ou recebida, deixa de contar ${win} s depois). As últimas foram às ${list}. A próxima pode ir em ${s} s (às ${clock(now + rate.waitMs)}). A mensagem NÃO foi enviada: se ainda for necessária, espere esse tempo (ex.: shell "sleep ${s}", se tiver) e chame send_to_chat de novo; se não for, responda normalmente.`
 }
 
 export interface WaitEdge {
@@ -130,8 +217,8 @@ const META_TITLE_MAX = 200
 
 /**
  * `payload.meta` de um `send` remoto → meta válido, ou null (ausente, outro `kind` ou malformado:
- * a mensagem segue como texto digitado — nunca recusa por causa do meta). Os saltos podem passar do
- * limite: quem chama confere com `LIMITS.interChatMaxHops` e recusa.
+ * a mensagem segue como texto digitado — nunca recusa por causa do meta). Os saltos não têm teto
+ * desde 1.27.0 (servem só para exibir); host ≤ 1.26.0 recusava acima de 3.
  */
 export function parseInterChatSendMeta(v: unknown): InterChatSendMeta | null {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return null

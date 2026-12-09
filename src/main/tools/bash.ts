@@ -11,11 +11,22 @@
 //   que vai para o segundo plano não muda o diretório da sessão.
 // - Confinação: se o shell terminar fora do raiz, a próxima chamada volta ao raiz (e o resultado avisa).
 // - Sandbox opcional (bubblewrap): raiz gravável, resto do FS somente leitura, /tmp privado, rede ok.
+// - Windows (shellWindows.ts): Git Bash ou PowerShell, script em arquivo temporário (ou
+//   -EncodedCommand), diretório final por arquivo em vez do fd 3, taskkill /T /F em vez do process
+//   group; os arquivos temporários são apagados quando o processo fecha (mesmo se virou segundo plano).
 import { spawn, spawnSync } from 'child_process'
 import { existsSync, realpathSync, statSync } from 'fs'
 import { LIMITS } from '@shared/limits'
 import { withFileReader, type FileReader } from '@shared/tools'
-import { shellLaunch } from './shellEnv'
+import { shellLaunch, type ShellLaunch } from './shellEnv'
+import {
+  prepareWindowsRun,
+  readWindowsPwd,
+  sameWindowsPath,
+  taskkillTree,
+  type SpawnSyncFn,
+  type WinRun
+} from './shellWindows'
 export { shellLabel } from './shellEnv'
 import { fmtJobDuration } from '@shared/shellJobs'
 import { adoptShellJob, startShellJob } from './processes'
@@ -59,8 +70,21 @@ export function bwrapAvailable(): boolean {
   return bwrapCache
 }
 
-export function killGroup(pid: number | undefined, signal: NodeJS.Signals): void {
+/**
+ * Encerra o grupo do processo (Linux/macOS: sinal para o process group, senão para o pid).
+ * Windows: sem process group nem sinais — `taskkill /T /F` na árvore, para qualquer sinal.
+ */
+export function killGroup(
+  pid: number | undefined,
+  signal: NodeJS.Signals,
+  platform: NodeJS.Platform = process.platform,
+  run?: SpawnSyncFn
+): void {
   if (!pid) return
+  if (platform === 'win32') {
+    taskkillTree(pid, process.env, run)
+    return
+  }
   try {
     process.kill(-pid, signal)
   } catch {
@@ -174,13 +198,15 @@ export function shell(args: Record<string, unknown>, ctx: ToolContext): Promise<
   const sandbox = !!ctx.sandbox && bwrapAvailable()
 
   const name = optString(args, 'name')
-  return shellLaunch({ CLEAR_START_DIR: start, CLEAR_ROOT_DIR: root }).then((launch) =>
-    runShell(launch, command, start, root, timeoutMs, notes, max, sandbox, ctx, name)
+  return shellLaunch({ CLEAR_START_DIR: start, CLEAR_ROOT_DIR: root }).then(
+    (launch) => runShell(launch, command, start, root, timeoutMs, notes, max, sandbox, ctx, name),
+    // sem shell (Windows): a mensagem explica o que instalar
+    (e: Error) => fail(e.message.startsWith('Erro') ? e.message : `Erro: ${e.message}`)
   )
 }
 
 function runShell(
-  launch: Awaited<ReturnType<typeof shellLaunch>>,
+  launch: ShellLaunch,
   command: string,
   start: string,
   root: string,
@@ -193,24 +219,43 @@ function runShell(
 ): Promise<ToolResult> {
   if (ctx.signal.aborted) return Promise.reject(abortError())
   return new Promise<ToolResult>((resolvePromise, reject) => {
-    const env = launch.env
-    const script = wrapCommand(command)
     const rootReal = real(root)
-    const [cmd, argv] = shellArgv(
-      launch.shell.path,
-      launch.flag,
-      script,
-      sandbox,
-      rootReal,
-      sandboxBinds(ctx.roBinds)
-    )
+    // Windows: script/diretório final em arquivos temporários (sem fd 3 nem bwrap)
+    let win: WinRun | null = null
+    if (launch.windows) {
+      try {
+        win = prepareWindowsRun(launch.shell, command, { pwd: true, env: launch.env })
+      } catch (e) {
+        resolvePromise(fail(`Erro ao preparar o shell: ${(e as Error).message}`))
+        return
+      }
+    }
+    const env = win ? win.env : launch.env
+    const [cmd, argv] = win
+      ? [win.command, win.args]
+      : shellArgv(
+          launch.shell.path,
+          launch.flag,
+          wrapCommand(command),
+          sandbox,
+          rootReal,
+          sandboxBinds(ctx.roBinds)
+        )
     const startedAt = Date.now()
-    const child = spawn(cmd, argv as string[], {
-      cwd: start,
-      env,
-      detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe', 'pipe']
-    })
+    let child: ReturnType<typeof spawn>
+    try {
+      child = spawn(cmd, argv as string[], {
+        cwd: start,
+        env,
+        detached: process.platform !== 'win32',
+        stdio: win ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'pipe', 'pipe', 'pipe'],
+        // sem isso o Windows abre uma janela de console por comando (no-op nos outros SOs)
+        windowsHide: true
+      })
+    } catch (e) {
+      win?.cleanup()
+      throw e
+    }
     let head = ''
     let tail = ''
     let dropped = 0
@@ -310,12 +355,16 @@ function runShell(
         resolvePromise(fail(`Erro ao executar o shell: ${err.message}`))
         return
       }
-      // diretório final do shell
-      const reported = pwdOut
-        .split('\n')
-        .map((l) => l.trim())
-        .filter(Boolean)
-        .pop()
+      // diretório final do shell (Windows: do arquivo, na forma C:\…; o raiz, se for o mesmo
+      // caminho com outras barras/maiúsculas — nada de "[cwd: …]" espúrio)
+      let reported = win
+        ? win.pwdFile && readWindowsPwd(win.pwdFile)
+        : pwdOut
+            .split('\n')
+            .map((l) => l.trim())
+            .filter(Boolean)
+            .pop()
+      if (win && reported && sameWindowsPath(reported, root)) reported = root
       let endDir = reported && isDir(reported) ? reported : start
       if (ctx.confine && !isInside(rootReal, real(endDir))) {
         notes.push(
@@ -355,6 +404,13 @@ function runShell(
     child.on('exit', (code, sig) => {
       setTimeout(() => finish(code, sig), 300)
     })
+    // Windows: arquivos temporários saem quando o processo fecha — depois do finish (que lê o
+    // diretório final), também se ele virou segundo plano (adoptShellJob)
+    if (win) {
+      const cleanup = win.cleanup
+      child.once('close', cleanup)
+      child.once('error', () => setTimeout(cleanup, 0))
+    }
   })
 }
 

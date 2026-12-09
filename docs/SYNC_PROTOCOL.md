@@ -1,6 +1,6 @@
 # ClearChat Sync — Protocolo v1 (contrato)
 
-> **Versão do protocolo: 1.26.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-08
+> **Versão do protocolo: 1.27.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-09
 >
 > ⚠️ **AVISO — CONTRATO COMPARTILHADO ENTRE OS REPOSITÓRIOS**
 > Fonte única: `docs/SYNC_PROTOCOL.md` e `docs/test-vectors/` do repositório pai `ezenere/ClearChat`.
@@ -2047,8 +2047,21 @@ Regras:
   - Host ≥ 1.6.0: `meta` com `kind: 'inter-chat'`, `fromChatId` string não vazia (≤ 100 caracteres) e
     `interChatHops` inteiro ≥ 1 ⇒ grava a mensagem do usuário com esse meta (título normalizado e cortado
     em 200 caracteres; `fromSessionId` só se for string válida) — a bolha "De: <chat>" e a contagem de
-    saltos funcionam como na entrega local. `interChatHops` acima de `LIMITS.interChatMaxHops` (3) ⇒
-    `rejected` com `error` em texto. `meta` ausente, de outro `kind` ou malformado ⇒ ignorado (a
+    saltos funcionam como na entrega local. Desde 1.27.0 os saltos não têm teto (só exibição; a
+    contagem recomeça do 1 quando o turno que envia foi aberto por uma mensagem humana) — até 1.26.0
+    o host recusava (`rejected` com `error` em texto) acima de 3, e um host antigo ainda recusa a
+    partir do 4º salto.
+  - **Janela por par de chats (desde 1.27.0)**: o remetente DEVE recusar (erro da tool, nada enviado) a
+    mensagem que faria passar de `LIMITS.interChatWindowMax` (3) mensagens entre o mesmo par de chats,
+    nos dois sentidos, nos últimos `LIMITS.interChatWindowMs` (60 s) — janela móvel: cada mensagem deixa
+    de contar 60 s depois (envios em 0, 20 e 50 s → a próxima libera em 60 s, a seguinte em 80 s). Cada
+    dispositivo conta o que ele mesmo entregou (local ou `send` aceito) e o que recebeu (`send` com
+    `meta` inter-chat gravado); entrega que falhou não conta. O registro é só em memória (reiniciar o
+    app zera). O erro diz o limite, os horários das mensagens que contam e em quantos segundos a
+    próxima pode ir, para o agente esperar e reenviar se ainda precisar. Vale também entre chats do
+    mesmo dispositivo; a resposta devolvida por `wait_for_reply` não é mensagem e não conta. O host
+    não confere a janela. É o único limite: sem teto de saltos, uma sessão longa entre agentes (dias)
+    não quebra; um laço entre agentes fica contido a 3 mensagens por minuto até alguém parar. `meta` ausente, de outro `kind` ou malformado ⇒ ignorado (a
     mensagem segue como digitada, nunca recusada por isso). `skills` é ignorado quando há `meta`.
   - Espera da resposta (`wait_for_reply`): não faz parte do comando. Desde 1.26.0, NUNCA para um destino
     executado em outro dispositivo (a rede pode oscilar no meio): a mensagem vai e a tool responde na
@@ -2058,7 +2071,7 @@ Regras:
     resposta dos registros sincronizados; isso sai.) `wait_for_reply` continua valendo entre chats
     executados no mesmo dispositivo.
   - Segurança: nada de capacidade nova — qualquer dispositivo da conta já pode mandar um `send` com esse
-    texto; o `meta` só muda a exibição e a contagem de saltos (que só pode **limitar** a cadeia). Até
+    texto; o `meta` só muda a exibição e a contagem de saltos (que até 1.26.0 só podia **limitar** a cadeia; desde 1.27.0 é só exibição). Até
     1.25.0 o celular recusava todo comando remoto nos chats que ele executa; desde 1.26.0 ele aceita o
     `send` entre chats (abaixo) e continua recusando o resto (controle remoto), com o motivo de volta ao
     remetente como erro da tool.
@@ -3062,6 +3075,7 @@ gastem o limite do dono do e-mail ou o bloqueiem.
 | 1.24.0 | 2026-12-07 | Mudança compatível com alias — **shell em segundo plano** (§4.3.6): `shell` ganha `background`, `wait_for` e `name`; sem `background`, roda até `timeout_ms` (padrão 10 min, sem teto) e, passando disso, continua em segundo plano em vez de ser encerrado; renomes `process_logs`→`shell_logs`, `process_list`→`shell_list`, `process_stop`→`shell_stop` e `process_start` substituída pelo `shell` com `background` (nomes novos gravados nas listas e unidades de herança, os antigos aceitos como alias; chamadas antigas convertidas só na cópia enviada ao modelo); mensagem `meta.kind: 'shell-done'` com `MessageMeta.shellJob` quando um comando em segundo plano termina sozinho, é encerrado pelo usuário ou some com o app fechado (vai ao modelo e acorda a sessão) (§4.3.8); listas das tools só do computador e de `usesLocalTools` atualizadas (§4.3.6, §8.9). Apps < 1.24.0 preservam os nomes novos sem conhecê-los (um computador antigo fica sem as tools de processos até atualizar) e mostram `shell-done` como mensagem do usuário. Sem mudança no servidor além da versão. |
 | 1.25.0 | 2026-12-08 | Adição compatível — **subagente isolado num worktree** (§4.3.6): `delegate_task.worktree` (repositórios em que o subagente trabalha numa cópia própria do git, partindo do estado atual com as mudanças não commitadas) e a tool `subagent_changes` (`show`/`apply`/`discard` do patch que ele deixou; só no computador, vem com o `delegate_task`, fora de `enabledTools`). Nada é commitado; aplicar mostra conflitos. Hosts < 1.25.0 e o celular ignoram o parâmetro. O host PODE apagar sozinho subagentes parados há mais de 30 dias (só quem hospeda; leitores aguentam `subSessionId` de sessão apagada). Sem mudança no servidor além da versão. |
 | 1.26.0 | 2026-12-08 | Mudança compatível — **mensagens entre chats de dispositivos diferentes** (§8.6, §23.10): o `list_chats` separa os chats deste dispositivo dos executados agora por outro dispositivo conectado (online com host `online` e só ao vivo anunciados — estes também viram destino, pelo `send` com o `epoch` ao vivo, §23.7); destino em outro dispositivo nunca tem `wait_for_reply` (a tool responde na hora; a resposta, se o agente de lá quiser, volta como mensagem entre chats — sem resposta automática; o app mobile deixa de ler a resposta pelo sync); o celular passa a aceitar o `send` com `meta` `inter-chat` nos chats que executa (só em primeiro plano; o resto do controle remoto continua recusado); a dica de resposta do cabeçalho só quando a origem é alcançável pelo destino, e mais forte quando o remetente pediu `wait_for_reply` ("o remetente queria aguardar a sua resposta…"). Sem fila. Remetentes < 1.26.0 não listam chats só ao vivo de outros dispositivos; celulares < 1.26.0 recusam a mensagem com o motivo de sempre. Sem mudança no servidor além da versão. |
+| 1.27.0 | 2026-12-09 | Mudança compatível — **limite entre chats por tempo** (§8.6): o teto fixo de 3 saltos (uma conversa entre dois agentes parava antes da 2ª resposta) sai (`LIMITS.interChatMaxHops` removido; os saltos ficam só para exibir) e entra uma janela móvel por par de chats — no máximo `LIMITS.interChatWindowMax` (3) mensagens entre os mesmos dois chats, nos dois sentidos, em qualquer `LIMITS.interChatWindowMs` (60 s), cada uma deixando de contar 60 s depois; o remetente confere antes de enviar e o erro da tool diz o limite e quanto esperar. Host ≤ 1.26.0 continua recusando a partir do 4º salto, com o erro de sempre ao remetente; nenhum formato muda. |
 | 1.16.0 | 2026-11-16 | Adição compatível — **previsão do tempo**: tool `weather` (`place`/`country`, `latitude`+`longitude` ou a posição do aparelho que a fornece — o celular, com a aprovação de localização dele; `days`, `hours`, `past_days`), pelo Open-Meteo (geocodificação + previsão, sem chave; crédito CC BY 4.0 na saída) ou, escolhido em "Tempo e mapas", pelo Google (Maps Experience agent tools, um pedido por momento, atribuição na saída; o que ele não cobre e as falhas dele vão ao Open-Meteo); no padrão de tools do app, em qualquer aparelho, sem aprovação; chat antigo sem ela herda (§4.3.6). Settings novos `weatherProvider` e `googleMapsApiKey` (§4.3.2; apps < 1.16.0 ignoram os ids). Apps < 1.16.0 mostram a tool como desconhecida. Sem mudança no servidor além da versão. |
 | 1.15.0 | 2026-11-15 | Adição compatível — **agendamentos**: tools `schedule` (lembrete e/ou tool num horário fixo, daqui a X ou a cada X, com `times`), `schedule_list` e `schedule_stop` (só no computador, só na sessão principal; §4.3.6), item de aprovação `schedule` (padrão perguntar; vale o mais restritivo entre ele e a tool agendada; §4.3.2), mensagens `meta.kind: 'schedule'` (disparo que acorda o agente; aviso de cancelamento que não acorda) com `MessageMeta.schedule` (§4.3.8). Estado só do host e só com o app aberto (tabela local, §4.4): fechar o app ou o chat ir para outro aparelho cancela, com aviso. Stream: `snapshot.schedules` e o evento `schedules` (§11); comando `schedule.stop` (§8.6) — o servidor passa a aceitar o tipo. Apps < 1.15.0 mostram as tools como desconhecidas e as mensagens como sintéticas genéricas (vão ao modelo). |
 | 1.14.0 | 2026-11-15 | Adição compatível — **conectores (servidores MCP)**: registro `mcp_server` (LWW por campo; cadastro da conta: transporte stdio/HTTP, OAuth, aprovação por conector/tool, teto, última lista de tools vista) e a escolha por persona/chat em `ChatConfig.mcpServers` (unidade da herança por conector) e `mcpSubagents` (§4.3.10, §4.3.6). Estado do aparelho nunca sincronizado: stdio só roda depois de "Ativar neste computador" (comando exato; muda → confirma de novo), login OAuth e tokens por aparelho (`mcpLocal`/`mcpAuth`, §4.4). Servidor: aceita o tipo e anuncia `features.mcpServers` (§6.2); clientes só enviam o tipo com a feature. Merge do primeiro login deduplica conectores pelo nome e remapeia as chaves de `mcpServers` (§12). Conector ligado conta como ferramenta local na troca de host (§8.9). Apps < 1.14.0 ignoram o tipo (opaco) e preservam os campos da config. |

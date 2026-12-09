@@ -68,8 +68,14 @@ export const LIMITS = {
   chatsDefaultResults: 30,
   chatsMaxResults: 100,
 
-  /** send_to_chat: máximo de saltos de uma cadeia de mensagens entre chats. */
-  interChatMaxHops: 3,
+  /**
+   * send_to_chat: no máximo `interChatWindowMax` mensagens entre o MESMO par de chats em qualquer
+   * janela de `interChatWindowMs` (janela móvel: cada mensagem deixa de contar ao completar a janela).
+   * Único limite desde 1.27.0 (até 1.26.0 havia um teto fixo de 3 saltos por cadeia; sem teto, uma
+   * sessão de vários dias entre agentes não quebra).
+   */
+  interChatWindowMax: 3,
+  interChatWindowMs: 60_000,
   /** send_to_chat (wait_for_reply): espera padrão / máxima, em segundos. */
   interChatDefaultTimeoutS: 300,
   interChatMaxTimeoutS: 3600,

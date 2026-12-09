@@ -863,7 +863,8 @@ function originInfo(msg: StoredMessage): { title: string; body: React.ReactNode 
           <p className="text-subtle">
             A primeira linha (<C>{'[Mensagem do chat "…" (id …)]'}</C>) é um cabeçalho do app para o
             modelo saber de onde veio. Saltos na cadeia entre chats: {msg.meta.interChatHops ?? 1}{' '}
-            (máx. {LIMITS.interChatMaxHops}).
+            (sem teto; o limite é de {LIMITS.interChatWindowMax} mensagens entre os mesmos dois
+            chats a cada {LIMITS.interChatWindowMs / 1000} s).
           </p>
         </>
       )

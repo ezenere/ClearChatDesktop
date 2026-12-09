@@ -11,11 +11,16 @@ import { SCHEDULE_LIMITS } from './schedule'
 
 const shellDescription = (info: ShellInfoLite | null): string => {
   const p = shellDescriptionPrefix(info)
-  return `${p}${/[.!]$/.test(p) ? '' : '.'} ${SHELL_DESC_REST}`
+  return `${p}${/[.!]$/.test(p) ? '' : '.'} ${shellDescRest(info?.name === 'pwsh')}`
 }
 
-/** Resto da descrição da tool `shell` (o início diz qual shell — ver shellInfo.ts). */
-const SHELL_DESC_REST = `O ambiente do shell de login/interativo do usuário (PATH, nvm etc.) já vem carregado; o stdin é fechado (comando interativo falha em vez de esperar). A primeira chamada começa no diretório raiz; o diretório atual (cd) persiste entre chamadas desta sessão — um comando que vai para o segundo plano não muda o diretório. Retorna stdout+stderr e o código de saída. Em primeiro plano (padrão), espera o comando até timeout_ms (padrão 10 min); passando disso ele NÃO é encerrado: continua em segundo plano com um id (ex.: p3) e você decide se espera ou encerra. Para servidor, watcher, emulador ou logcat, use background=true (devolve o id e a saída do 1º segundo) ou wait_for (regex: devolve quando uma linha da saída casar, ex.: "Listening on|ready in", com o comando seguindo em segundo plano) — nunca \`&\`/nohup. Quando um comando em segundo plano termina, o aviso chega sozinho como mensagem (não fique conferindo); acompanhe com shell_logs, veja os do chat com shell_list e encerre com shell_stop (também se parecer travado). A saída não é um terminal: se um programa segurar o stdout em buffer, use \`stdbuf -oL cmd\`. Máx. ${LIMITS.processMaxPerChat} em segundo plano por chat. Saída longa vem resumida (início e fim) e fica INTEIRA num arquivo cujo caminho vem no resultado: leia-o em partes com read_file (offset/limit) ou search_files, sem rodar o comando de novo.`
+/**
+ * Resto da descrição da tool `shell` (o início diz qual shell — ver shellInfo.ts). bash/zsh (Linux,
+ * macOS, Git Bash): o texto de sempre. PowerShell (Windows): sem as dicas só-Unix (`&`/nohup,
+ * `stdbuf`) e sem o perfil (roda com -NoProfile).
+ */
+const shellDescRest = (powershell: boolean): string =>
+  `${powershell ? 'O ambiente do Windows do usuário (PATH etc.) já vem carregado, sem o perfil do PowerShell (-NoProfile)' : 'O ambiente do shell de login/interativo do usuário (PATH, nvm etc.) já vem carregado'}; o stdin é fechado (comando interativo falha em vez de esperar). A primeira chamada começa no diretório raiz; o diretório atual (cd) persiste entre chamadas desta sessão — um comando que vai para o segundo plano não muda o diretório. Retorna stdout+stderr e o código de saída. Em primeiro plano (padrão), espera o comando até timeout_ms (padrão 10 min); passando disso ele NÃO é encerrado: continua em segundo plano com um id (ex.: p3) e você decide se espera ou encerra. Para servidor, watcher, emulador ou logcat, use background=true (devolve o id e a saída do 1º segundo) ou wait_for (regex: devolve quando uma linha da saída casar, ex.: "Listening on|ready in", com o comando seguindo em segundo plano) — nunca ${powershell ? '`Start-Process`, `Start-Job` nem `&` no fim do comando' : '`&`/nohup'}. Quando um comando em segundo plano termina, o aviso chega sozinho como mensagem (não fique conferindo); acompanhe com shell_logs, veja os do chat com shell_list e encerre com shell_stop (também se parecer travado). A saída não é um terminal: se um programa segurar o stdout em buffer, ${powershell ? 'use a opção dele para desligar o buffer (ex.: `python -u`)' : 'use `stdbuf -oL cmd`'}. Máx. ${LIMITS.processMaxPerChat} em segundo plano por chat. Saída longa vem resumida (início e fim) e fica INTEIRA num arquivo cujo caminho vem no resultado: leia-o em partes com read_file (offset/limit) ou search_files, sem rodar o comando de novo.`
 
 /** Propriedade de JSON Schema (recursiva: arrays de objetos, ex.: ask_user). */
 export interface JsonSchemaProp {
@@ -613,7 +618,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   send_to_chat: def(
     'send_to_chat',
-    `Envia uma mensagem a OUTRO chat (id via list_chats), como se o usuário a digitasse lá: inicia um turno, ou entra na fila se o chat estiver ocupado. O destinatário vê de qual chat ela veio. Com wait_for_reply=true, aguarda o fim do turno e retorna a resposta final dele — só para chats DESTE dispositivo. Chat de outro dispositivo (seção à parte do list_chats): a mensagem vai, mas nunca há espera (a rede pode oscilar); encerre o turno ou continue e, se o agente de lá responder, a resposta chega como mensagem e te acorda. Chat apagado ou em dispositivo offline: erro (sem fila). Não envia para este próprio chat; cadeias de mensagens entre chats param em ${L.interChatMaxHops} saltos.`,
+    `Envia uma mensagem a OUTRO chat (id via list_chats), como se o usuário a digitasse lá: inicia um turno, ou entra na fila se o chat estiver ocupado. O destinatário vê de qual chat ela veio. Com wait_for_reply=true, aguarda o fim do turno e retorna a resposta final dele — só para chats DESTE dispositivo. Chat de outro dispositivo (seção à parte do list_chats): a mensagem vai, mas nunca há espera (a rede pode oscilar); encerre o turno ou continue e, se o agente de lá responder, a resposta chega como mensagem e te acorda. Chat apagado ou em dispositivo offline: erro (sem fila). Não envia para este próprio chat. Limite: até ${L.interChatWindowMax} mensagens entre os mesmos dois chats a cada ${L.interChatWindowMs / 1000} s (janela móvel: cada uma libera ${L.interChatWindowMs / 1000} s depois de enviada); ao bater nele, a tool diz quanto esperar. Não responda só para agradecer ou confirmar: cada mensagem abre um turno do outro lado.`,
     {
       chat_id: { type: 'string', description: 'Id do chat de destino.' },
       message: { type: 'string', description: 'Texto a entregar.' },
@@ -631,7 +636,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   read_history: def(
     'read_history',
-    `Lê o histórico salvo desta sessão, inclusive mensagens anteriores a compactações (que não estão mais no seu contexto). Com query: busca o texto (sem diferenciar maiúsculas) em mensagens, argumentos e resultados de tools e retorna trechos com o número #seq. Sem query: retorna as mensagens de from_seq a to_seq (padrão ${L.historyDefaultMessages}). Mensagens longas são cortadas; para ler uma inteira, use from_seq = to_seq. OUTROS CHATS (só leitura): scope "all" + query busca em todos os chats menos este (por relevância, agrupado por chat, até ${L.historyAllPerChat} trechos cada) — use para achar algo discutido em outro chat ou o chat certo antes de send_to_chat; chat_id (id ou prefixo) busca ou lê a faixa naquele chat.`,
+    `Lê o histórico salvo desta sessão, inclusive mensagens anteriores a compactações (que não estão mais no seu contexto). Com query: busca o texto (sem diferenciar maiúsculas) em mensagens, argumentos e resultados de tools e retorna trechos com o número #seq. Sem query: retorna as mensagens de from_seq a to_seq (padrão ${L.historyDefaultMessages}). Mensagens longas são cortadas; para ler uma inteira, use from_seq = to_seq. OUTROS CHATS (só leitura): scope "all" + query busca em todos os chats menos este (por relevância, agrupado por chat, até ${L.historyAllPerChat} trechos cada) — use para achar algo discutido em outro chat ou o chat certo antes de send_to_chat; chat_id (id ou prefixo) busca ou lê a faixa naquele chat. Só alcança chats salvos neste dispositivo: os só ao vivo de outro dispositivo (seção "Rodam em outros dispositivos" do list_chats) não podem ser lidos daqui — pergunte ao agente de lá com send_to_chat.`,
     {
       query: {
         type: 'string',
@@ -641,7 +646,7 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
       chat_id: {
         type: 'string',
         description:
-          'Outro chat (id ou prefixo único, via list_chats ou scope "all"): busca/faixa nele em vez desta sessão.'
+          'Outro chat salvo neste dispositivo (id ou prefixo único, via list_chats ou scope "all"): busca/faixa nele em vez desta sessão.'
       },
       scope: {
         type: 'string',

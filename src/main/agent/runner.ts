@@ -62,6 +62,8 @@ import { spokenPrefix } from '@shared/voiceTurn'
 import { END_CALL_RESULT, type VoiceMessageMeta } from '@shared/voiceCallMarks'
 import {
   interChatHeader,
+  interChatRateError,
+  interChatRates,
   interChatText,
   nextInterChatHops,
   type InterChatSendMeta,
@@ -3117,8 +3119,12 @@ async function localToolContext(
             providers: allProviders
           }
         : undefined,
+    // read_history também: um chat_id só ao vivo de outro dispositivo (fora do histórico) é
+    // reconhecido pela lista e ganha o erro que aponta o send_to_chat
     chats:
-      name === 'get_chat_info' || name === 'list_chats' ? chatToolsCtx(chat, session) : undefined,
+      name === 'get_chat_info' || name === 'list_chats' || name === 'read_history'
+        ? chatToolsCtx(chat, session)
+        : undefined,
     history: name === 'read_history' ? () => messagesRepo.path(session.id) : undefined,
     historyStore: name === 'read_history' ? historyStore(getDb()) : undefined,
     // read_file: imagens/PDF só se o modelo da sessão os lê (mesma regra dos anexos)
@@ -3968,7 +3974,7 @@ async function waitForTurn(
 /**
  * `send` remoto com origem entre chats (protocolo ≥ 1.6.0, §8.6) executado neste host: grava a
  * mensagem com o meta inter-chat (como a entrega local do send_to_chat), então a cadeia de saltos
- * continua contada aqui. Passou do limite → lança (o host responde `rejected`).
+ * continua contada aqui (só exibição desde 1.27.0) e a recebida entra na janela por par.
  */
 export function deliverInterChat(
   sessionId: string,
@@ -3977,10 +3983,6 @@ export function deliverInterChat(
 ): { queued: boolean } {
   const session = sessionsRepo.get(sessionId)
   if (!session) throw new Error('Sessão não encontrada.')
-  if (meta.interChatHops > LIMITS.interChatMaxHops)
-    throw new Error(
-      `limite de ${LIMITS.interChatMaxHops} saltos entre chats atingido — a mensagem não foi entregue.`
-    )
   if (!text.trim()) throw new Error('Mensagem vazia.')
   const d = deliverToSession(session, text, {
     kind: 'inter-chat',
@@ -3989,6 +3991,8 @@ export function deliverInterChat(
     fromChatTitle: meta.fromChatTitle,
     interChatHops: meta.interChatHops
   })
+  // janela por par (1.27.0): a recebida conta para a resposta deste chat ao remetente
+  interChatRates.record(meta.fromChatId, session.chatId)
   const fresh = chatsRepo.get(session.chatId)
   if (fresh) emit({ type: 'chat-updated', chat: fresh })
   return { queued: !!d.queuedId }
@@ -4031,13 +4035,8 @@ async function runSendToChat(
   if (target && !targetSession)
     return fail(`Erro: o chat ${tname} não tem sessão principal.`, targetId)
 
-  // Laço entre chats: o turno atual deste chat já veio de uma cadeia de mensagens entre chats?
-  const { hops, allowed } = nextInterChatHops(messagesRepo.path(chat.mainSessionId))
-  if (!allowed)
-    return fail(
-      `Erro: limite de ${LIMITS.interChatMaxHops} saltos entre chats atingido — este turno já faz parte de uma cadeia de ${hops - 1} mensagens entre chats. A mensagem NÃO foi enviada; responda normalmente em vez de reenviar.`,
-      targetId
-    )
+  // saltos da cadeia (só exibição; o limite é a janela por par, logo antes da entrega)
+  const { hops } = nextInterChatHops(messagesRepo.path(chat.mainSessionId))
   const wantWait = args.wait_for_reply === true || args.wait_for_reply === 'true'
   const rawT = typeof args.timeout_s === 'number' ? args.timeout_s : Number(args.timeout_s)
   const timeoutS =
@@ -4096,6 +4095,11 @@ async function runSendToChat(
     interChatHops: hops
   }
   const text = interChatText(header, message)
+  // Janela por par de chats (1.27.0): conferir e registrar sem await no meio (dois envios em
+  // paralelo não passam juntos); a entrega que falhar desfaz o registro.
+  const rate = interChatRates.check(chat.id, targetId)
+  if (!rate.allowed) return fail(interChatRateError(rate, tname), targetId)
+  const undoRate = interChatRates.record(chat.id, targetId)
   if (remote) {
     let queued: boolean
     try {
@@ -4109,6 +4113,7 @@ async function runSendToChat(
         })
       ).queued
     } catch (e) {
+      undoRate()
       return fail(
         `Erro: não foi possível entregar ao chat ${tname} (roda em ${remote.hostName}): ${(e as Error).message} A mensagem NÃO foi enviada.`,
         targetId
@@ -4141,7 +4146,13 @@ async function runSendToChat(
     status: ToolOutcome['status'] = 'ok'
   ): Omit<ToolOutcome, 'durationMs'> => ({ content, status, targetChatId: tchat.id })
   try {
-    const d = deliverToSession(tsession, text, meta)
+    let d: ReturnType<typeof deliverToSession>
+    try {
+      d = deliverToSession(tsession, text, meta)
+    } catch (e) {
+      undoRate()
+      throw e
+    }
     const fresh = chatsRepo.get(tchat.id)
     if (fresh) emit({ type: 'chat-updated', chat: fresh }) // sidebar: ordem / "atualizado"
     if (!wait)

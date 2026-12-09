@@ -15,6 +15,7 @@ import {
   optBool,
   optNumber,
   optString,
+  type ChatListEntry,
   type ToolContext,
   type ToolResult
 } from './util'
@@ -493,6 +494,24 @@ export function searchAllChats(
 export const normalizeText = (s: string): string =>
   s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
+/**
+ * `chat_id` que não está no histórico deste dispositivo mas aparece no list_chats como executado por
+ * OUTRO dispositivo (só ao vivo, protocolo 1.26.0): o histórico dele não fica salvo aqui. Devolve o
+ * erro que explica isso e aponta o send_to_chat (null = não é o caso: segue o erro de sempre).
+ */
+export function remoteOnlyChat(ctx: ToolContext, ref: string): string | null {
+  if (!ctx.historyStore || resolveRef(ctx.historyStore.chats(), ref) !== null) return null
+  let remote: ChatListEntry[]
+  try {
+    remote = (ctx.chats?.list() ?? []).filter((c) => c.device !== undefined)
+  } catch {
+    return null
+  }
+  const hit = resolveRef(remote, ref)
+  if (!hit || hit === 'ambiguous') return null
+  return `Erro: o chat ${titleOf(hit.title)} (id ${hit.id}) roda em ${hit.device || 'outro dispositivo'} e o histórico dele não fica salvo neste dispositivo: read_history não alcança. Para saber o que se passa lá, pergunte ao agente de lá com send_to_chat chat_id "${hit.id}" (a resposta chega como mensagem).`
+}
+
 export async function readHistoryTool(
   args: Record<string, unknown>,
   ctx: ToolContext
@@ -520,6 +539,10 @@ export async function readHistoryTool(
       return r.ok ? ok(r.text) : fail(r.text)
     }
     const r = readOtherChat(ctx.historyStore, chatRef!, { ...opts, query: q, sessionRef }, max)
+    if (!r.ok) {
+      const elsewhere = remoteOnlyChat(ctx, chatRef!)
+      if (elsewhere) return fail(elsewhere)
+    }
     return r.ok ? ok(r.text) : fail(r.text)
   }
   if (sessionRef) return fail('Erro: session_id só vale junto com chat_id.')

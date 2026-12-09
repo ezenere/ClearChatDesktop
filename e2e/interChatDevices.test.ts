@@ -10,7 +10,7 @@
 // `wait_for_reply` remoto → envia sem esperar; host offline/em tolerância fora da lista e o envio
 // falhando; a dica "se precisar responder" só quando o destino tem send_to_chat e a origem é
 // alcançável; dispositivo sem login. Rodar: npm run test:unit
-import { after, before, test } from 'node:test'
+import { after, before, beforeEach, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { registerHooks } from 'node:module'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -49,6 +49,10 @@ import { SyncEngine } from '../src/main/sync/engine.ts'
 import type { RunnerAdapter } from '../src/main/sync/host.ts'
 import { createInterChatSync } from '../src/main/sync/interChat.ts'
 import { setInterChatSync } from '../src/main/agent/interChatSync.ts'
+import { REMOTE_CHATS_NOTE, interChatRates } from '../src/shared/interChat.ts'
+
+// a janela por par de chats (1.27.0) é do processo: cada teste começa sem mensagens recentes
+beforeEach(() => interChatRates.clear())
 import { startFakeSyncServer, type FakeSyncServer } from './fakes/syncServer.ts'
 
 const MODEL = 'fake/agent'
@@ -419,10 +423,9 @@ test('list_chats: seção deste dispositivo + "Rodam em outros dispositivos" (ao
   assert.match(aqui, /"Conversa local com tools"/)
   assert.doesNotMatch(aqui, /Build do site|Projeto no celular|Relatório mensal/)
   // seção 2: o título, a nota ANTES das linhas e o nome do dispositivo em cada uma
-  assert.match(
-    outros,
-    /^ — 4 chats; mostrando 4\]\nEstes rodam em outros dispositivos: sem wait_for_reply \(a rede pode oscilar\)\. Mande a mensagem e encerre o turno ou continue; se o agente de lá responder, a resposta chega como mensagem e te acorda\.\n/
-  )
+  assert.ok(outros.startsWith(` — 4 chats; mostrando 4]\n${REMOTE_CHATS_NOTE}\n`), outros)
+  assert.match(REMOTE_CHATS_NOTE, /^Estes rodam em outros dispositivos: sem wait_for_reply/)
+  assert.match(REMOTE_CHATS_NOTE, /read_history só lê os que também ficam salvos aqui/)
   assert.match(
     outros,
     new RegExp(
@@ -591,6 +594,39 @@ test('send_to_chat: chat online executado no celular recebe a mensagem; celular 
     P.refuse = null
   }
   assert.equal(P.sent.length, n)
+})
+
+test('janela por par (1.27.0): o 4º envio seguido ao mesmo chat é recusado com o tempo de espera; outro chat segue livre; a recebida conta', async () => {
+  const { runner, repo } = await load()
+  for (const m of ['um', 'dois', 'três']) {
+    const r = await callTool('send_to_chat', { chat_id: live1.chatId, message: m })
+    assert.equal(r.status, 'ok', r.text)
+  }
+  const n = A.sent.length
+  const r4 = await callTool('send_to_chat', { chat_id: live1.chatId, message: 'quatro' })
+  assert.equal(r4.status, 'error')
+  assert.match(
+    r4.text,
+    new RegExp(`no máximo 3 a cada 60 s entre este chat e "Build do site" \\(id ${live1.chatId}\\)`)
+  )
+  assert.match(r4.text, /A próxima pode ir em (5\d|60) s/)
+  assert.match(r4.text, /NÃO foi enviada/)
+  assert.equal(A.sent.length, n, 'nada saiu')
+  // outro destino continua livre
+  const other = await callTool('send_to_chat', { chat_id: live2.chatId, message: 'oi' })
+  assert.equal(other.status, 'ok', other.text)
+  // recebida (send remoto executado aqui) conta para o par remetente ↔ destino
+  const target = repo.chatsRepo.create({
+    config: { providerId, model: MODEL, cwd: TMP, enabledTools: [] as any }
+  }).chat
+  runner.deliverInterChat(target.mainSessionId, '[Mensagem do chat "X" (id rx-1)]\nolá', {
+    kind: 'inter-chat',
+    fromChatId: 'rx-1',
+    fromChatTitle: 'X',
+    interChatHops: 1
+  })
+  assert.equal(interChatRates.check('rx-1', target.id).recent.length, 1)
+  await waitFor(() => !runner.isRunning(target.mainSessionId), 'turno da recebida', 20_000)
 })
 
 test('"Pode responder?": a origem alcançável (online com registro no servidor) leva a dica; não alcançável não leva — e o resultado diz que a resposta não chega', async () => {

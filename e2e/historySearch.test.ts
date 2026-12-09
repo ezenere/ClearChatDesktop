@@ -307,6 +307,37 @@ test('chat_id: prefixo, ambíguo, faixa e busca em outro chat, session_id', asyn
   // sem chat_id/scope: comportamento atual (sessão do chamador)
   const t3 = await readHistoryTool({ query: 'abc' }, { ...ctx, history: () => [] })
   assert.match(t3.content, /histórico desta sessão: vazio/)
+  // chat de OUTRO dispositivo (list_chats, `device`): só ao vivo (fora do histórico) → erro que
+  // explica e aponta o send_to_chat; online guardado aqui → lê normalmente; desconhecido → o de sempre
+  const receId = st.chats().find((c) => c.id.startsWith('rece'))!.id
+  const entry = (id: string, title: string, device?: string): any => ({
+    id,
+    title,
+    model: 'm',
+    status: 'idle',
+    updatedAt: 0,
+    ...(device !== undefined ? { device } : {})
+  })
+  const withChats = {
+    ...ctx,
+    chats: {
+      self: () => ({}) as any,
+      list: () => [
+        entry('live9999-aaaa', 'Análise no Windows', 'PC do trabalho'),
+        entry(receId, 'Receitas', 'Celular'),
+        entry('loca7777', 'Local')
+      ]
+    }
+  }
+  const live = await readHistoryTool({ chat_id: 'live9999-aaaa' }, withChats)
+  assert.equal(live.status, 'error')
+  assert.match(live.content, /"Análise no Windows" \(id live9999-aaaa\) roda em PC do trabalho/)
+  assert.match(live.content, /send_to_chat chat_id "live9999-aaaa"/)
+  assert.match((await readHistoryTool({ chat_id: 'live9999' }, withChats)).content, /roda em/)
+  const online = await readHistoryTool({ chat_id: receId, query: 'QUEIJO' }, withChats)
+  assert.equal(online.status, 'ok')
+  const gone = await readHistoryTool({ chat_id: 'loca7777' }, withChats)
+  assert.match(gone.content, /chat não encontrado/)
   db.close()
 })
 

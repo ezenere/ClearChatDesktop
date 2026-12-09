@@ -196,9 +196,16 @@ export interface ClaudeArgsInput {
 }
 
 const slashPath = (d: string): string => d.replace(/\\/g, '/').replace(/\/+$/, '')
-/** Caminho absoluto numa regra de permissão do Claude Code: `//caminho`. */
-const ruleAbs = (d: string): string => {
+/**
+ * Caminho absoluto numa regra de permissão do Claude Code: `//caminho`. No Windows o Claude Code
+ * compara na forma POSIX ("C:\Users\alice becomes /c/Users/alice" —
+ * https://code.claude.com/docs/en/permissions): `C:\x\y` → `//c/x/y` (letra minúscula; `//C:/x/y`
+ * nunca casava e a Read pedia permissão, negada no modo headless).
+ */
+export const ruleAbs = (d: string): string => {
   const p = slashPath(d)
+  const drive = /^([A-Za-z]):(?=\/|$)/.exec(p)
+  if (drive) return `//${drive[1].toLowerCase()}${p.slice(2)}`
   return `/${p.startsWith('/') ? '' : '/'}${p}`
 }
 

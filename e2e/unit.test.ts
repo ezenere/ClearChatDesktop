@@ -1682,12 +1682,16 @@ import {
   REMOTE_CHATS_NOTE,
   currentInterChatHops,
   interChatHeader,
+  interChatRateCheck,
+  interChatRateError,
+  InterChatRateLog,
   interChatText,
   nextInterChatHops,
   parseInterChatSendMeta,
   splitInterChatText,
   wouldCreateWaitCycle
 } from '../src/shared/interChat.ts'
+import { LIMITS } from '../src/shared/limits.ts'
 import {
   areSiblings,
   callbackText,
@@ -1859,6 +1863,52 @@ test('compactação: nota menciona read_history (faixa) só se a tool estiver ha
   assert.ok(without.text.endsWith(NOTE))
 })
 
+test('mensagens entre chats: janela móvel de 3 por 60 s por par de chats (1.27.0)', () => {
+  assert.equal(LIMITS.interChatWindowMax, 3)
+  assert.equal(LIMITS.interChatWindowMs, 60_000)
+  const s = (n: number): number => n * 1000
+  // o exemplo: 0, 20 e 50 s → bloqueia até 60 s; em 60 s libera uma; a seguinte só em 80 s
+  const t = [s(0), s(20), s(50)]
+  assert.deepEqual(interChatRateCheck(t, s(55)), {
+    allowed: false,
+    waitMs: s(5),
+    recent: [s(0), s(20), s(50)]
+  })
+  assert.equal(interChatRateCheck(t, s(60)).allowed, true)
+  const t2 = [...t, s(60)]
+  assert.deepEqual(
+    { a: interChatRateCheck(t2, s(61)).allowed, w: interChatRateCheck(t2, s(61)).waitMs },
+    { a: false, w: s(19) }
+  )
+  assert.equal(interChatRateCheck(t2, s(80)).allowed, true)
+  // fora da janela e no futuro não contam; ordem de entrada não importa
+  assert.equal(interChatRateCheck([s(50), s(-30), s(0)], s(55)).allowed, true)
+  assert.equal(interChatRateCheck([s(10), s(20), s(99)], s(30)).allowed, true)
+  assert.equal(interChatRateCheck([], 0).allowed, true)
+
+  // registro por par, nos dois sentidos; outro par não interfere; desfazer libera
+  const log = new InterChatRateLog()
+  log.record('A', 'B', s(0))
+  log.record('B', 'A', s(20))
+  assert.equal(log.check('A', 'C', s(30)).allowed, true)
+  const undo = log.record('A', 'B', s(30))
+  assert.equal(log.check('B', 'A', s(31)).allowed, false)
+  undo()
+  assert.equal(log.check('A', 'B', s(31)).allowed, true)
+  // mensagens velhas saem do registro ao gravar
+  log.record('A', 'B', s(100))
+  assert.deepEqual(log.check('A', 'B', s(100)).recent, [s(100)])
+
+  // o erro diz o limite, os horários, quanto esperar e o que fazer
+  const at = new Date(2026, 11, 9, 14, 0, 0).getTime()
+  const r = interChatRateCheck([at, at + s(20), at + s(50)], at + s(55))
+  const e = interChatRateError(r, '"Windows" (id w1)', at + s(55))
+  assert.match(e, /no máximo 3 a cada 60 s entre este chat e "Windows" \(id w1\)/)
+  assert.match(e, /às 14:00:00, 14:00:20 e 14:00:50/)
+  assert.match(e, /A próxima pode ir em 5 s \(às 14:01:00\)/)
+  assert.match(e, /NÃO foi enviada: se ainda for necessária, espere/)
+})
+
 test('mensagens entre chats: cabeçalho, saltos e ciclo de espera', () => {
   const head = interChatHeader('Pesquisa  X', 'abc-123', { waitForReply: true })
   assert.match(head, /^\[Mensagem do chat "Pesquisa X" \(id abc-123\) — o remetente aguarda/)
@@ -1872,7 +1922,7 @@ test('mensagens entre chats: cabeçalho, saltos e ciclo de espera', () => {
   // saltos: humano → 0; turno iniciado por inter-chat → hops dela
   const human = [sm({ role: 'user', content: 'oi' }), sm({ role: 'assistant', content: 'ok' })]
   assert.equal(currentInterChatHops(human), 0)
-  assert.deepEqual(nextInterChatHops(human), { hops: 1, allowed: true })
+  assert.deepEqual(nextInterChatHops(human), { hops: 1 })
   const fromChat = (hops: number): StoredMessage[] => [
     sm({ role: 'user', content: 'humano antes' }),
     sm({ role: 'user', content: '[Mensagem…]\nx' }, { kind: 'inter-chat', interChatHops: hops }),
@@ -1881,11 +1931,16 @@ test('mensagens entre chats: cabeçalho, saltos e ciclo de espera', () => {
     sm({ role: 'user', content: 'resumo' }, { kind: 'compaction', synthetic: true })
   ]
   assert.equal(currentInterChatHops(fromChat(2)), 2)
-  assert.deepEqual(nextInterChatHops(fromChat(2)), { hops: 3, allowed: true })
-  assert.deepEqual(nextInterChatHops(fromChat(3)), { hops: 4, allowed: false })
+  assert.deepEqual(nextInterChatHops(fromChat(2)), { hops: 3 })
+  // sem teto desde 1.27.0 (era 3): só conta, para exibir
+  assert.equal('interChatMaxHops' in LIMITS, false)
+  assert.deepEqual(nextInterChatHops(fromChat(500)), { hops: 501 })
   // uma mensagem humana depois zera a cadeia
   assert.equal(
-    currentInterChatHops([...fromChat(3), sm({ role: 'user', content: 'eu' }, { kind: 'queued' })]),
+    currentInterChatHops([
+      ...fromChat(500),
+      sm({ role: 'user', content: 'eu' }, { kind: 'queued' })
+    ]),
     0
   )
 

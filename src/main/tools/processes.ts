@@ -10,6 +10,8 @@
 //   <logDir>/<chat>-<id>-<ts>.log.
 // - Ciclo de vida: shell_stop (grupo inteiro; SIGKILL após ~3 s), Parar na UI, apagar o chat
 //   (stopChatProcesses), fechar o app (killAllProcesses — síncrono: SIGTERM, ~300 ms, SIGKILL).
+//   Windows (shellWindows.ts): sem process group nem sinais — qualquer sinal vira `taskkill /T /F`
+//   na árvore; o script vai num arquivo temporário, apagado quando o processo fecha.
 // - Abortar a tool (Parar) durante o wait_for só interrompe a ESPERA: o comando continua.
 // - Aviso de término (§4.3.8, `shell-done`): um comando que já estava em segundo plano quando a tool
 //   devolveu (`notifyOnEnd`) e termina sozinho ou é encerrado pelo usuário chama o handler do runner
@@ -50,7 +52,8 @@ import {
   type ShellJobMeta
 } from '@shared/shellJobs'
 import { bwrapAvailable, isDir, killGroup, real, sandboxBinds, shellArgv } from './bash'
-import { shellLaunch } from './shellEnv'
+import { shellLaunch, type ShellLaunch } from './shellEnv'
+import { prepareWindowsRun, type WinRun } from './shellWindows'
 import { setReadableProcessLogDir } from './toolOutputs'
 import {
   fail,
@@ -417,10 +420,15 @@ function fileTail(file: string, maxLines: number, maxChars: number): string {
   }
 }
 
-function groupAlive(pid: number | null): boolean {
+/** O grupo do processo ainda existe? (Windows: sem process group — o próprio processo.) */
+export function groupAlive(
+  pid: number | null,
+  platform: NodeJS.Platform = process.platform,
+  kill: (pid: number, signal: number) => unknown = (p, s) => process.kill(p, s)
+): boolean {
   if (!pid) return false
   try {
-    process.kill(-pid, 0)
+    kill(platform === 'win32' ? pid : -pid, 0)
     return true
   } catch {
     return false
@@ -797,38 +805,63 @@ export async function startShellJob(
   const sandbox = !!ctx.sandbox && bwrapAvailable()
   // sem TTY, muitos programas fazem buffer do stdout (o wait_for não veria as linhas):
   // PYTHONUNBUFFERED cobre Python; o resto a descrição orienta (stdbuf -oL etc.)
-  const launch = await shellLaunch({
-    CLEAR_START_DIR: cwd,
-    CLEAR_ROOT_DIR: root,
-    PYTHONUNBUFFERED: '1'
-  })
+  let launch: ShellLaunch
+  try {
+    launch = await shellLaunch({
+      CLEAR_START_DIR: cwd,
+      CLEAR_ROOT_DIR: root,
+      PYTHONUNBUFFERED: '1'
+    })
+  } catch (e) {
+    // sem shell (Windows): a mensagem explica o que instalar
+    const msg = (e as Error).message
+    return fail(msg.startsWith('Erro') ? msg : `Erro: ${msg}`)
+  }
   // checa de novo (a resolução do env é assíncrona)
   if (runningCount(chatId) >= L.processMaxPerChat) return fail(limitError(chatId))
+
+  // Windows: script em arquivo temporário (ou -EncodedCommand), apagado quando o processo fecha
+  let win: WinRun | null = null
+  if (launch.windows) {
+    try {
+      win = prepareWindowsRun(launch.shell, command, { pwd: false, env: launch.env })
+    } catch (e) {
+      return fail(`Erro ao preparar o shell: ${(e as Error).message}`)
+    }
+  }
 
   const startedAt = Date.now()
   const { id, fd, logFile } = allocJob(chatId, startedAt)
 
   // cd explícito (o bwrap faz --chdir para o raiz); mesma linha do comando
-  const script = `cd -- "$CLEAR_START_DIR" || exit 1; ${command}`
-  const [cmd, argv] = shellArgv(
-    launch.shell.path,
-    launch.flag,
-    script,
-    sandbox,
-    real(root),
-    sandboxBinds(ctx.roBinds)
-  )
+  const [cmd, argv] = win
+    ? [win.command, win.args]
+    : shellArgv(
+        launch.shell.path,
+        launch.flag,
+        `cd -- "$CLEAR_START_DIR" || exit 1; ${command}`,
+        sandbox,
+        real(root),
+        sandboxBinds(ctx.roBinds)
+      )
   let child: ChildProcess
   try {
     child = spawn(cmd, argv, {
       cwd,
-      env: launch.env,
+      env: win ? win.env : launch.env,
       detached: process.platform !== 'win32',
-      stdio: ['ignore', 'pipe', 'pipe']
+      stdio: ['ignore', 'pipe', 'pipe'],
+      // sem isso o Windows abre uma janela de console por comando (no-op nos outros SOs)
+      windowsHide: true
     })
   } catch (e) {
+    win?.cleanup()
     if (fd !== null) closeSync(fd)
     return fail(`Erro ao iniciar o comando: ${(e as Error).message}`)
+  }
+  if (win) {
+    child.once('close', win.cleanup)
+    child.once('error', win.cleanup)
   }
   const p = registerJob(child, {
     chatId,

@@ -1,5 +1,7 @@
 // Shell do usuário para a tool `shell` (primeiro e segundo plano).
-// - Escolha: $SHELL se for zsh ou bash (e existir); senão bash (fish, sh, … → bash).
+// - Escolha (Linux/macOS): $SHELL se for zsh ou bash (e existir); senão bash (fish, sh, … → bash).
+//   Windows: Git Bash → PowerShell 7 → Windows PowerShell 5.1 (shellWindows.ts — lá também o porquê
+//   de não haver captura de env, do script em arquivo e do taskkill).
 // - Ambiente do usuário resolvido UMA VEZ (como o VS Code): `<shell> -ilc` imprime o env entre
 //   marcadores (o .zshrc pode poluir stdout); cacheado. Falha/timeout → process.env (e log).
 // - Com o env resolvido, cada comando roda com `<shell> -c` (sem -l): o env já tem o efeito do
@@ -8,23 +10,50 @@
 import { spawn, spawnSync } from 'child_process'
 import { existsSync } from 'fs'
 import { basename } from 'path'
-import { setToolShellInfo, type ShellInfoLite, type ShellKind } from '@shared/shellInfo'
+import {
+  setToolShellInfo,
+  shellInfoLabel,
+  type ShellFlavor,
+  type ShellInfoLite,
+  type ShellKind
+} from '@shared/shellInfo'
+import {
+  NO_WINDOWS_SHELL,
+  parsePwshVersion,
+  pickWindowsShell,
+  shellVersionArgs,
+  type PickedShell,
+  type WinEnv
+} from './shellWindows'
 
-/** Shells suportados hoje (escolhidos por pickShell); ShellKind já reserva 'pwsh' (futuro). */
-export type ShellName = Extract<ShellKind, 'zsh' | 'bash'>
+export type { PickedShell } from './shellWindows'
+
+/** zsh/bash (Linux, macOS, Git Bash) ou pwsh (PowerShell, só no Windows). */
+export type ShellName = ShellKind
 
 export interface ShellInfo {
   path: string
   name: ShellName
-  /** Ex.: "5.9" (zsh) ou "3.2.57" (bash); ausente se `--version` falhar. */
+  /** Só no Windows: 'git-bash' ou 'windows-powershell' (pwsh sem variante = PowerShell 7). */
+  flavor?: ShellFlavor
+  /** Ex.: "5.9" (zsh), "3.2.57" (bash), "7.4.6" (PowerShell); ausente se a detecção falhar. */
   version?: string
 }
 
-/** Escolha pura do shell (testável): `$SHELL` zsh/bash existente; senão bash. */
+/** Nenhum shell encontrado (só no Windows): a tool devolve a mensagem em vez de "spawn ENOENT". */
+export class ShellNotFoundError extends Error {}
+
+/**
+ * Escolha pura do shell (testável). Linux/macOS: `$SHELL` zsh/bash existente; senão bash (nunca
+ * null). Windows: pickWindowsShell (null = nenhum).
+ */
 export function pickShell(
   envShell: string | undefined,
-  exists: (p: string) => boolean = existsSync
-): { path: string; name: ShellName } {
+  exists: (p: string) => boolean = existsSync,
+  platform: NodeJS.Platform = process.platform,
+  env: WinEnv = process.env
+): PickedShell | null {
+  if (platform === 'win32') return pickWindowsShell(env, exists)
   const s = (envShell ?? '').trim()
   const base = s ? basename(s) : ''
   if ((base === 'zsh' || base === 'bash') && exists(s)) return { path: s, name: base }
@@ -33,8 +62,9 @@ export function pickShell(
   return { path: 'bash', name: 'bash' } // via PATH
 }
 
-/** Versão a partir da saída de `--version`. */
+/** Versão a partir da saída de `--version` (PowerShell: de `$PSVersionTable.PSVersion`). */
 export function parseShellVersion(name: ShellName, out: string): string | undefined {
+  if (name === 'pwsh') return parsePwshVersion(out)
   const m =
     name === 'zsh' ? /zsh\s+(\d+(?:\.\d+)*)/.exec(out) : /version\s+(\d+(?:\.\d+)*)/.exec(out)
   return m?.[1]
@@ -42,13 +72,22 @@ export function parseShellVersion(name: ShellName, out: string): string | undefi
 
 let shellCache: ShellInfo | null = null
 
-/** Shell escolhido (cacheado; versão via `<shell> --version` uma vez). */
+/**
+ * Shell escolhido (cacheado; versão via `<shell> --version` ou $PSVersionTable uma vez). Sem shell
+ * (só no Windows) → ShellNotFoundError, sem cachear (instalar e tentar de novo funciona).
+ */
 export function resolveShell(): ShellInfo {
   if (shellCache) return shellCache
   const picked = pickShell(process.env.SHELL)
+  if (!picked) throw new ShellNotFoundError(NO_WINDOWS_SHELL)
   let version: string | undefined
   try {
-    const r = spawnSync(picked.path, ['--version'], { encoding: 'utf8', timeout: 3000 })
+    const r = spawnSync(picked.path, shellVersionArgs(picked.name), {
+      encoding: 'utf8',
+      // o PowerShell demora mais para abrir (o 5.1, ~0,5–1 s)
+      timeout: picked.name === 'pwsh' ? 5000 : 3000,
+      windowsHide: true
+    })
     version = parseShellVersion(picked.name, `${r.stdout ?? ''}${r.stderr ?? ''}`)
   } catch {
     /* sem versão */
@@ -76,13 +115,25 @@ export function withMacToolPaths(
   return dirs.join(':')
 }
 
-/** Rótulo para o bloco <environment> (ex.: "zsh 5.9"); fallback "bash". */
-export function shellLabel(): string {
+/**
+ * Rótulo para o bloco <environment> (ex.: "zsh 5.9"); fallback "bash". Windows: com o SO e a
+ * variante — "bash 5.2.37 (Windows, Git Bash)", "PowerShell 7.4.6 (Windows)".
+ */
+export function shellLabel(platform: NodeJS.Platform = process.platform): string {
   try {
     const s = resolveShell()
+    if (platform === 'win32')
+      return shellInfoLabel({
+        name: s.name,
+        ...(s.version ? { version: s.version } : {}),
+        os: osName(platform),
+        ...(s.flavor ? { flavor: s.flavor } : {})
+      })
     return s.version ? `${s.name} ${s.version}` : s.name
   } catch {
-    return 'bash'
+    return platform === 'win32'
+      ? 'nenhum shell encontrado (instale o Git for Windows ou o PowerShell)'
+      : 'bash'
   }
 }
 
@@ -97,22 +148,40 @@ export function osName(platform: NodeJS.Platform = process.platform): string {
         : platform
 }
 
-/** Info leve para a descrição da tool `shell` / renderer. */
-export function shellInfoLite(): ShellInfoLite {
-  const s = resolveShell()
-  return { name: s.name, ...(s.version ? { version: s.version } : {}), os: osName() }
+/** Info leve para a descrição da tool `shell` / renderer (undefined = nenhum shell, no Windows). */
+export function shellInfoLite(): ShellInfoLite | undefined {
+  let s: ShellInfo
+  try {
+    s = resolveShell()
+  } catch (e) {
+    if (e instanceof ShellNotFoundError) return undefined
+    throw e
+  }
+  return {
+    name: s.name,
+    ...(s.version ? { version: s.version } : {}),
+    os: osName(),
+    ...(s.flavor ? { flavor: s.flavor } : {})
+  }
 }
 
 /**
- * Start do app: detecta o shell (síncrono, ~ms: `--version`), injeta na descrição da tool `shell`
- * e começa a resolver o ambiente do usuário em segundo plano.
+ * Start do app: detecta o shell (síncrono: `--version`, ~ms; o PowerShell, ~0,5–1 s), injeta na
+ * descrição da tool `shell` e começa a resolver o ambiente do usuário em segundo plano.
  */
 export function initShell(): void {
   // fallback imediato (sem versão) caso a detecção falhe
   const picked = pickShell(process.env.SHELL)
-  setToolShellInfo({ name: picked.name, os: osName() })
+  if (picked)
+    setToolShellInfo({
+      name: picked.name,
+      os: osName(),
+      ...(picked.flavor ? { flavor: picked.flavor } : {})
+    })
   try {
-    setToolShellInfo(shellInfoLite())
+    const info = shellInfoLite()
+    if (info) setToolShellInfo(info)
+    else console.warn('[clearchat] nenhum shell encontrado (Windows: nem Git Bash nem PowerShell)')
   } catch (e) {
     console.warn('[clearchat] detecção do shell', e)
   }
@@ -230,6 +299,9 @@ export function userEnv(): Promise<ResolvedEnv> {
   if (!envPromise) {
     if (process.env.CLEARCHAT_SKIP_SHELL_ENV === '1') {
       envPromise = Promise.resolve({ env: null, error: 'desligado', durationMs: 0 })
+    } else if (process.platform === 'win32') {
+      // Windows: sem captura (o env do app GUI já vem completo do registro — shellWindows.ts)
+      envPromise = Promise.resolve({ env: null, error: 'não usado no Windows', durationMs: 0 })
     } else {
       const sh = resolveShell()
       envPromise = resolveUserEnv(sh.path).then((r) => {
@@ -252,13 +324,31 @@ export function _setUserEnv(r: ResolvedEnv | null): void {
   envPromise = r ? Promise.resolve(r) : null
 }
 
-/** Ambiente de execução + argumentos do shell (`-c` com env resolvido; `-lc` sem). */
+export interface ShellLaunch {
+  shell: ShellInfo
+  env: NodeJS.ProcessEnv
+  /** Linux/macOS: `-c` com env resolvido; `-lc` sem. Windows: `-l` (o argv vem de shellWindows). */
+  flag: '-c' | '-lc' | '-l'
+  /** Windows: executável, argv e arquivos temporários vêm de shellWindows.prepareWindowsRun. */
+  windows: boolean
+}
+
+/**
+ * Ambiente de execução + argumentos do shell. Linux/macOS: env resolvido (`-c`) ou process.env
+ * (`-lc`). Windows: process.env, sem captura. Sem shell (Windows) → ShellNotFoundError.
+ */
 export async function shellLaunch(
-  extra: Record<string, string>
-): Promise<{ shell: ShellInfo; env: NodeJS.ProcessEnv; flag: '-c' | '-lc' }> {
+  extra: Record<string, string>,
+  platform: NodeJS.Platform = process.platform
+): Promise<ShellLaunch> {
   const shell = resolveShell()
+  if (platform === 'win32') {
+    const env: NodeJS.ProcessEnv = { ...process.env, ...extra }
+    delete env.ELECTRON_RUN_AS_NODE
+    return { shell, env, flag: '-l', windows: true }
+  }
   const r = await userEnv()
   const env: NodeJS.ProcessEnv = { ...process.env, ...(r.env ?? {}), ...extra }
   delete env.ELECTRON_RUN_AS_NODE
-  return { shell, env, flag: r.env ? '-c' : '-lc' }
+  return { shell, env, flag: r.env ? '-c' : '-lc', windows: false }
 }
