@@ -8,11 +8,16 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'fs'
 import { hostname } from 'os'
 import { join } from 'path'
 import { randomBytes } from 'crypto'
-import { IPC } from '@shared/ipc'
-import type { AttachmentInfo, ChatConfig, MessageMeta, QueuedMessage } from '@shared/types'
-import { parseOpenFile } from '@shared/openFile'
+import type { AttachmentInfo, Chat, ChatConfig, MessageMeta, QueuedMessage } from '@shared/types'
+import { IPC, type ChatUpdateInput } from '@shared/ipc'
 import type { SyncServerKind, TakeoverOptions } from '@shared/sync'
 import { REMOTE_FS_LIMITS, type RemoteDirResult, type RemoteReadResult } from '@shared/remoteFs'
+import type {
+  HostDirsResult,
+  HostEnvResult,
+  HostModelsResult,
+  HostRootResult
+} from '@shared/hostEnv'
 import { emit, onAgentEvent } from '../events'
 import { installContextMenu } from '../contextMenu'
 import { getDb } from '../db'
@@ -25,9 +30,10 @@ import * as memory from '../memory'
 import * as skills from '../skills'
 import { clearSkillsCache } from '../skills/discovery'
 import { SyncEngine, type SecretStore } from './engine'
-import { cmdPurpose, NoHostError, type RunnerAdapter } from './host'
+import { cmdPurpose, NoHostError, remoteSendMeta, type RunnerAdapter } from './host'
 import { setInterChatSync } from '../agent/interChatSync'
 import { createInterChatSync } from './interChat'
+import { createHostEnvSources, localModelsOf } from './hostEnvSources'
 import type { Presence } from './push'
 import { AWAY_IDLE_S } from '@shared/push'
 
@@ -172,8 +178,13 @@ function runnerAdapter(): RunnerAdapter {
     },
     send: (sid, text, atts, sk, meta, extra) => {
       if (meta) return Promise.resolve(runner.deliverInterChat(sid, text, meta))
-      // arquivo selecionado (1.13.0): gravado com a mensagem (runner.send normaliza pela raiz)
-      if (extra?.openFile) runner.stashUserMeta(sid, text, { openFile: extra.openFile })
+      // arquivo selecionado (1.13.0): gravado com a mensagem (runner.send normaliza pela raiz);
+      // texto ditado no controle remoto (1.28.0): `MessageMeta.voice`, como o ditado local
+      if (extra?.openFile || extra?.voice)
+        runner.stashUserMeta(sid, text, {
+          ...(extra.openFile ? { openFile: extra.openFile } : {}),
+          ...(extra.voice ? { voice: extra.voice } : {})
+        })
       return sk.length
         ? runner.sendWithSkills(sid, text, atts, sk)
         : Promise.resolve(runner.send(sid, text, atts))
@@ -228,17 +239,33 @@ function runnerAdapter(): RunnerAdapter {
     onTurnEnd: (fn) => runner.onTurnEnd(fn),
     // chat.update de um chat ao vivo (§23.7): como a edição local na tela de configuração
     updateChat(chatId, patch) {
-      const { chat, modelChanged } = chatsRepo.update(chatId, {
+      applyLocalChatUpdate(chatId, {
         ...(patch.title !== undefined ? { title: patch.title } : {}),
         ...(patch.config ? { config: patch.config as Partial<ChatConfig> } : {})
       })
-      if (modelChanged && chat.mainSessionId) {
-        const s = sessionsRepo.setModel(chat.mainSessionId, chat.config.model)
-        if (s) emit({ type: 'session-updated', session: s })
-      }
-      emit({ type: 'chat-updated', chat })
     }
   }
+}
+
+/**
+ * Edição da config/título de um chat guardado NESTE dispositivo — o mesmo caminho para a tela de
+ * configuração daqui (IPC `chats.update`), o `chat.update` de um chat ao vivo (§23.7) e o `chat.root`
+ * de um controle remoto (1.28.0, §8.6): grava, confirma a raiz local (não pergunta mais ao virar
+ * host), publica a raiz nova se este dispositivo executa o chat, troca o modelo da sessão principal
+ * e avisa a tela.
+ */
+export function applyLocalChatUpdate(id: string, patch: ChatUpdateInput): Chat {
+  const { chat, modelChanged } = chatsRepo.update(id, patch)
+  if (patch?.config?.cwd) {
+    engine?.setChatRow(id, { cwd_confirmed: 1 })
+    engine?.host.publishRoot(id, chat.config.cwd)
+  }
+  if (modelChanged && chat.mainSessionId) {
+    const s = sessionsRepo.setModel(chat.mainSessionId, chat.config.model)
+    if (s) emit({ type: 'session-updated', session: s })
+  }
+  emit({ type: 'chat-updated', chat })
+  return chat
 }
 
 // ---------------- presença (avisos push, §22.5) ----------------
@@ -312,6 +339,12 @@ export async function initSync(): Promise<void> {
     openExternal: (url) => void shell.openExternal(url),
     envUrl: process.env['CLEARCHAT_SYNC_URL'] || null,
     presence,
+    // ambiente deste computador para os controles remotos (1.28.0, §8.6 "Ambiente do host")
+    hostEnv: createHostEnvSources({
+      deviceName: () => engine?.deviceName ?? 'computador',
+      applyRoot: (chatId, cwd) => void applyLocalChatUpdate(chatId, { config: { cwd } })
+    }),
+    localModels: localModelsOf,
     pushGraceMs: Number(process.env['CLEARCHAT_PUSH_GRACE_MS']) || undefined,
     timing: process.env['CLEARCHAT_SYNC_FAST']
       ? {
@@ -427,7 +460,7 @@ export function chatOfMessage(messageId: string): string | null {
 /**
  * agent.send com o portão (anexos sobem antes quando vai ao host). `meta` = meta extra da mensagem
  * do usuário: local → gravado com ela (`stashUserMeta`: voz, arquivo selecionado); comando remoto
- * `send` → só `meta.openFile` (1.13.0) vai no payload (o host valida e normaliza contra a raiz dele;
+ * `send` → `meta.openFile` (1.13.0) e `meta.voice` do ditado (1.28.0) vão no payload (o host valida;
  * hosts antigos ignoram — o `meta` sem `kind: 'inter-chat'` é descartado por eles, §8.6).
  */
 export async function gatedSend(
@@ -439,7 +472,8 @@ export async function gatedSend(
 ): Promise<{ queued: boolean }> {
   const chatId = chatOfSession(sessionId)
   const e = engine
-  const openFile = meta?.openFile ? parseOpenFile(meta.openFile) : null
+  // o que vai no `meta` do comando: arquivo selecionado (1.13.0) e a marca do ditado (1.28.0)
+  const sendMeta = remoteSendMeta(meta)
   const local = (): Promise<{ queued: boolean }> => {
     if (meta) runner.stashUserMeta(sessionId, text, meta)
     return skillNames?.length
@@ -453,7 +487,7 @@ export async function gatedSend(
         sessionId,
         text,
         ...(attachments?.length ? { attachments } : {}),
-        ...(openFile ? { meta: { openFile } } : {})
+        ...(sendMeta ? { meta: sendMeta } : {})
       })
     )
       return { queued: true }
@@ -470,7 +504,7 @@ export async function gatedSend(
       attachments: attachments ?? [],
       skills: skillNames ?? [],
       createdAt: Date.now(),
-      ...(openFile ? { meta: { openFile } } : {})
+      ...(sendMeta ? { meta: sendMeta } : {})
     },
     local,
     { remote: (r) => ({ queued: !!r.queued }) }
@@ -571,6 +605,32 @@ export function syncHandlers(): Record<string, Handler> {
     ): Promise<RemoteDirResult> | RemoteDirResult =>
       engine && typeof chatId === 'string'
         ? engine.host.fsList(chatId, typeof path === 'string' ? path : '')
+        : SYNC_OFF,
+    // ambiente do host (controle remoto, §8.6 "Ambiente do host", 1.28.0): resultado estruturado,
+    // nunca lança — host celular / antigo → deduzido pela plataforma
+    [IPC.sync.hostEnv]: (chatId: string): Promise<HostEnvResult> | HostEnvResult =>
+      engine && typeof chatId === 'string' ? engine.host.hostEnv(chatId) : SYNC_OFF,
+    [IPC.sync.hostModels]: (
+      chatId: string,
+      providerId: string,
+      refresh?: boolean
+    ): Promise<HostModelsResult> | HostModelsResult =>
+      engine && typeof chatId === 'string' && typeof providerId === 'string'
+        ? engine.host.hostModels(chatId, providerId, refresh === true)
+        : SYNC_OFF,
+    [IPC.sync.hostDirs]: (
+      chatId: string,
+      path: string
+    ): Promise<HostDirsResult> | HostDirsResult =>
+      engine && typeof chatId === 'string'
+        ? engine.host.hostDirs(chatId, typeof path === 'string' ? path : '')
+        : SYNC_OFF,
+    [IPC.sync.hostSetRoot]: (
+      chatId: string,
+      path: string
+    ): Promise<HostRootResult> | HostRootResult =>
+      engine && typeof chatId === 'string' && typeof path === 'string'
+        ? engine.host.hostSetRoot(chatId, path)
         : SYNC_OFF,
     // ---- chats só ao vivo (§23) ----
     [IPC.sync.liveChats]: () => engine?.liveViewer.views() ?? [],

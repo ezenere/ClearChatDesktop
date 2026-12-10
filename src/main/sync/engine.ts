@@ -12,7 +12,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import type { AgentEvent, MessageMeta, Session, StoredMessage } from '@shared/types'
+import type { AgentEvent, MessageMeta, ModelInfo, Session, StoredMessage } from '@shared/types'
 import {
   OFFICIAL_SYNC_URL,
   type ChatHostInfo,
@@ -103,6 +103,7 @@ import {
   type RecordType
 } from './records'
 import { HostController, type RunnerAdapter } from './host'
+import type { HostEnvSources } from './hostEnv'
 import { LiveHost } from './live'
 import { LiveViewer } from './liveViewer'
 import { PushNotifier, type Presence } from './push'
@@ -152,6 +153,16 @@ export interface SyncDeps {
   presence?: () => Presence
   /** Espera das pendências antes do aviso push (padrão PUSH_PENDING_GRACE_S; testes encurtam). */
   pushGraceMs?: number
+  /**
+   * Ambiente deste dispositivo para os comandos `host.env` / `models.list` / `fs.dirs` / `chat.root`
+   * de um controle remoto (1.28.0, §8.6). Ausente = o host responde `comando desconhecido`.
+   */
+  hostEnv?: HostEnvSources
+  /**
+   * Controle remoto: a lista de um provedor de API buscada AQUI (host celular ou < 1.28.0 — a lista
+   * de uma API é a mesma em qualquer aparelho, §8.6).
+   */
+  localModels?: (providerId: string, refresh: boolean) => Promise<ModelInfo[]>
 }
 
 export interface Change {
@@ -1559,9 +1570,14 @@ export class SyncEngine {
           ? { ...ev, session: this.host.displaySession(ev.session) }
           : ev
       // eventos repetidos do mesmo registro no lote: só o último importa
-      this.emit(e)
-      if (e.type === 'message-added' && e.message.message.role === 'assistant')
-        this.host.onPersistedAssistant(e.message)
+      // mensagem do assistente (nova ou atualizada) num chat remoto: o espelho troca o rascunho
+      // dela pela mensagem no mesmo render (o `draft: null` vai antes do evento — §11)
+      if (
+        (e.type === 'message-added' || e.type === 'message-updated') &&
+        e.message.message.role === 'assistant'
+      )
+        this.host.onPersistedAssistant(e.message, () => this.emit(e), e.type === 'message-added')
+      else this.emit(e)
       if (e.type === 'chat-deleted') {
         this.host.forgetChat(e.chatId)
         removeChatToolOutputs(e.chatId) // saídas salvas de tools (só locais)

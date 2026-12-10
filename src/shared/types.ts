@@ -1139,6 +1139,13 @@ export interface StreamDraft {
    */
   reasoningStartedAt?: number
   reasoningEndedAt?: number
+  /**
+   * Estado do bloco de raciocínio vindo do stream ao vivo (docs/SYNC_PROTOCOL.md §11, desde 1.28.0):
+   * `'open'` = pensando, `'closed'` = o bloco fechou (ou a resposta começou). É o que faz o
+   * "Pensando…" aparecer no controle remoto quando o raciocínio não tem texto — o relógio é o de
+   * quem recebe (a hora em que viu o estado). O host deriva das marcas acima (sync/stream.ts).
+   */
+  thinking?: 'open' | 'closed'
 }
 
 export interface DirEntry {
@@ -1207,8 +1214,12 @@ export type AgentEvent =
   | { type: 'message-added'; message: StoredMessage }
   | { type: 'message-updated'; message: StoredMessage }
   | { type: 'message-deleted'; sessionId: string; messageId: string }
-  /** Throttled ~30–60ms; null = fim do stream. */
-  | { type: 'draft'; sessionId: string; draft: StreamDraft | null }
+  /**
+   * Throttled ~30–60ms; null = fim do stream. `persisted` (com `draft: null`, só no controle
+   * remoto): o rascunho sai porque a mensagem gravada dele JÁ está na tela — a tela o tira na hora,
+   * sem segurá-lo à espera da mensagem (ver DRAFT_HOLD_MS no store do renderer).
+   */
+  | { type: 'draft'; sessionId: string; draft: StreamDraft | null; persisted?: boolean }
   /** Output parcial (shell) opcional. */
   | {
       type: 'tool-running'

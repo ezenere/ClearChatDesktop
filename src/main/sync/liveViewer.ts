@@ -4,7 +4,14 @@
 // attach.put. TUDO só em memória: nada vai ao banco, a arquivos, a caches ou a logs (§23.5).
 // Sem Electron.
 import { createHash, randomUUID } from 'node:crypto'
-import type { AttachmentInfo, Chat, ChatConfig, Session, StoredMessage } from '@shared/types'
+import type {
+  AgentEvent,
+  AttachmentInfo,
+  Chat,
+  ChatConfig,
+  Session,
+  StoredMessage
+} from '@shared/types'
 import type { LiveChatView } from '@shared/sync'
 import {
   LIVE_ATTACH_FILE_RE,
@@ -700,8 +707,12 @@ export class LiveViewer {
       return
     }
     const msg = messageFromPlain(it.id, it.data!)
-    this.engine.emit({ type: had ? 'message-updated' : 'message-added', message: msg })
-    if (!had && msg.message.role === 'assistant') this.engine.host.onPersistedAssistant(msg)
+    const ev: AgentEvent = { type: had ? 'message-updated' : 'message-added', message: msg }
+    // do assistente (nova ou atualizada, por `rec` ou history.*): o espelho troca o rascunho dela
+    // pela mensagem no mesmo render (o `draft: null` vai antes do evento — §11)
+    if (msg.message.role === 'assistant')
+      this.engine.host.onPersistedAssistant(msg, () => this.engine.emit(ev), !had)
+    else this.engine.emit(ev)
   }
 
   private async fetchMissing(

@@ -7,6 +7,9 @@ import { useEffect, useRef } from 'react'
 import { sessionProviderId } from '@shared/models'
 import type { Chat, ChatConfig } from '@shared/types'
 import { useChatRequirements } from '../../lib/chatCompat'
+import { useChatEnv } from '../../lib/chatEnv'
+import { ChatEnvProvider } from '../ChatEnvProvider'
+import { hostNote } from '../../lib/hostEnv'
 import { revealSection } from '../../lib/configFocus'
 import { CONFIG_TABS, filterConfigNav, type ConfigTab } from '../../lib/configPages'
 import { splitPath } from '../../lib/pageTree'
@@ -40,7 +43,12 @@ export function ChatConfigModal(): React.JSX.Element {
       bare
       testId="chat-config-modal"
     >
-      {state && chat && <ChatConfigBody key={chat.id} chat={chat} path={state.path} />}
+      {state && chat && (
+        // chat que roda em outro dispositivo (1.28.0): abrir as configurações pede o ambiente ao host
+        <ChatEnvProvider chatId={chat.id} refresh>
+          <ChatConfigBody key={chat.id} chat={chat} path={state.path} />
+        </ChatEnvProvider>
+      )}
     </Modal>
   )
 }
@@ -56,9 +64,13 @@ function ChatConfigBody({
   const patchConfig = useStore((s) => s.patchConfig)
   const main = useStore((s) => s.sessions[chat.mainSessionId])
   const requires = useChatRequirements(main)
-  const tab: ConfigTab = CONFIG_TABS.includes(path[0] as ConfigTab)
-    ? (path[0] as ConfigTab)
-    : 'general'
+  // chat remoto: a página Voz some (a chamada só roda no host — §8.6 "Ambiente do host")
+  const { remote } = useChatEnv()
+  const hidden = remote ? REMOTE_HIDDEN_TABS : NO_TABS
+  const tab: ConfigTab =
+    CONFIG_TABS.includes(path[0] as ConfigTab) && !hidden.includes(path[0] as ConfigTab)
+      ? (path[0] as ConfigTab)
+      : 'general'
   const patch = (p: Partial<ChatConfig>): void => patchConfig(chat.id, p)
   const scrollRef = useRef<HTMLDivElement>(null)
   useConfigFocusScroll(scrollRef)
@@ -69,7 +81,7 @@ function ChatConfigBody({
         tab={tab}
         onSelect={(t) => setPath(splitPath(t))}
         panelId="chat-config-panel"
-        filter={filterConfigNav}
+        filter={(q) => filterConfigNav(q, hidden)}
         icons={CONFIG_ICONS}
         navLabel="Seções das configurações do chat"
         searchLabel="Procurar nas configurações do chat"
@@ -89,6 +101,7 @@ function ChatConfigBody({
           data-page-scroll
           className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-6"
         >
+          <HostEnvNote />
           <SubsessionNote chat={chat} />
           <ConfigTree
             cfg={chat.config}
@@ -116,11 +129,30 @@ function ChatConfigBody({
   )
 }
 
+const NO_TABS: readonly ConfigTab[] = []
+const REMOTE_HIDDEN_TABS: readonly ConfigTab[] = ['voice']
+
+/**
+ * Chat que roda em outro dispositivo (1.28.0): de onde vêm as opções do ambiente — "Este chat roda em
+ * <host>…", com as variantes de host offline, app antigo no host e host celular.
+ */
+function HostEnvNote(): React.JSX.Element | null {
+  const { remote, entry } = useChatEnv()
+  if (!remote) return null
+  const note = hostNote(remote, entry)
+  return (
+    <div className="mb-4" data-testid="host-env-note" data-tone={note.tone}>
+      <Note tone={note.tone === 'warning' ? 'warning' : undefined}>{note.text}</Note>
+    </div>
+  )
+}
+
 /** Subagente aberto: a config é do chat inteiro (vale para todas as sessões dele). */
 function SubsessionNote({ chat }: { chat: Chat }): React.JSX.Element | null {
   const viewSession = useStore((s) =>
     s.view.kind === 'chat' && s.view.chatId === chat.id ? s.sessions[s.view.sessionId] : undefined
   )
+  const { remote } = useChatEnv()
   if (!viewSession || viewSession.depth === 0) return null
   return (
     <div className="mb-4">
@@ -133,7 +165,8 @@ function SubsessionNote({ chat }: { chat: Chat }): React.JSX.Element | null {
           className="text-fg"
           modelClassName="font-mono"
         />{' '}
-        e o system prompt de subagentes (Tools › Subagentes); “Ver request” mostra a request dela.
+        e o system prompt de subagentes (Tools › Subagentes)
+        {remote ? '.' : '; “Ver request” mostra a request dela.'}
       </Note>
     </div>
   )

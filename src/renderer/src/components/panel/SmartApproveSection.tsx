@@ -28,6 +28,7 @@ import {
 import { api } from '../../lib/api'
 import { cn } from '../../lib/format'
 import { useStore } from '../../store'
+import { useRemoteChat } from '../../lib/chatEnv'
 import { SmartApproveLine } from '../chat/SmartApprove'
 import { AutoTextarea, Button } from '../ui/controls'
 import { Chip } from '../ui/Chip'
@@ -158,7 +159,10 @@ export function SmartApproveSection({
   chatId?: string
   part?: SmartApprovePart
 }): React.JSX.Element {
-  const show = (p: SmartApprovePart): boolean => !part || part === p
+  // chat que roda em outro dispositivo (1.28.0): o teste rodaria NESTE aparelho e o exemplo da
+  // chamada seria montado com o ambiente daqui — os dois somem (o juiz roda no host)
+  const remote = !!useRemoteChat(chatId)
+  const show = (p: SmartApprovePart): boolean => (!part || part === p) && !(remote && p === 'test')
   const sa = normalizeSmartApprove(cfg.smartApprove)
   const set = (p: Partial<SmartApproveConfig>): void => patch({ smartApprove: { ...sa, ...p } })
   const hasModel = !!sa.providerId && !!sa.model
@@ -235,7 +239,11 @@ export function SmartApproveSection({
       }
       // rascunho de rótulos inválido (não salvo): mantém aberta e marca o cabeçalho
       error={labelError ? 'rótulos inválidos' : null}
-      aside={<SmartRequestInfo cfg={cfg} patch={patch} sa={sa} tool={testTool} args={parsedArgs} />}
+      aside={
+        remote ? undefined : (
+          <SmartRequestInfo cfg={cfg} patch={patch} sa={sa} tool={testTool} args={parsedArgs} />
+        )
+      }
       help={
         <>
           <p>

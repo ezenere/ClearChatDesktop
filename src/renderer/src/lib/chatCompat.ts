@@ -7,6 +7,7 @@ import { chatRequirements, incompatibility, type ChatCapability } from '@shared/
 import { providerKind } from '@shared/providerKinds'
 import type { Session } from '@shared/types'
 import { useStore } from '../store'
+import { useModelInfo } from './chatEnv'
 
 const NONE: ChatCapability[] = []
 
@@ -43,11 +44,8 @@ export function useHistoryIncompatibility(session: Session | undefined): string 
   const chat = useStore((s) => (session ? s.chats.find((c) => c.id === session.chatId) : undefined))
   const providerId = chat && session ? sessionProviderId(chat.config, session) : ''
   const provider = useStore((s) => s.providers.find((p) => p.id === providerId))
-  const model = useStore((s) =>
-    providerId && session
-      ? s.models[providerId]?.list.find((m) => m.id === session.model)
-      : undefined
-  )
+  // num chat remoto (1.28.0), a ModelInfo da lista do HOST
+  const model = useModelInfo(providerId || null, session?.model, { load: false })
   if (!required.length || !provider || !session) return null
   return incompatibility(required, model, providerKind(provider), 'o modelo atual')
 }

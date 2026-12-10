@@ -40,7 +40,13 @@ import {
   TOOL_LABELS,
   TOOL_NAMES
 } from '@shared/tools'
-import { APP_TOOL_NAMES, PHONE_TOOL_NAMES, withTool } from '@shared/deviceTools'
+import {
+  APP_TOOL_NAMES,
+  DEVICE_ONLY_LABEL,
+  PHONE_TOOL_NAMES,
+  toolDevice,
+  withTool
+} from '@shared/deviceTools'
 import {
   COMPACTABLE_TOOL_NAMES,
   compactToolsOn,
@@ -57,6 +63,8 @@ import {
 } from '@shared/toolSearch'
 import { api } from '../../lib/api'
 import { useToolSearchMode } from '../../lib/useToolSearchMode'
+import { useChatEnv, useModelInfo, useModelsEntry } from '../../lib/chatEnv'
+import { hostBwrap } from '../../lib/hostEnv'
 import { cn, formatTokens, modelMeta } from '../../lib/format'
 import { useConfigFocus } from '../../lib/configFocus'
 import { useStore } from '../../store'
@@ -176,7 +184,8 @@ export function ModelInfoLine({
   providerId: string
   model: string
 }): React.JSX.Element | null {
-  const entry = useStore((s) => (providerId ? s.models[providerId] : undefined))
+  // num chat remoto (1.28.0), a lista do HOST
+  const entry = useModelsEntry(providerId || null, { load: false })
   if (!model.trim() || !entry || entry.status === 'loading') return null
   const m = entry.list.find((x) => x.id === model)
   if (!m) {
@@ -286,9 +295,8 @@ function useProviderKind(providerId: string): ProviderKind {
  */
 function useParamSupport(cfg: ChatConfig): ParamSupport | null {
   const provider = useStore((s) => s.providers.find((p) => p.id === cfg.providerId))
-  const info = useStore((s) =>
-    cfg.providerId ? s.models[cfg.providerId]?.list.find((m) => m.id === cfg.model) : undefined
-  )
+  // num chat remoto (1.28.0), o que o modelo aceita segundo a lista do HOST
+  const info = useModelInfo(cfg.providerId || null, cfg.model, { load: false })
   if (!provider || !cfg.model.trim()) return null
   return paramSupport({
     kind: providerKind(provider),
@@ -575,8 +583,19 @@ export function RootOptions({
   sessionId
 }: CfgProps & { sessionId?: string }): React.JSX.Element {
   const caps = useStore((s) => s.capabilities)
+  // chat que roda em outro dispositivo (1.28.0): o sandbox é o do HOST; o bloco de ambiente seria
+  // montado aqui (raiz, SO, shell daqui) — a prévia some
+  const { remote, env, phone } = useChatEnv()
+  const hostSandbox = remote ? hostBwrap(env) : null
+  const bwrap = remote ? !phone && hostSandbox !== false : caps.bwrap
   return (
     <>
+      {remote && phone && (
+        <Note>
+          O host deste chat ({remote.hostName}) é um celular: lá não há pasta raiz, confinamento nem
+          sandbox — estes ajustes valem quando o chat rodar num computador.
+        </Note>
+      )}
       <ToggleRow
         label="Confinar ferramentas à raiz"
         help="Tools de arquivo recusam caminhos fora dela"
@@ -585,7 +604,7 @@ export function RootOptions({
         info={<ConfineInfo />}
         inherit={['confineToRoot']}
       />
-      {caps.bwrap ? (
+      {bwrap ? (
         <ToggleRow
           label="Shell em sandbox"
           help="bubblewrap: só a raiz é gravável; rede liberada"
@@ -599,9 +618,21 @@ export function RootOptions({
           label="Shell em sandbox"
           muted
           info={
-            <Chip tip="Sandbox do shell indisponível: instale o bubblewrap (bwrap) para isolar o terminal na raiz.">
-              sem bwrap
-            </Chip>
+            remote ? (
+              <Chip
+                tip={
+                  phone
+                    ? `O host deste chat (${remote.hostName}) é um celular: sem shell nem sandbox.`
+                    : `Sandbox do shell indisponível em ${remote.hostName}: instale o bubblewrap (bwrap) lá para isolar o terminal na raiz.`
+                }
+              >
+                {phone ? 'celular' : `sem bwrap no ${remote.hostName}`}
+              </Chip>
+            ) : (
+              <Chip tip="Sandbox do shell indisponível: instale o bubblewrap (bwrap) para isolar o terminal na raiz.">
+                sem bwrap
+              </Chip>
+            )
           }
         />
       )}
@@ -620,11 +651,13 @@ export function RootOptions({
         onChange={(envInPrompt) => patch({ envInPrompt })}
         inherit={['envInPrompt']}
         info={
-          <EnvInfo
-            sessionId={sessionId}
-            cwd={cfg.cwd}
-            deps={`${cfg.confineToRoot}|${cfg.sandboxBash}`}
-          />
+          remote ? undefined : (
+            <EnvInfo
+              sessionId={sessionId}
+              cwd={cfg.cwd}
+              deps={`${cfg.confineToRoot}|${cfg.sandboxBash}`}
+            />
+          )
         }
       />
     </>
@@ -817,6 +850,8 @@ function OtherToolsGroup({
   patch,
   view
 }: CfgProps & { view: ToolSearchModeView | null }): React.JSX.Element {
+  // chat remoto: a definição `</>` seria a montada aqui — escondida
+  const { remote } = useChatEnv()
   return (
     <div data-testid="tools-other-compact" className="pt-3">
       <ToolGroupTitle title="Memória e skills">
@@ -830,7 +865,11 @@ function OtherToolsGroup({
             key={t}
             tool={t}
             label={TOOL_LABELS[t]}
-            info={<ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} view={view} />}
+            info={
+              remote ? undefined : (
+                <ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} view={view} />
+              )
+            }
             control={<ToolFullChip name={t} cfg={cfg} patch={patch} mode={view?.mode} />}
           />
         ))}
@@ -919,6 +958,7 @@ export function CompactToolsRow({
   chatId
 }: CfgProps & { chatId?: string }): React.JSX.Element {
   const view = useToolSearchMode(cfg, chatId)
+  const { remote } = useChatEnv()
   const native = isNativeMode(view?.mode)
   const compact = compactToolsOn(cfg)
   const compactOn = TOOL_NAMES.filter(
@@ -948,7 +988,8 @@ export function CompactToolsRow({
       onChange={(toolsCompact) => patch({ toolsCompact })}
       info={
         <span className="inline-flex items-center gap-1.5">
-          <CompactToolsInfo view={view} />
+          {/* chat remoto: a prévia `</>` seria a montada aqui — escondida */}
+          {!remote && <CompactToolsInfo view={view} />}
           {compact && view && view.mode !== 'off' && !native && <ToolSearchLocalMark view={view} />}
         </span>
       }
@@ -970,6 +1011,9 @@ export function ToolsListSection({
   // busca nativa (1.12.0): o modo efetivo deste chat + modelo, calculado no main
   const view = useToolSearchMode(cfg, chatId)
   const native = isNativeMode(view?.mode)
+  // chat remoto (1.28.0): sem as prévias `</>` montadas aqui; host celular = valem as tools do
+  // celular e as do computador não vão ao modelo
+  const { remote, phone } = useChatEnv()
   // liga/desliga sem perder nada: as do celular e as desconhecidas ficam na lista (§4.3.6)
   const toggleTool = (t: string, on: boolean): void =>
     patch({ enabledTools: withTool(cfg.enabledTools, t, on) })
@@ -1000,16 +1044,32 @@ export function ToolsListSection({
           <CompactToolsRow cfg={cfg} patch={patch} chatId={chatId} />
         </div>
       )}
+      {remote && phone && (
+        <div className="mb-3" data-testid="tools-host-phone">
+          <Note>
+            Este chat roda num celular ({remote.hostName}): as tools só do computador ficam como
+            estão, mas não vão ao modelo lá; as só do celular, sim.
+          </Note>
+        </div>
+      )}
       <div className="group-card">
         {TOOL_NAMES.map((t) => {
           const on = cfg.enabledTools.includes(t)
+          const offHost = phone && toolDevice(t) === 'computer'
           return (
             <ToolRow
               key={t}
               tool={t}
               label={TOOL_LABELS[t]}
-              muted={!on}
-              info={<ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} view={view} />}
+              muted={!on || offHost}
+              {...(offHost
+                ? { deviceOnly: 'computer' as const, labelTitle: DEVICE_ONLY_LABEL.computer }
+                : {})}
+              info={
+                remote ? undefined : (
+                  <ToolDefInfo name={t} nativeTools={cfg.nativeTools} cfg={cfg} view={view} />
+                )
+              }
               inherit={[`enabledTools.${t}`]}
               control={
                 <>
@@ -1028,12 +1088,17 @@ export function ToolsListSection({
         tools={cfg.enabledTools}
         onToggle={toggleTool}
         compact={compact ? { cfg, patch } : undefined}
+        hostPhone={remote && phone ? remote.hostName : undefined}
       />
     </CollapsibleSection>
   )
 }
 
 export function ToolsPromptSection({ cfg, patch }: CfgProps): React.JSX.Element {
+  // chat remoto (1.28.0): o texto padrão é gerado PELO HOST (definições e shell de lá) — aqui só a
+  // nota; o personalizado continua editável
+  const { remote } = useChatEnv()
+  const hostDefault = !!remote && cfg.toolsPromptText == null
   const enabledDefs = TOOL_NAMES.filter((t) => cfg.enabledTools.includes(t)).map((t) =>
     currentToolDefinition(t)
   )
@@ -1062,7 +1127,7 @@ export function ToolsPromptSection({ cfg, patch }: CfgProps): React.JSX.Element 
         help="Anexado ao final do system prompt"
         checked={cfg.toolsInPrompt}
         onChange={(toolsInPrompt) => patch({ toolsInPrompt })}
-        info={<ToolsInPromptInfo text={toolsText} />}
+        info={hostDefault ? undefined : <ToolsInPromptInfo text={toolsText} />}
         inherit={['toolsInPrompt']}
       />
       {cfg.toolsInPrompt && (
@@ -1080,14 +1145,21 @@ export function ToolsPromptSection({ cfg, patch }: CfgProps): React.JSX.Element 
               </span>
             )}
           </div>
-          <AutoTextarea
-            value={toolsText}
-            aria-label="Texto das tools"
-            onChange={(e) => patch({ toolsPromptText: e.target.value })}
-            minRows={4}
-            maxRows={14}
-            className="field font-mono text-[12.5px] leading-relaxed"
-          />
+          {hostDefault ? (
+            <p data-testid="tools-text-host" className="px-0.5 text-[12.5px] leading-5 text-subtle">
+              Texto padrão gerado pelo host ({remote?.hostName}) com as tools ligadas — as
+              definições e o shell são os de lá.
+            </p>
+          ) : (
+            <AutoTextarea
+              value={toolsText}
+              aria-label="Texto das tools"
+              onChange={(e) => patch({ toolsPromptText: e.target.value })}
+              minRows={4}
+              maxRows={14}
+              className="field font-mono text-[12.5px] leading-relaxed"
+            />
+          )}
         </div>
       )}
     </CollapsibleSection>

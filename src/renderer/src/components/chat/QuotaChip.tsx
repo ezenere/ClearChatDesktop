@@ -13,6 +13,8 @@ import { cn } from '../../lib/format'
 import { quotaAge, quotaLevel, quotaRings, quotaSummary } from '../../lib/quotaRings'
 import { refreshEngineQuota, useEngineQuota, type EngineQuotaInfo } from '../../lib/useEngineQuota'
 import { QuotaRings } from '../ui/ProgressRing'
+import { useChatEnv } from '../../lib/chatEnv'
+import { useStore } from '../../store'
 import { Tip } from '../ui/Tooltip'
 
 const resetText = (t?: number): string => {
@@ -68,11 +70,15 @@ const ariaText = (info: EngineQuotaInfo): string =>
 
 export function QuotaChip({ providerId }: { providerId: string | null }): React.JSX.Element | null {
   const info = useEngineQuota(providerId)
+  const { remote } = useChatEnv()
+  const loadHostEnv = useStore((s) => s.loadHostEnv)
   const plan = info ? quotaRings(info.quota.windows) : null
   if (!info || !plan) return null
   const worst = Math.max(plan.outer.usedPercent, plan.inner?.usedPercent ?? 0)
+  // chat remoto: a cota é a do host (a última leitura dele); o clique pede o ambiente de novo
+  const hint = remote ? `no ${remote.hostName} · clique para atualizar` : 'clique para atualizar'
   return (
-    <Tip label={<QuotaDetails info={info} hint="clique para atualizar" />} side="top">
+    <Tip label={<QuotaDetails info={info} hint={hint} />} side="top">
       <button
         type="button"
         data-testid="quota-chip"
@@ -81,7 +87,8 @@ export function QuotaChip({ providerId }: { providerId: string | null }): React.
         aria-label={ariaText(info)}
         onClick={(e) => {
           e.stopPropagation()
-          refreshEngineQuota(info.engine, info.providerId)
+          if (remote) void loadHostEnv(remote.chatId, true)
+          else refreshEngineQuota(info.engine, info.providerId)
         }}
         className={cn(
           'no-drag flex h-7 min-w-7 shrink-0 items-center justify-center rounded-full px-1 hover:bg-hover',

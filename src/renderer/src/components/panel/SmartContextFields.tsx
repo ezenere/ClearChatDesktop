@@ -31,6 +31,7 @@ import type { CapturePrompts, CapturedEntry, ChatConfig, ContextCaptureConfig } 
 import { api } from '../../lib/api'
 import { formatCost, relativeTime } from '../../lib/format'
 import { useStore } from '../../store'
+import { useRemoteChat } from '../../lib/chatEnv'
 import { AutoTextarea, Button, Switch } from '../ui/controls'
 import { Chip } from '../ui/Chip'
 import { ModelPicker } from '../ui/ModelPicker'
@@ -613,6 +614,9 @@ function CapturedEntryEditor({
   title: string
 }): React.JSX.Element {
   const run = useStore((s) => s.run)
+  // chat que roda em outro dispositivo: editar/desfazer gravaria NESTE aparelho (o resumidor e o
+  // juiz rodam no host) — só leitura (§8.6 "Ambiente do host")
+  const remote = !!useRemoteChat(chatId)
   const saved = entry?.text ?? ''
   const [draft, setDraft] = useState(saved)
   const [prev, setPrev] = useState(saved)
@@ -635,7 +639,7 @@ function CapturedEntryEditor({
     <div data-testid={sessionId ? 'captured-context-sub' : 'captured-context'}>
       <div className="mb-1.5 flex min-h-7 items-center gap-2">
         <span className="text-[13px] leading-[18px] font-medium text-muted">{title}</span>
-        {entry?.prev && (
+        {entry?.prev && !remote && (
           <Button
             size="sm"
             variant="ghost"
@@ -655,7 +659,12 @@ function CapturedEntryEditor({
         aria-label={
           sessionId ? 'Contexto capturado do subagente' : 'Contexto capturado da conversa'
         }
-        placeholder="(vazio — o resumo preenche depois das suas mensagens; você pode escrever aqui)"
+        placeholder={
+          remote
+            ? '(vazio — o resumo do host preenche depois das suas mensagens)'
+            : '(vazio — o resumo preenche depois das suas mensagens; você pode escrever aqui)'
+        }
+        readOnly={remote}
         onChange={(e) => setDraft(e.target.value)}
         minRows={2}
         maxRows={12}
@@ -668,7 +677,7 @@ function CapturedEntryEditor({
         >
           {meta.join(' · ') || 'Nada capturado ainda.'}
         </span>
-        {dirty && (
+        {dirty && !remote && (
           <>
             <Button size="sm" variant="ghost" onClick={() => setDraft(saved)}>
               Cancelar

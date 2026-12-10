@@ -651,10 +651,17 @@ export function ExtraBodyEditor({
 }
 
 /** Nota em destaque suave (ex.: subsessão somente leitura) — alerta do tom do tema, sem borda. */
-export function Note({ children }: { children: ReactNode }): React.JSX.Element {
+export function Note({
+  children,
+  tone
+}: {
+  children: ReactNode
+  /** `warning` = aviso (ex.: host do chat offline ou com o app antigo). */
+  tone?: 'warning'
+}): React.JSX.Element {
   return (
-    <div className="alert alert-accent text-muted">
-      <Info aria-hidden />
+    <div className={cn('alert text-muted', tone === 'warning' ? 'alert-warning' : 'alert-accent')}>
+      {tone === 'warning' ? <AlertTriangle aria-hidden /> : <Info aria-hidden />}
       <p className="min-w-0 flex-1">{children}</p>
     </div>
   )

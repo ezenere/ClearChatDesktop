@@ -10,7 +10,8 @@ import { formatFullDateTime } from '../../lib/dates'
 import { useStore } from '../../store'
 import { InheritInfo } from '../panel/inherit'
 import { PresetIcon } from '../presets/PresetIcon'
-import { cn } from '../../lib/format'
+import { cn, shortPath } from '../../lib/format'
+import { useChatRoot, useRemoteModelName } from '../../lib/chatEnv'
 import { useHostInfo } from '../sync/hooks'
 import { Button, IconButton } from '../ui/controls'
 import { ModelLabel } from '../ui/ModelLabel'
@@ -28,6 +29,9 @@ export function ChatGeneralSection({
     chat.config.presetId ? s.presets.find((p) => p.id === chat.config.presetId) : undefined
   )
   const host = useHostInfo(chat.id)
+  // chat que roda em outro dispositivo (1.28.0): a pasta e o nome do modelo são os do host
+  const root = useChatRoot(chat)
+  const modelName = useRemoteModelName(chat.config.providerId, chat.config.model)
   const where = chat.liveViewer
     ? `${chat.liveViewer.hostName} (ao vivo)`
     : host && host.mode !== 'off'
@@ -37,7 +41,7 @@ export function ChatGeneralSection({
       : null
   return (
     <div className="space-y-6" data-testid="chat-general">
-      <TitleField chat={chat} />
+      <TitleField chat={chat} remote={root.remote} />
       <SettingsGroup title="Informações">
         <dl>
           <InfoRow
@@ -60,16 +64,23 @@ export function ChatGeneralSection({
             <ModelLabel
               providerId={chat.config.providerId}
               model={chat.config.model}
+              modelName={modelName}
               className="min-w-0 truncate"
             />
           </InfoRow>
           <InfoRow label="Pasta raiz" onOpen={() => go(['chat'])} openLabel="Trocar a pasta">
-            {chat.config.cwd ? (
-              <span className="truncate font-mono text-[12px]" title={chat.config.cwd}>
-                {chat.config.cwd}
+            {root.cwd ? (
+              <span
+                className="truncate font-mono text-[12px]"
+                title={root.cwd}
+                data-testid="chat-general-root"
+              >
+                {root.remote ? shortPath(root.cwd, root.home) : root.cwd}
               </span>
             ) : (
-              <span className="text-subtle">nenhuma</span>
+              <span className="text-subtle">
+                {root.phone ? 'nenhuma (o host é um celular)' : 'nenhuma'}
+              </span>
             )}
           </InfoRow>
           {where && <InfoRow label="Executa em">{where}</InfoRow>}
@@ -80,13 +91,14 @@ export function ChatGeneralSection({
           </InfoRow>
         </dl>
       </SettingsGroup>
-      <DeleteChat chat={chat} />
+      {/* chat só ao vivo de outro dispositivo: só o dispositivo que o guarda apaga */}
+      {!chat.liveViewer && <DeleteChat chat={chat} />}
     </div>
   )
 }
 
 /** Título: salva no Enter, ao sair do campo e ao fechar (Esc fecha o modal). Vazio → volta ao atual. */
-function TitleField({ chat }: { chat: Chat }): React.JSX.Element {
+function TitleField({ chat, remote }: { chat: Chat; remote: boolean }): React.JSX.Element {
   const renameChat = useStore((s) => s.renameChat)
   const generateTitle = useStore((s) => s.generateTitle)
   const autoTitle = useStore((s) =>
@@ -128,8 +140,9 @@ function TitleField({ chat }: { chat: Chat }): React.JSX.Element {
             }
           }}
         />
-        {/* sem título ainda = sem 1ª mensagem (o modelo do título parte dela) */}
-        {autoTitle && chat.title && (
+        {/* sem título ainda = sem 1ª mensagem (o modelo do título parte dela); chat remoto: o
+            título rodaria NESTE aparelho (provedor daqui) — escondido */}
+        {autoTitle && chat.title && !remote && (
           <Button
             icon={<WandSparkles className="size-3.5" />}
             loading={busy}

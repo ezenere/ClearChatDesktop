@@ -12,7 +12,8 @@ export function ModelLabel({
   model,
   className,
   modelClassName,
-  short
+  short,
+  modelName
 }: {
   providerId: string | null | undefined
   model: string
@@ -20,9 +21,11 @@ export function ModelLabel({
   modelClassName?: string
   /** Mostra só o fim do id ("openai/gpt-4.1" → "gpt-4.1"). */
   short?: boolean
+  /** Nome legível do modelo (ex.: o do host num chat remoto) — no lugar do id, que vai na dica. */
+  modelName?: string
 }): React.JSX.Element {
   const name = useProviderName(providerId)
-  const shown = short ? model.split('/').pop() || model : model
+  const shown = modelName || (short ? model.split('/').pop() || model : model)
   return (
     <span className={cn('inline-flex min-w-0 items-baseline gap-1', className)}>
       {name !== null && (
@@ -38,7 +41,12 @@ export function ModelLabel({
           <span className="shrink-0 text-faint">·</span>
         </>
       )}
-      <span className={cn('min-w-0 truncate', modelClassName)}>{shown || 'sem modelo'}</span>
+      <span
+        className={cn('min-w-0 truncate', modelClassName)}
+        title={modelName && modelName !== model ? model : undefined}
+      >
+        {shown || 'sem modelo'}
+      </span>
     </span>
   )
 }

@@ -22,7 +22,7 @@ import type { ScheduleInfo } from '@shared/schedule'
 import { isBranchEditable, toBranchSel } from '@shared/branches'
 import type { ApprovalItemDecision } from '@shared/approvalPolicy'
 import { parseInterChatSendMeta, type InterChatSendMeta } from '@shared/interChat'
-import { sendMetaOpenFile, type OpenFileMeta } from '@shared/openFile'
+import { parseOpenFile, sendMetaOpenFile, type OpenFileMeta } from '@shared/openFile'
 import type { ChatHostInfo, ChatHostMode, HostStatus, TakeoverOptions } from '@shared/sync'
 import {
   REMOTE_FS_LIMITS,
@@ -45,11 +45,15 @@ import { layerVoiceCallConfig } from '@shared/voice'
 import { TRANSIENT_STATUS, usesLocalTools, type Plain } from './records'
 import {
   applyDraftDelta,
+  continuesDraft,
   diffDraft,
+  draftAlreadyShown,
   draftMatchesMessage,
+  snapshotDraft,
   toStreamDraft,
   type DraftDelta,
-  type DraftState
+  type DraftState,
+  type ShownMessage
 } from './stream'
 import type { SyncEngine } from './engine'
 import { TURN_COMMANDS, type TurnEndInfo } from './push'
@@ -62,6 +66,33 @@ import {
   RemoteFsError,
   type RemoteFsLimits
 } from './remoteFs'
+import {
+  chatRootReply,
+  dirsReply,
+  HostEnvError,
+  hostEnvReply,
+  modelsListReply,
+  type HostDirsLimits
+} from './hostEnv'
+import {
+  HOST_ENV_KINDS,
+  HOST_ENV_LIMITS,
+  inferHostEnv,
+  isMobilePlatform,
+  listableHere,
+  parseChatRoot,
+  parseHostDirs,
+  parseHostEnv,
+  parseModelsList,
+  type HostDirsResult,
+  type HostEnv,
+  type HostEnvFailure,
+  type HostEnvResult,
+  type HostModelsResult,
+  type HostRootResult
+} from '@shared/hostEnv'
+import { isChatProvider, providerKind, type ProviderKind } from '@shared/providerKinds'
+import { sanitizeDictationMeta, type VoiceMessageMeta } from '@shared/voiceCallMarks'
 
 /** O que o host precisa do runner (o app liga em sync/index.ts; os testes usam um stub). */
 export interface RunnerAdapter {
@@ -70,6 +101,7 @@ export interface RunnerAdapter {
   /**
    * `meta` = origem entre chats (§8.6, ≥ 1.6.0): grava como mensagem entre chats. `extra.openFile`
    * = arquivo selecionado (1.13.0, §4.3.8) — já validado; o runner normaliza pela raiz do chat.
+   * `extra.voice` = marca do texto ditado no controle remoto (1.28.0) — já validada.
    */
   send(
     sessionId: string,
@@ -77,7 +109,7 @@ export interface RunnerAdapter {
     attachments: AttachmentInfo[],
     skills: string[],
     meta?: InterChatSendMeta | null,
-    extra?: { openFile?: OpenFileMeta }
+    extra?: { openFile?: OpenFileMeta; voice?: VoiceMessageMeta }
   ): Promise<{ queued: boolean }>
   forceSend(queuedId: string): void
   removeQueued(queuedId: string): void
@@ -166,6 +198,19 @@ interface Mirror {
    */
   ended: Map<string, StreamDraft[]>
   endedTimers: Map<string, ReturnType<typeof setTimeout>>
+  /**
+   * `streamId` das respostas ao vivo cuja mensagem gravada chegou ANTES do fim do stream: a mensagem
+   * já está na tela, então o resto dessa resposta (deltas, `snapshot`, `draft.end`) não aparece.
+   */
+  hidden: Set<string>
+  /**
+   * Mensagens assistant gravadas que chegaram (as últimas por sessão): um draft delas que apareça
+   * depois (`draft.end` atrasado, `snapshot` velho) já está na tela — ver `draftAlreadyShown`.
+   */
+  shown: Map<string, ShownMessage[]>
+  /** Relógio do espelho (ordem de chegada) e quando o draft ao vivo de cada sessão começou. */
+  tick: number
+  since: Map<string, number>
   tools: Map<string, Map<string, ToolRun>>
   compaction: Map<string, { state: 'scheduled' | 'running'; text?: string }>
   queues: Map<string, QueuedMessage[]>
@@ -220,6 +265,8 @@ const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(
 const MAX_STREAM_ENV = 200 * 1024
 /** Teto para um draft encerrado esperar a mensagem persistida (o push leva ~1 s; rede lenta, mais). */
 export const ENDED_DRAFT_HOLD_MS = 8_000
+/** Quantas mensagens gravadas o espelho lembra por sessão (Mirror.shown). */
+const SHOWN_PER_SESSION = 4
 
 /** Tipos de comando que mudam conteúdo (precisam da janela do host). */
 const CONTENT_CMDS = new Set([
@@ -247,6 +294,13 @@ const CONTENT_CMDS = new Set([
 export const FS_CMDS = new Set(['fs.list', 'fs.read'])
 
 /**
+ * Ambiente do host (§8.6, desde 1.28.0): `host.env`, `models.list`, `fs.dirs`, `chat.root` — nenhum
+ * de conteúdo: sem janela, sem dedupe (repetir é inofensivo; `chat.root` é idempotente), aceitos com
+ * o agente rodando, nos chats online e nos só ao vivo.
+ */
+export const HOST_ENV_CMDS: ReadonlySet<string> = new Set<string>(HOST_ENV_KINDS)
+
+/**
  * Janela de cada ação de conteúdo (§8.6) — no host (comando remoto) e no portão local (gateChat,
  * quando quem chama não diz): edições no lugar e trocar de versão = 'edit'; o resto roda turno.
  */
@@ -260,6 +314,20 @@ export const cmdPurpose = (kind: string): 'run' | 'edit' =>
  */
 export const remoteKind = (kind: string): string =>
   kind === 'regenerate' ? 'branch.regenerate' : kind
+
+/**
+ * `meta` de um `send` do composer que vai ao host (§8.6): o arquivo selecionado (1.13.0) e a marca do
+ * texto ditado (1.28.0). Nada disso → null (o `send` sai sem `meta`).
+ */
+export function remoteSendMeta(
+  meta: { openFile?: unknown; voice?: unknown } | null | undefined
+): { openFile?: OpenFileMeta; voice?: VoiceMessageMeta } | null {
+  const openFile = meta?.openFile ? parseOpenFile(meta.openFile) : null
+  const voice = sanitizeDictationMeta(meta?.voice)
+  return openFile || voice
+    ? { ...(openFile ? { openFile } : {}), ...(voice ? { voice } : {}) }
+    : null
+}
 
 /** Resposta do host 0.7 a um `message.edit` de controle remoto antigo numa mensagem do usuário. */
 export const EDIT_NEEDS_UPDATE =
@@ -294,6 +362,15 @@ export class HostController {
   >()
   /** Tetos de fs.list/fs.read no host (os testes encolhem). */
   fsLimits: RemoteFsLimits = { ...REMOTE_FS_LIMITS }
+  /** Tetos do fs.dirs e do models.list no host (os testes encolhem). */
+  envLimits: HostDirsLimits & { modelsMaxJsonBytes: number } = {
+    dirsMaxEntries: HOST_ENV_LIMITS.dirsMaxEntries,
+    dirsMaxJsonBytes: HOST_ENV_LIMITS.dirsMaxJsonBytes,
+    modelsMaxJsonBytes: HOST_ENV_LIMITS.modelsMaxJsonBytes
+  }
+  /** Controle remoto: comandos do ambiente do host em voo (no máximo 3, como as leituras). */
+  private envActive = 0
+  private envWaiters: (() => void)[] = []
 
   private engine: SyncEngine
 
@@ -459,7 +536,15 @@ export class HostController {
     return {
       chatId,
       mode: this.mode(chatId),
-      host: e ? { deviceId: e.host.deviceId, name: e.host.name, status, self: false } : null,
+      host: e
+        ? {
+            deviceId: e.host.deviceId,
+            name: e.host.name,
+            status,
+            self: false,
+            ...(e.host.platform ? { platform: e.host.platform } : {})
+          }
+        : null,
       running: e ? e.running : false,
       pinned: false,
       epoch: e?.epoch ?? 0,
@@ -498,6 +583,15 @@ export class HostController {
       } as unknown as Plain
     } catch {
       return {}
+    }
+  }
+
+  /** `config_json` → o da config EFETIVA (herança ao vivo da persona); ilegível → o mesmo texto. */
+  private effectiveConfigJson(configJson: string): string {
+    try {
+      return JSON.stringify(effectiveFromJson(this.engine.conn, configJson))
+    } catch {
+      return configJson
     }
   }
 
@@ -547,7 +641,11 @@ export class HostController {
             deviceId: st.host.device_id,
             name: st.host.name,
             status: st.host.device_id === this.me && this.connected ? 'online' : st.host.status,
-            self: st.host.device_id === this.me
+            self: st.host.device_id === this.me,
+            // 1.28.0: o tipo do aparelho do host (celular → ambiente deduzido, §8.6)
+            ...(typeof st.host.platform === 'string' && st.host.platform
+              ? { platform: st.host.platform }
+              : {})
           }
         : null,
       running: !!st?.window || (this.runner?.busyChats().has(chatId) ?? false),
@@ -1063,7 +1161,7 @@ export class HostController {
             attachments: it.attachments ?? [],
             skills: skillNames(it),
             createdAt: it.createdAt,
-            ...(it.meta?.openFile ? { meta: { openFile: it.meta.openFile } } : {})
+            ...(remoteSendMeta(it.meta) ? { meta: remoteSendMeta(it.meta) } : {})
           })
         })
       }
@@ -1422,6 +1520,181 @@ export class HostController {
     return this.fsFail(chatId, 'error', errMsg(e))
   }
 
+  // ---------------- ambiente do host (controle remoto → host, §8.6, desde 1.28.0) ----------------
+
+  /** Plataforma do host do chat (`ChatState.host` / `LiveChat.host`); '' = desconhecida. */
+  hostPlatform(chatId: string): string {
+    const p = this.isViewerChat(chatId)
+      ? this.engine.liveViewer.entry(chatId)?.host.platform
+      : this.states.get(chatId)?.host?.platform
+    return typeof p === 'string' ? p : ''
+  }
+
+  /** Provedores de chat cadastrados (para deduzir o ambiente pela plataforma do host). */
+  private chatProviders(): { id: string; kind: ProviderKind }[] {
+    let rows: { id: string; base_url: string; kind?: string }[]
+    try {
+      rows = this.engine.conn
+        .prepare('SELECT id, base_url, kind FROM providers ORDER BY created_at')
+        .all() as typeof rows
+    } catch {
+      try {
+        rows = this.engine.conn
+          .prepare('SELECT id, base_url FROM providers ORDER BY created_at')
+          .all() as typeof rows
+      } catch {
+        return []
+      }
+    }
+    return rows
+      .filter((r) => isChatProvider({ baseUrl: r.base_url, kind: r.kind }))
+      .map((r) => ({ id: r.id, kind: providerKind({ baseUrl: r.base_url, kind: r.kind }) }))
+  }
+
+  /** No máximo 3 comandos do ambiente em voo (como as leituras de arquivos, §8.6). */
+  private async envSlot<T>(fn: () => Promise<T>): Promise<T> {
+    while (this.envActive >= REMOTE_FS_LIMITS.concurrency)
+      await new Promise<void>((r) => this.envWaiters.push(r))
+    this.envActive++
+    try {
+      return await fn()
+    } finally {
+      this.envActive--
+      this.envWaiters.shift()?.()
+    }
+  }
+
+  /**
+   * Um comando do ambiente ao host do chat. Recusas e falhas no formato das de arquivos; host <
+   * 1.28.0 (`comando desconhecido`) e servidor < 1.28.0 (`invalid_request`) → `unsupported`.
+   */
+  private async envCommand(
+    chatId: string,
+    kind: string,
+    payload: Record<string, unknown>
+  ): Promise<{ ok: true; r: Record<string, unknown> } | HostEnvFailure> {
+    const pre = this.fsPrecheck(chatId)
+    if (pre) return pre
+    const name = this.hostName(chatId)
+    try {
+      const r = await this.envSlot(() =>
+        this.commandResult(
+          chatId,
+          kind,
+          { ...payload, chatId },
+          HOST_ENV_LIMITS.timeoutMs,
+          `O host (${name}) não respondeu a tempo.`
+        )
+      )
+      if (r.status === 'accepted') return { ok: true, r }
+      const error = typeof r.error === 'string' ? r.error : ''
+      if (/^comando desconhecido/.test(error))
+        return this.fsFail(
+          chatId,
+          'unsupported',
+          `${name} usa uma versão antiga do ClearChat — atualize o app nele.`
+        )
+      if (error === 'not_host')
+        return this.fsFail(chatId, 'host-offline', `${name} não é mais o host deste chat.`)
+      if (r.code === 'denied') return this.fsFail(chatId, 'denied', error || 'Acesso negado.')
+      if (r.code === 'missing') return this.fsFail(chatId, 'missing', error || 'Não encontrado.')
+      return this.fsFail(chatId, 'error', error || `O host (${name}) recusou o pedido.`)
+    } catch (e) {
+      if (e instanceof WsRequestError && e.code === 'invalid_request')
+        return this.fsFail(
+          chatId,
+          'unsupported',
+          'O servidor do sync ainda não conhece este pedido — atualize o servidor.'
+        )
+      return this.fsFailure(chatId, e)
+    }
+  }
+
+  private envInvalid(chatId: string): HostEnvFailure {
+    return this.fsFail(chatId, 'error', 'Resposta inválida do host.')
+  }
+
+  /**
+   * `host.env`: o ambiente do host do chat. Host celular (não responde a comandos remotos) ou host /
+   * servidor < 1.28.0 → deduzido pela plataforma (`source: 'inferred'`). Nunca lança.
+   */
+  async hostEnv(chatId: string): Promise<HostEnvResult> {
+    const platform = this.hostPlatform(chatId)
+    if (isMobilePlatform(platform))
+      return { ok: true, ...inferHostEnv(platform, this.chatProviders()) }
+    const r = await this.envCommand(chatId, 'host.env', {})
+    if (!r.ok)
+      return r.reason === 'unsupported'
+        ? { ok: true, ...inferHostEnv(platform, this.chatProviders()) }
+        : r
+    const env: HostEnv | null = parseHostEnv(r.r)
+    return env ? { ok: true, ...env } : this.envInvalid(chatId)
+  }
+
+  /**
+   * `models.list`: a lista de um provedor como o host a vê. Host celular / antigo: provedor de API →
+   * a lista buscada aqui (igual em qualquer aparelho); motor ou ChatGPT → `unsupported`. Nunca lança.
+   */
+  async hostModels(chatId: string, providerId: string, refresh = false): Promise<HostModelsResult> {
+    const platform = this.hostPlatform(chatId)
+    const here = async (why: HostEnvFailure): Promise<HostModelsResult> => {
+      const prov = this.chatProviders().find((p) => p.id === providerId)
+      const fetch = this.engine.deps.localModels
+      if (!prov || !fetch || !listableHere(prov.kind)) return why
+      try {
+        const models = await fetch(providerId, refresh)
+        return { ok: true, providerId, fetchedAt: Date.now(), truncated: false, models }
+      } catch (e) {
+        return this.fsFail(chatId, 'error', errMsg(e))
+      }
+    }
+    if (isMobilePlatform(platform))
+      return here(
+        this.fsFail(
+          chatId,
+          'unsupported',
+          `Roda só no computador (o host deste chat, ${this.hostName(chatId)}, é um celular).`
+        )
+      )
+    const r = await this.envCommand(chatId, 'models.list', {
+      providerId,
+      ...(refresh ? { refresh: true } : {})
+    })
+    if (!r.ok) return r.reason === 'unsupported' ? here(r) : r
+    const list = parseModelsList(r.r)
+    return list && list.providerId === providerId ? { ok: true, ...list } : this.envInvalid(chatId)
+  }
+
+  /** `fs.dirs`: pastas do host para escolher a raiz (fora do confinamento). Nunca lança. */
+  async hostDirs(chatId: string, path: string): Promise<HostDirsResult> {
+    if (isMobilePlatform(this.hostPlatform(chatId)))
+      return this.fsFail(
+        chatId,
+        'unsupported',
+        `O host deste chat (${this.hostName(chatId)}) é um celular — sem pasta raiz.`
+      )
+    const r = await this.envCommand(chatId, 'fs.dirs', { path: String(path ?? '') })
+    if (!r.ok) return r
+    const d = parseHostDirs(r.r)
+    return d ? { ok: true, ...d } : this.envInvalid(chatId)
+  }
+
+  /** `chat.root`: troca a raiz do chat no host (como "Alterar…" na tela dele). Nunca lança. */
+  async hostSetRoot(chatId: string, path: string): Promise<HostRootResult> {
+    if (isMobilePlatform(this.hostPlatform(chatId)))
+      return this.fsFail(
+        chatId,
+        'unsupported',
+        `O host deste chat (${this.hostName(chatId)}) é um celular — sem pasta raiz.`
+      )
+    if (typeof path !== 'string' || !path.trim())
+      return this.fsFail(chatId, 'error', 'Escolha uma pasta.')
+    const r = await this.envCommand(chatId, 'chat.root', { path })
+    if (!r.ok) return r
+    const c = parseChatRoot(r.r)
+    return c ? { ok: true, ...c } : this.envInvalid(chatId)
+  }
+
   private onRemoteResult(f: Record<string, unknown>): void {
     const cmd = String(f.cmd_id)
     const p = this.pendingCmds.get(cmd)
@@ -1481,9 +1754,11 @@ export class HostController {
     const conn = this.engine.conn
     const isFs = FS_CMDS.has(kind)
     const isLiveRead = LIVE_READ_COMMANDS.has(kind)
+    const isEnv = HOST_ENV_CMDS.has(kind)
     // fs.* / history.* / attach.* são leituras/transferências: sem dedupe (repetir é inofensivo;
-    // a idempotência do attach.put vem do offset)
-    if (!isFs && !isLiveRead) {
+    // a idempotência do attach.put vem do offset); o ambiente do host (1.28.0) também — `chat.root`
+    // é idempotente
+    if (!isFs && !isLiveRead && !isEnv) {
       const seen = conn
         .prepare('SELECT result FROM sync_commands_seen WHERE cmd_id = ?')
         .get(cmdId) as { result: string | null } | undefined
@@ -1534,6 +1809,18 @@ export class HostController {
       }
       return
     }
+    if (isEnv && this.engine.deps.hostEnv) {
+      try {
+        await reply({ status: 'accepted', ...(await this.executeHostEnv(chatId, kind, payload)) })
+      } catch (e) {
+        await reply({
+          status: 'rejected',
+          error: errMsg(e),
+          ...(e instanceof HostEnvError ? { code: e.code } : {})
+        })
+      }
+      return
+    }
     // turno vindo de outro dispositivo: o aviso push de resposta/pendência vai para ele se for um
     // celular (§22.5) — anotado antes de executar (o turno começa dentro do execute)
     const from = typeof f.from_device_id === 'string' ? f.from_device_id : null
@@ -1564,9 +1851,62 @@ export class HostController {
       .prepare('SELECT config_json FROM chats WHERE id = ?')
       .get(chatId) as { config_json: string } | undefined
     if (!row) throw new RemoteFsError('missing', 'Chat não encontrado neste dispositivo.')
-    const root = chatRootFrom(row.config_json)
+    // a raiz e o confinamento EFETIVOS (a config que o runner usa — herança da persona, §4.3.6)
+    const root = chatRootFrom(this.effectiveConfigJson(row.config_json))
     if (kind === 'fs.list') return hostListDir(root, p.path, this.fsLimits)
     return hostReadFile(root, p.path, p.offset, p.length, this.fsLimits)
+  }
+
+  /**
+   * Ambiente do host (1.28.0, §8.6 "Ambiente do host"): sem janela nem runner. `chat.root` grava a
+   * raiz como "Alterar…" na tela deste dispositivo e publica a nova (`hostCwd` / anúncio ao vivo).
+   */
+  private async executeHostEnv(
+    chatId: string,
+    kind: string,
+    p: Record<string, unknown>
+  ): Promise<Record<string, unknown>> {
+    const src = this.engine.deps.hostEnv
+    if (!src) throw new Error(`comando desconhecido: ${kind}`)
+    switch (kind) {
+      case 'host.env':
+        return { ...(await hostEnvReply(src, chatId, p)) }
+      case 'models.list':
+        return { ...(await modelsListReply(src, chatId, p, this.envLimits.modelsMaxJsonBytes)) }
+      case 'fs.dirs':
+        return { ...(await dirsReply(src, chatId, p, this.envLimits)) }
+      case 'chat.root': {
+        const r = await chatRootReply(src, chatId, p)
+        this.publishRoot(chatId, r.cwd)
+        return { ...r }
+      }
+    }
+    throw new Error(`comando desconhecido: ${kind}`)
+  }
+
+  /**
+   * Raiz nova gravada NESTE dispositivo (chat.root de um controle remoto, ou "Alterar…" daqui): se
+   * ele executa o chat, os outros passam a vê-la — chat só ao vivo: anúncio novo com `hostCwd`
+   * (§23.4); online com este dispositivo como host: `hostCwd` no registro `chat` (§4.3.6) e push.
+   */
+  publishRoot(chatId: string, cwd: string): void {
+    if (!cwd) return
+    try {
+      if (this.engine.live.isLive(chatId)) {
+        this.engine.live.schedule(chatId, true)
+        return
+      }
+      const st = this.states.get(chatId)
+      if (st?.host?.device_id !== this.me) return
+      const hc = JSON.stringify({ deviceId: this.me, path: cwd })
+      if (this.engine.chatRow(chatId).host_cwd === hc) return
+      this.engine.setChatRow(chatId, { host_cwd: hc })
+      this.engine.markDirty('chat', chatId, chatId)
+      this.engine.schedulePush()
+      this.emitInfo(chatId)
+    } catch (e) {
+      this.engine.log('raiz nova', errMsg(e))
+    }
   }
 
   private sessionInChat(sessionId: unknown, chatId: string): string {
@@ -1665,13 +2005,19 @@ export class HostController {
         // arquivo selecionado (1.13.0): `meta.openFile` em qualquer `meta` (sem `kind` no envio do
         // composer); inválido → a mensagem segue sem ele (nunca recusada por isso)
         const openFile = sendMetaOpenFile(p.meta)
+        // texto ditado no controle remoto (1.28.0): `meta.voice` (só ditado; inválida → ignorada)
+        const voice =
+          p.meta && typeof p.meta === 'object'
+            ? sanitizeDictationMeta((p.meta as Record<string, unknown>).voice)
+            : null
+        const extra = { ...(openFile ? { openFile } : {}), ...(voice ? { voice } : {}) }
         const r = await runner.send(
           sid,
           String(p.text ?? ''),
           atts,
           skills,
           parseInterChatSendMeta(p.meta),
-          openFile ? { openFile } : undefined
+          Object.keys(extra).length ? extra : undefined
         )
         if (kind === 'force' && r.queued) {
           const q = runner.getQueue(sid)
@@ -1984,9 +2330,21 @@ export class HostController {
     if (!this.isHostHere(chatId) || !this.runner) return
     const runner = this.runner
     const pub = this.publisher(chatId)
-    this.flushDrafts(chatId)
     pub.sinceSnapshot = 0
     pub.lastSnapshot = Date.now()
+    let skills = this.skillsCache.get(chatId)
+    if (!skills || Date.now() - skills.at > 30_000) {
+      try {
+        skills = { at: Date.now(), list: await runner.skillsFor(chatId) }
+        this.skillsCache.set(chatId, skills)
+      } catch {
+        skills = { at: Date.now(), list: [] }
+      }
+    }
+    // o estado ao vivo é lido DEPOIS da espera pelas skills: montado antes, o snapshot saía depois
+    // de um `draft.end` publicado no meio e trazia de volta o draft já encerrado (a resposta
+    // aparecia duplicada no controle remoto)
+    this.flushDrafts(chatId)
     const sessions: Record<string, unknown> = {}
     const queues: Record<string, QueuedMessage[]> = {}
     for (const s of this.engine.sessionsOf(chatId)) {
@@ -1996,21 +2354,13 @@ export class HostController {
       const d = pub.drafts.get(s.id)
       sessions[s.id] = {
         status: s.status,
+        // com `thinking` (1.28.0), sem as marcas do relógio deste computador
         draft: d ? toStreamDraft(d) : null,
         tools,
         compaction: pub.compaction.get(s.id) ?? null
       }
       const q = runner.getQueue(s.id)
       if (q.length) queues[s.id] = q
-    }
-    let skills = this.skillsCache.get(chatId)
-    if (!skills || Date.now() - skills.at > 30_000) {
-      try {
-        skills = { at: Date.now(), list: await runner.skillsFor(chatId) }
-        this.skillsCache.set(chatId, skills)
-      } catch {
-        skills = { at: Date.now(), list: [] }
-      }
     }
     this.publish(chatId, {
       kind: 'snapshot',
@@ -2062,6 +2412,10 @@ export class HostController {
         drafts: new Map(),
         ended: new Map(),
         endedTimers: new Map(),
+        hidden: new Set(),
+        shown: new Map(),
+        tick: 0,
+        since: new Map(),
         tools: new Map(),
         compaction: new Map(),
         queues: new Map(),
@@ -2144,12 +2498,20 @@ export class HostController {
         return
       case 'draft.delta': {
         const d = p as unknown as DraftDelta
-        const next = applyDraftDelta(m.drafts.get(d.sessionId) ?? null, d)
+        const cur = m.drafts.get(d.sessionId) ?? null
+        const next = applyDraftDelta(cur, d)
         if (next === 'resync') {
           this.resync(chatId)
           return
         }
+        if (cur?.streamId !== next.streamId) {
+          // resposta nova
+          if (cur) m.hidden.delete(cur.streamId)
+          m.since.set(d.sessionId, ++m.tick)
+        }
         m.drafts.set(d.sessionId, next)
+        // a mensagem gravada desta resposta já chegou: é ela que a tela mostra
+        if (m.hidden.has(next.streamId)) return
         // um draft encerrado ainda na tela: a resposta nova aparece quando a mensagem dele chegar
         if (!m.ended.get(d.sessionId)?.length)
           this.emitM({ type: 'draft', sessionId: d.sessionId, draft: toStreamDraft(next) })
@@ -2259,7 +2621,7 @@ export class HostController {
       string,
       {
         status: string
-        draft: StreamDraft | null
+        draft: unknown
         tools: Record<string, ToolRun>
         compaction: { state: 'scheduled' | 'running'; text?: string } | null
       }
@@ -2272,12 +2634,25 @@ export class HostController {
         const local = this.sessionWithStatus(sid, s.status)
         if (local) this.emitM({ type: 'session-updated', session: local })
       }
-      // draft
-      if (s.draft) {
+      // draft (só os campos do protocolo — com `thinking`, sem marcas do relógio do host)
+      const sd = snapshotDraft(s.draft)
+      if (sd) {
         const cur = m.drafts.get(sid)
-        const st: DraftState = { streamId: cur?.streamId ?? '', ...s.draft }
+        // a mesma resposta continua (os próximos deltas dela valem); senão, outra resposta
+        const same = !!cur && continuesDraft(cur, sd)
+        const st: DraftState = { ...sd, streamId: same ? cur!.streamId : '' }
+        if (!same) {
+          if (cur) m.hidden.delete(cur.streamId)
+          m.since.set(sid, ++m.tick)
+          // snapshot atrasado com o draft de uma mensagem que já está na tela: não volta
+          if (draftAlreadyShown(sd, m.shown.get(sid) ?? [])) {
+            st.streamId = `snapshot:${m.tick}`
+            m.hidden.add(st.streamId)
+          }
+        }
         m.drafts.set(sid, st)
-        if (!m.ended.get(sid)?.length) this.emitM({ type: 'draft', sessionId: sid, draft: s.draft })
+        if (!m.hidden.has(st.streamId) && !m.ended.get(sid)?.length)
+          this.emitM({ type: 'draft', sessionId: sid, draft: toStreamDraft(st) })
       } else if (m.drafts.has(sid)) {
         // o `draft.end` se perdeu: como se tivesse chegado
         this.endLiveDraft(m, sid)
@@ -2372,6 +2747,9 @@ export class HostController {
       this.emitM({ type: 'draft', sessionId: sid, draft: null })
     m.drafts.clear()
     m.ended.clear()
+    m.hidden.clear()
+    m.shown.clear()
+    m.since.clear()
     for (const [sid, runs] of m.tools)
       for (const id of runs.keys())
         this.emitM({ type: 'tool-running', sessionId: sid, toolCallId: id, running: false })
@@ -2411,32 +2789,73 @@ export class HostController {
   }
 
   /**
-   * Mensagem assistant persistida chegou: some o draft daquela sessão (§11) — o encerrado que ela
-   * substitui (e os mais velhos que ele); o ao vivo só se for a resposta dela (`draft.end` perdido).
-   * Uma mensagem de uma resposta anterior não apaga o draft da resposta nova.
+   * Mensagem assistant persistida chegando à tela — nova ou atualizada, pelos registros (chat
+   * online) ou pelo `rec`/history.* (chat só ao vivo). `show` emite o evento da mensagem: ele vai
+   * DEPOIS do `draft: null` da sessão (a tela segura o rascunho até a mensagem e troca os dois no
+   * mesmo render — mandar a mensagem antes deixava os dois na tela e o rascunho ainda ficava
+   * DRAFT_HOLD_MS do renderer depois dela) e ANTES do draft que fica no lugar (a resposta seguinte).
+   *
+   * Some o draft daquela sessão (§11): o encerrado que ela substitui (e os mais velhos que ele); o
+   * ao vivo só se for a resposta dela (a mensagem chegou antes do fim do stream: o resto dessa
+   * resposta fica escondido). Uma mensagem de uma resposta anterior não apaga o draft da resposta
+   * nova. `fresh` = mensagem nova (a sintética, sem texto para comparar, troca o último draft).
    */
-  onPersistedAssistant(msg: StoredMessage): void {
+  onPersistedAssistant(msg: StoredMessage, show: () => void = () => {}, fresh = true): void {
     const sid = msg.sessionId
-    const synthetic = !!msg.meta.synthetic
+    const synthetic = fresh && !!msg.meta.synthetic
+    const changed: Mirror[] = []
     for (const m of this.mirrors.values()) {
+      const before = this.shownRef(m, sid)
+      let claimed = false
       const list = m.ended.get(sid)
       if (list?.length) {
         const i = synthetic
           ? list.length - 1
           : list.findIndex((d) => draftMatchesMessage(d, msg.message))
-        if (i < 0) continue
-        list.splice(0, i + 1)
-        if (list.length) this.armEnded(m, sid)
-        else this.dropEnded(m, sid)
-        this.emitShown(m, sid)
-        continue
+        if (i >= 0) {
+          claimed = true
+          list.splice(0, i + 1)
+          if (list.length) this.armEnded(m, sid)
+          else this.dropEnded(m, sid)
+        }
       }
       const live = m.drafts.get(sid)
-      if (live && (synthetic || draftMatchesMessage(toStreamDraft(live), msg.message))) {
-        m.drafts.delete(sid)
-        this.emitM({ type: 'draft', sessionId: sid, draft: null })
+      if (live && !m.hidden.has(live.streamId)) {
+        const d = toStreamDraft(live)
+        const mine = claimed
+          ? // já trocou um encerrado: o ao vivo só se for uma cópia dele (snapshot atrasado) — pelo
+            // id das tool calls; a resposta seguinte pode repetir o texto
+            draftAlreadyShown(d, [{ message: msg.message, at: m.tick, claimed: true }])
+          : synthetic ||
+            (!!(d.content.trim() || d.toolCalls.length) && draftMatchesMessage(d, msg.message))
+        if (mine) {
+          claimed = true
+          m.hidden.add(live.streamId)
+        }
       }
+      // (só as sessões deste chat: os registros de outros chats também passam por aqui)
+      const ofChat = m.sessions.has(sid) || m.drafts.has(sid) || claimed
+      if (fresh && ofChat && msg.message.role === 'assistant') {
+        const shown = m.shown.get(sid) ?? []
+        shown.push({ message: msg.message, at: ++m.tick, ...(claimed ? { claimed } : {}) })
+        m.shown.set(sid, shown.slice(-SHOWN_PER_SESSION))
+      }
+      if (this.shownRef(m, sid) !== before) changed.push(m)
     }
+    if (changed.length) this.emitM({ type: 'draft', sessionId: sid, draft: null })
+    show()
+    for (const m of changed) {
+      const next = this.shownDraft(m, sid)
+      if (next) this.emitM({ type: 'draft', sessionId: sid, draft: next })
+    }
+  }
+
+  /** O objeto do draft que a tela mostra (para saber se mudou): o encerrado ou o ao vivo visível. */
+  private shownRef(m: Mirror, sid: string): StreamDraft | null {
+    const ended = m.ended.get(sid)
+    if (ended?.length) return ended[0]
+    const live = m.drafts.get(sid)
+    return live && !m.hidden.has(live.streamId) ? live : null
   }
 
   /** O que a tela mostra como draft da sessão: o 1º encerrado ainda sem mensagem, senão o ao vivo. */
@@ -2444,20 +2863,37 @@ export class HostController {
     const ended = m.ended.get(sid)
     if (ended?.length) return ended[0]
     const live = m.drafts.get(sid)
-    return live ? toStreamDraft(live) : null
+    return live && !m.hidden.has(live.streamId) ? toStreamDraft(live) : null
   }
 
-  private emitShown(m: Mirror, sid: string): void {
-    this.emitM({ type: 'draft', sessionId: sid, draft: this.shownDraft(m, sid) })
+  /** `persisted`: o draft que sai é de uma mensagem que já está na tela (a tela não o segura). */
+  private emitShown(m: Mirror, sid: string, persisted = false): void {
+    const draft = this.shownDraft(m, sid)
+    this.emitM({
+      type: 'draft',
+      sessionId: sid,
+      draft,
+      ...(persisted && !draft ? { persisted: true } : {})
+    })
   }
 
   /**
    * Fim da resposta ao vivo (`draft.end`): com texto/tool calls, o draft continua na tela até a
    * mensagem persistida chegar (ou o teto `ENDED_DRAFT_HOLD_MS`, o fim do turno, a falha de rede).
+   * Se a mensagem dela já está na tela (chegou antes do fim), não fica rascunho para trás.
    */
   private endLiveDraft(m: Mirror, sid: string): void {
     const had = m.drafts.get(sid)
+    const since = m.since.get(sid)
     m.drafts.delete(sid)
+    m.since.delete(sid)
+    // a mensagem desta resposta chegou antes do fim do stream: a tela já não mostra este draft
+    if (had && m.hidden.delete(had.streamId)) return
+    if (had && draftAlreadyShown(had, m.shown.get(sid) ?? [], since)) {
+      // a mensagem chegou sem trocar o draft (que só apareceu depois dela): sai na hora
+      if (!m.ended.get(sid)?.length) this.emitShown(m, sid, true)
+      return
+    }
     if (had && (had.content.trim() || had.toolCalls.length)) {
       const list = m.ended.get(sid) ?? []
       list.push(toStreamDraft(had))

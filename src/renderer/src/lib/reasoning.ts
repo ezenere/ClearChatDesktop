@@ -12,22 +12,38 @@ export interface ReasoningClock {
 }
 
 /**
+ * O rascunho tem raciocínio? O texto dele OU, sem texto (bloco de raciocínio da Messages API aberto
+ * sem texto — `display: "omitted"` dos Claude ≥ 4.7), a marca de início do processo que roda o
+ * stream ou o estado do bloco vindo do stream ao vivo (`thinking`, controle remoto — §11 1.28.0).
+ */
+export function draftHasReasoning(d: StreamDraft): boolean {
+  return !!d.reasoning || d.reasoningStartedAt != null || d.thinking != null
+}
+
+/** A resposta já começou (texto, tool call) ou o bloco de raciocínio fechou: o "Pensando…" acabou. */
+export function draftAnswering(d: StreamDraft): boolean {
+  return (
+    !!d.content || d.toolCalls.length > 0 || d.reasoningEndedAt != null || d.thinking === 'closed'
+  )
+}
+
+/**
  * Próximo relógio a cada evento `draft`. Prefere as marcas do processo que roda o stream (o draft
  * local traz `reasoningStartedAt`/`reasoningEndedAt`); sem elas (controle remoto, ou rascunho de
- * antes de recarregar), usa `now` — a hora em que o raciocínio apareceu aqui. Devolve o MESMO
- * objeto quando nada muda (o store não re-renderiza à toa).
+ * antes de recarregar), usa `now` — a hora em que o raciocínio (ou o `thinking` do stream) apareceu
+ * aqui e a hora em que ele acabou. Devolve o MESMO objeto quando nada muda (o store não
+ * re-renderiza à toa).
  */
 export function nextReasoningClock(
   prev: ReasoningClock | undefined,
   draft: StreamDraft | null,
   now: number
 ): ReasoningClock | undefined {
-  // raciocínio = texto dele OU a marca de início do processo que roda o stream (bloco de raciocínio
-  // da Messages API aberto sem texto — `display: "omitted"` dos Claude ≥ 4.7)
-  if (!draft || !(draft.reasoning || draft.reasoningStartedAt != null)) return undefined
+  if (!draft || !draftHasReasoning(draft)) return undefined
   const start = draft.reasoningStartedAt ?? prev?.start ?? now
-  const answering = !!draft.content || draft.toolCalls.length > 0 || draft.reasoningEndedAt != null
-  const end = answering ? (draft.reasoningEndedAt ?? prev?.end ?? Math.max(now, start)) : undefined
+  const end = draftAnswering(draft)
+    ? (draft.reasoningEndedAt ?? prev?.end ?? Math.max(now, start))
+    : undefined
   if (prev && prev.start === start && prev.end === end) return prev
   return end != null ? { start, end } : { start }
 }

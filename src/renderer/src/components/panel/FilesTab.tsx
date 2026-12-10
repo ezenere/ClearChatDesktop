@@ -18,6 +18,8 @@ import { contributeCtx } from '../../lib/contextMenu'
 import { resourceActions, sourcesFor } from '../../lib/fileSources'
 import { cn, compactPath, formatBytes } from '../../lib/format'
 import { useStore } from '../../store'
+import { useChatEnv } from '../../lib/chatEnv'
+import { hostHome } from '../../lib/hostEnv'
 import { Button, IconButton, Spinner } from '../ui/controls'
 import { Modal } from '../ui/layers'
 import { RootInfo } from '../apiDocs'
@@ -223,6 +225,9 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
     setPrevMode(remoteMode)
     setRemoteRoot(null)
   }
+  // controle remoto (1.28.0): "~" é a home do HOST (a deste computador não vale lá)
+  const { env } = useChatEnv()
+  const shownHome = remoteMode ? hostHome(env) : homeDir
   // Confinado: a navegação nunca sobe acima da raiz.
   const rootAbs = remoteMode ? root : expandHome(root, homeDir)
   const shownDir = confine && !isPathInside(dir, rootAbs) ? root : dir
@@ -297,7 +302,7 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
     }
   }
 
-  const parts = confine ? rootCrumbs(shownDir, rootAbs) : crumbs(shownDir, homeDir)
+  const parts = confine ? rootCrumbs(shownDir, rootAbs) : crumbs(shownDir, shownHome)
 
   /** Renomear: confinamento e "já existe" no main; o painel de arquivo e o chip acompanham. */
   const rename = async (e: DirEntry, path: string, name: string | null): Promise<void> => {
@@ -328,7 +333,7 @@ export function FilesTab({ chat }: { chat: Chat }): React.JSX.Element {
       <div className="flex h-8 shrink-0 items-center gap-2 pr-2 pl-4">
         <FolderRoot aria-hidden className="size-4 shrink-0 text-accent-strong stroke-[1.75]" />
         <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-muted" title={root}>
-          {compactPath(root, homeDir, 34)}
+          {compactPath(root, shownHome, 34)}
         </span>
         <RootInfo side="left" />
         <IconButton label="Recarregar" size="sm" onClick={() => setReload((n) => n + 1)}>

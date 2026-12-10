@@ -3,9 +3,12 @@
 import { Lightbulb, Search, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Chat } from '@shared/types'
+import type { HostEnv } from '@shared/hostEnv'
+import type { SkillsDiscovery } from '@shared/skills'
 import { cn } from '../../lib/format'
 import { activeSkills, filterSkills, shortLocation, skillsConfigOf } from '../../lib/skills'
 import { selectPendingSkills, useStore } from '../../store'
+import { useChatEnv } from '../../lib/chatEnv'
 import { ApiInfo, C, Tip } from '../ui/Tooltip'
 import { Popover } from '../ui/layers'
 import { Chip } from '../ui/Chip'
@@ -21,7 +24,9 @@ export function SkillPickerButton({
   const sc = skillsConfigOf(chat.config)
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
-  if (!sc.enabled) return null
+  // host celular: sem skills (§8.6 "Ambiente do host")
+  const { phone } = useChatEnv()
+  if (!sc.enabled || phone) return null
   return (
     <>
       <Tip label="Carregar uma skill nesta mensagem">
@@ -58,6 +63,23 @@ export function SkillPickerButton({
   )
 }
 
+/** A lista do host no formato da descoberta (só o que a lâmpada mostra). */
+function hostDiscovery(env: HostEnv | null): SkillsDiscovery | null {
+  if (!env) return null
+  return {
+    locations: [],
+    skills: env.skills.map((x) => ({
+      name: x.name,
+      description: x.description,
+      dir: '',
+      file: `host:${x.origin}:${x.name}`,
+      locationId: x.origin,
+      locationLabel: x.origin,
+      warnings: []
+    }))
+  }
+}
+
 function PickerBody({
   chat,
   sessionId,
@@ -67,7 +89,11 @@ function PickerBody({
   sessionId: string
   onClose: () => void
 }): React.JSX.Element {
-  const { disc, loading } = useSkillsDiscovery(chat.config.cwd)
+  // chat que roda em outro dispositivo (1.28.0): as skills que o HOST acha para o chat (o host
+  // resolve os nomes no envio); os locais daqui não valem lá
+  const { remote, env } = useChatEnv()
+  const { disc: localDisc, loading } = useSkillsDiscovery(chat.config.cwd, { enabled: !remote })
+  const disc = useMemo(() => (remote ? hostDiscovery(env) : localDisc), [remote, env, localDisc])
   const chosen = useStore(selectPendingSkills(sessionId))
   const setPending = useStore((s) => s.setPendingSkills)
   const openSkills = useStore((s) => s.openSkills)
@@ -113,8 +139,12 @@ function PickerBody({
         </span>
       </div>
       <div className="max-h-[300px] overflow-y-auto">
-        {loading && !disc ? (
+        {(loading || remote) && !disc ? (
           <p className="px-2.5 py-2 text-[13px] text-subtle">Carregando…</p>
+        ) : !all.length && remote ? (
+          <div className="px-2.5 py-2 text-[13px] text-subtle">
+            Nenhuma skill ativa neste chat em {remote.hostName}.
+          </div>
         ) : !all.length ? (
           <div className="px-2.5 py-2 text-[13px] text-subtle">
             Nenhuma skill ativa neste chat.{' '}

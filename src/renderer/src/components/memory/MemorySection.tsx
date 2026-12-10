@@ -50,6 +50,7 @@ import {
   type CollectionBadge
 } from '../../lib/memory'
 import { useStore } from '../../store'
+import { useRemoteChat } from '../../lib/chatEnv'
 import {
   ExtractionPromptInfo,
   MemoryCollectionsInfo,
@@ -755,6 +756,9 @@ function SnapshotSection({
   const [busy, setBusy] = useState(false)
   const toast = useStore((s) => s.toast)
   const flushConfig = useStore((s) => s.flushConfig)
+  // chat que roda em outro dispositivo: atualizar o índice gravaria a sessão NESTE aparelho — o
+  // índice é o da sessão no host (§8.6 "Ambiente do host")
+  const remote = useRemoteChat(chatId)
   return (
     <CollapsibleSection
       id="memory-snapshot"
@@ -787,30 +791,36 @@ function SnapshotSection({
                 : 'na próxima request'}
           </Chip>
         </span>
-        <Button
-          size="sm"
-          variant="secondary"
-          loading={busy}
-          disabled={!willSend}
-          icon={<RefreshCw className="size-3.5" />}
-          onClick={() => {
-            setBusy(true)
-            void (async () => {
-              try {
-                await flushConfig(chatId)
-                const p = await api.memory.refreshSnapshot(sessionId)
-                onRefreshed(p)
-                toast('Memória atualizada: a próxima request leva o índice novo.', 'success')
-              } catch (err) {
-                toast(`Erro ao atualizar a memória: ${errorMessage(err)}`, 'error')
-              } finally {
-                setBusy(false)
-              }
-            })()
-          }}
-        >
-          Atualizar memória
-        </Button>
+        {remote ? (
+          <span data-testid="memory-snapshot-host" className="shrink-0 text-[12px] text-subtle">
+            O índice é tirado e atualizado em {remote.hostName}.
+          </span>
+        ) : (
+          <Button
+            size="sm"
+            variant="secondary"
+            loading={busy}
+            disabled={!willSend}
+            icon={<RefreshCw className="size-3.5" />}
+            onClick={() => {
+              setBusy(true)
+              void (async () => {
+                try {
+                  await flushConfig(chatId)
+                  const p = await api.memory.refreshSnapshot(sessionId)
+                  onRefreshed(p)
+                  toast('Memória atualizada: a próxima request leva o índice novo.', 'success')
+                } catch (err) {
+                  toast(`Erro ao atualizar a memória: ${errorMessage(err)}`, 'error')
+                } finally {
+                  setBusy(false)
+                }
+              })()
+            }}
+          >
+            Atualizar memória
+          </Button>
+        )}
       </div>
     </CollapsibleSection>
   )

@@ -11,6 +11,8 @@ import type { EngineQuota, Provider } from '@shared/types'
 import { api } from './api'
 import { newerQuota, quotaKey } from './quotaRings'
 import { useStore } from '../store'
+import { useChatEnv } from './chatEnv'
+import { hostQuotaOf } from './hostEnv'
 
 /** Quem tem cota de assinatura no chip: os motores e a assinatura ChatGPT. */
 export type QuotaKind = EngineKind | 'chatgpt'
@@ -59,9 +61,17 @@ export function useEngineQuota(providerId: string | null): EngineQuotaInfo | nul
   const engine = provider ? quotaKindOf(provider) : null
   const pid = engine === 'chatgpt' && providerId ? providerId : undefined
   const key = engine ? quotaKey({ kind: engine, providerId: pid }) : null
-  const quota = useStore((s) => (key ? s.engineQuota[key] : undefined)) as EngineQuota | undefined
+  const localQuota = useStore((s) => (key ? s.engineQuota[key] : undefined)) as
+    EngineQuota | undefined
+  // chat que roda em outro dispositivo (1.28.0): a cota é a do HOST (a que ele já tem em cache)
+  const { remote, env } = useChatEnv()
+  const quota = remote
+    ? engine
+      ? (hostQuotaOf(env, engine, pid) ?? undefined)
+      : undefined
+    : localQuota
   useEffect(() => {
-    if (!engine) return
+    if (!engine || remote) return
     const ask = (): void => {
       void api.engines
         .quota(engine, false, pid)
@@ -72,7 +82,7 @@ export function useEngineQuota(providerId: string | null): EngineQuotaInfo | nul
     // voltar para a janela do app: relê se a leitura tiver mais de 2 min (o main segura o resto)
     window.addEventListener('focus', ask)
     return () => window.removeEventListener('focus', ask)
-  }, [engine, pid])
+  }, [engine, pid, remote])
   if (!engine || !quota || !quota.windows.length) return null
   return { engine, ...(pid ? { providerId: pid } : {}), name: engineName(engine), quota }
 }

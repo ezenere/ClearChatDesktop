@@ -5462,6 +5462,17 @@ export function toolSearchModeFor(input: {
   )
 }
 
+/**
+ * Janela de contexto efetiva da sessão principal do chat (a mesma que a compactação usa) — o
+ * `host.env` de um controle remoto (protocolo 1.28.0, §8.6). null = desconhecida.
+ */
+export async function mainContextWindow(chatId: string): Promise<number | null> {
+  const chat = chatsRepo.get(chatId)
+  const main = chat ? sessionsRepo.get(chat.mainSessionId) : null
+  if (!chat || !main) return null
+  return contextWindowFor(chat, main)
+}
+
 export function runningSessions(): string[] {
   return [...runs.keys()]
 }

@@ -1762,7 +1762,10 @@ test('controle remoto: texto antes da tool call não some (draft encerrado até 
   const i0 = B.events.findIndex(
     (e) => e.type === 'draft' && e.draft?.content === 'Vou ler o arquivo.'
   )
-  const before = B.events.slice(i0, iMsg).filter((e) => e.type === 'draft') as any[]
+  // logo antes da mensagem, o `draft: null` que a tela segura até ela (trocam no mesmo render)
+  const swap = B.events[iMsg - 1] as any
+  assert.ok(swap.type === 'draft' && swap.draft === null, 'draft: null logo antes da mensagem')
+  const before = B.events.slice(i0, iMsg - 1).filter((e) => e.type === 'draft') as any[]
   assert.ok(
     before.every((e) => e.draft?.content === 'Vou ler o arquivo.'),
     `o texto ficou na tela até a mensagem chegar: ${JSON.stringify(before.map((e) => e.draft))}`

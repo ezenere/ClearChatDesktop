@@ -13,6 +13,7 @@ import { resolveToolSearchMode, toolSearchView } from '@shared/toolSearch'
 import { TOOL_NAMES as MOCK_TOOL_NAMES, currentToolDefinition } from '@shared/tools'
 import { createMockVoiceCatalog } from './mockVoiceCatalog'
 import { createMockGpu } from './mockGpu'
+import { createMockHostEnv } from './mockHostEnv'
 import { providerKind } from '@shared/providerKinds'
 import { newProviderError } from '@shared/providerRules'
 import {
@@ -319,7 +320,8 @@ export function createMockApi(scenario: string): ClearApi {
               ]
             : []),
           // tela de provedores (?scenario=providers): um Claude Code e um ChatGPT já cadastrados
-          ...(scenario === 'providers' || scenario === 'providers-dup'
+          // (?scenario=remote-host: os mesmos — o Claude Code não está instalado no host)
+          ...(scenario === 'providers' || scenario === 'providers-dup' || scenario === 'remote-host'
             ? [
                 {
                   id: 'p-cc',
@@ -2645,6 +2647,9 @@ export function createMockApi(scenario: string): ClearApi {
     }, 900)
   }
 
+  // ---- ambiente do host (protocolo 1.28.0) — ?scenario=remote-host ----
+  const mockHost = createMockHostEnv({ delay, emit, enabled: scenario === 'remote-host', models })
+
   const mockApi: ClearApi = {
     sync: {
       status: () => delay(syncStatus()),
@@ -2667,7 +2672,8 @@ export function createMockApi(scenario: string): ClearApi {
       setPushNotify: noSync,
       openSignup: () => delay(undefined),
       openSetup: () => delay(undefined),
-      chatStates: () => delay([]),
+      // ?scenario=remote-host: o chat c1 roda no "PC do escritório" (macOS) — controle remoto
+      chatStates: () => delay(scenario === 'remote-host' ? [mockHost.info()] : []),
       takeover: noSync,
       cancelHandover: noSync,
       setPinned: noSync,
@@ -2686,6 +2692,11 @@ export function createMockApi(scenario: string): ClearApi {
       remoteListDir: (chatId, path) => remoteFs.remoteListDir(chatId, path),
       remoteReadFile: (chatId, path, offset, length) =>
         remoteFs.remoteReadFile(chatId, path, offset, length),
+      // ambiente do host (1.28.0) — ?scenario=remote-host
+      hostEnv: (chatId) => mockHost.env(chatId),
+      hostModels: (chatId, providerId) => mockHost.models(chatId, providerId),
+      hostDirs: (chatId, path) => mockHost.dirs(chatId, path),
+      hostSetRoot: (chatId, path) => mockHost.setRoot(chatId, path),
       liveChats: () => Promise.resolve([]),
       liveOpen: noSync,
       liveAttach: noSync,

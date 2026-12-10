@@ -9,6 +9,11 @@ export interface PickerProvider {
   name: string
   /** Grupo fechado (ex.: "Local (CPU)" em Áudio): sem a linha "Usar “id” em …" do ID livre. */
   noFreeId?: boolean
+  /**
+   * Provedor que o HOST do chat não consegue usar (chat remoto, §8.6 "Ambiente do host"): o motivo.
+   * O grupo fica só com o cabeçalho e a linha do motivo — sem modelos nem ID livre.
+   */
+  unavailable?: string
 }
 
 export interface PickerModels {
@@ -32,6 +37,8 @@ export type PickerRow =
       collapsed: boolean
       status: GroupStatus
       error?: string
+      /** Provedor indisponível no host do chat (o motivo). */
+      unavailable?: string
     }
   | {
       kind: 'model'
@@ -47,7 +54,8 @@ export type PickerRow =
       kind: 'status'
       key: string
       providerId: string
-      status: 'loading' | 'error' | 'empty'
+      /** `unavailable` = o host do chat não consegue usar o provedor (`error` = o motivo). */
+      status: 'loading' | 'error' | 'empty' | 'unavailable'
       error?: string
     }
   | { kind: 'free-header'; key: string }
@@ -120,6 +128,31 @@ export function buildPickerRows(opts: {
   const searching = tokens.length > 0
   const rows: PickerRow[] = []
   for (const p of providers) {
+    if (p.unavailable) {
+      // indisponível no host do chat: some da busca; sem busca, o cabeçalho e o motivo
+      if (searching) continue
+      const isCollapsed = collapsed.has(p.id)
+      rows.push({
+        kind: 'header',
+        key: `h:${p.id}`,
+        providerId: p.id,
+        name: p.name,
+        total: 0,
+        shown: 0,
+        collapsed: isCollapsed,
+        status: 'ok',
+        unavailable: p.unavailable
+      })
+      if (!isCollapsed)
+        rows.push({
+          kind: 'status',
+          key: `s:${p.id}`,
+          providerId: p.id,
+          status: 'unavailable',
+          error: p.unavailable
+        })
+      continue
+    }
     const entry = models[p.id]
     const status: GroupStatus = entry?.status ?? 'idle'
     const list = entry?.list ?? []
@@ -171,7 +204,7 @@ export function buildPickerRows(opts: {
       (a, b) => Number(b.id === selected?.providerId) - Number(a.id === selected?.providerId)
     )
     const free = ordered.filter(
-      (p) => !p.noFreeId && !(models[p.id]?.list ?? []).some((m) => m.id === text)
+      (p) => !p.noFreeId && !p.unavailable && !(models[p.id]?.list ?? []).some((m) => m.id === text)
     )
     if (free.length) {
       rows.push({ kind: 'free-header', key: 'free' })

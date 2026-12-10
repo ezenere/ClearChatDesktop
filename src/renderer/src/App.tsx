@@ -6,6 +6,7 @@ import { NewChat } from './components/NewChat'
 import { Onboarding } from './components/Onboarding'
 import { RequestPreviewModal } from './components/panel/RequestPreview'
 import { RightPanel } from './components/panel/RightPanel'
+import { ChatEnvProvider } from './components/ChatEnvProvider'
 import { FileViewerPane } from './components/viewer/FileViewerPane'
 import { CHAT_MIN_WIDTH, useWidth, VIEWER_MIN_WIDTH } from './components/viewer/viewerLayout'
 import { SettingsModal } from './components/SettingsModal'
@@ -104,25 +105,28 @@ function Main(): React.JSX.Element {
   const viewerMax = rowWidth - (panelOpen && !narrow ? panelShown : 0) - CHAT_MIN_WIDTH
 
   if (view.kind === 'chat' && chat) {
+    // chat que roda em outro dispositivo (1.28.0): o ambiente do host para tudo o que está dentro
     return (
-      <div className="flex min-w-0 flex-1 flex-col">
-        <ChatHeader chat={chat} session={session} />
-        {/* recortada na curva da folha (styles/shell.css): nada aqui dentro — o degradê do composer, os
+      <ChatEnvProvider chatId={chat.id}>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <ChatHeader chat={chat} session={session} />
+          {/* recortada na curva da folha (styles/shell.css): nada aqui dentro — o degradê do composer, os
             painéis — pinta fora dos cantos arredondados */}
-        <div ref={rowRef} className="relative flex min-h-0 flex-1 overflow-hidden rounded-card">
-          <ChatView key={view.sessionId} chat={chat} sessionId={view.sessionId} />
-          {activeFile && <FileViewerPane chat={chat} file={activeFile} maxWidth={viewerMax} />}
-          {panelOpen && narrow && (
-            <div
-              className="absolute inset-0 z-20 animate-fade-in rounded-card bg-overlay"
-              onClick={() => setPanel(false)}
-            />
-          )}
-          {panelOpen && (
-            <RightPanel chat={chat} overlay={narrow} width={panelShown} maxWidth={panelMax} />
-          )}
+          <div ref={rowRef} className="relative flex min-h-0 flex-1 overflow-hidden rounded-card">
+            <ChatView key={view.sessionId} chat={chat} sessionId={view.sessionId} />
+            {activeFile && <FileViewerPane chat={chat} file={activeFile} maxWidth={viewerMax} />}
+            {panelOpen && narrow && (
+              <div
+                className="absolute inset-0 z-20 animate-fade-in rounded-card bg-overlay"
+                onClick={() => setPanel(false)}
+              />
+            )}
+            {panelOpen && (
+              <RightPanel chat={chat} overlay={narrow} width={panelShown} maxWidth={panelMax} />
+            )}
+          </div>
         </div>
-      </div>
+      </ChatEnvProvider>
     )
   }
   return (

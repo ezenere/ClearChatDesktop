@@ -5,6 +5,7 @@ import type { Chat } from '@shared/types'
 import { cn } from '../../lib/format'
 import { PANEL_DEFAULT_WIDTH, PANEL_MIN_WIDTH } from '../../lib/panelLayout'
 import { useStore } from '../../store'
+import { useRemoteChat } from '../../lib/chatEnv'
 import { IconButton } from '../ui/controls'
 import { Splitter } from '../ui/Splitter'
 import { FilesTab } from './FilesTab'
@@ -28,6 +29,9 @@ export function RightPanel({
   const setPreview = useStore((s) => s.setPreview)
   const openChatConfig = useStore((s) => s.openChatConfig)
   const viewSessionId = useStore((s) => (s.view.kind === 'chat' ? s.view.sessionId : null))
+  // chat que roda em outro dispositivo: a request seria montada AQUI (raiz, SO, shell, skills e
+  // conectores daqui) — "Ver request" some (§8.6 "Ambiente do host")
+  const remote = !!useRemoteChat(chat.id)
 
   return (
     <aside
@@ -56,14 +60,16 @@ export function RightPanel({
           <FolderTree aria-hidden className="size-4 shrink-0 text-subtle" />
           Arquivos
         </h2>
-        <IconButton
-          label="Ver request"
-          size="sm"
-          side="bottom"
-          onClick={() => setPreview(viewSessionId ?? chat.mainSessionId)}
-        >
-          <Braces />
-        </IconButton>
+        {!remote && (
+          <IconButton
+            label="Ver request"
+            size="sm"
+            side="bottom"
+            onClick={() => setPreview(viewSessionId ?? chat.mainSessionId)}
+          >
+            <Braces />
+          </IconButton>
+        )}
         <IconButton
           label="Configurações do chat"
           size="sm"

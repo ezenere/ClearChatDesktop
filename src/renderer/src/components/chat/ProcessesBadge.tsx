@@ -9,6 +9,7 @@ import type { ProcessLogsResult } from '@shared/ipc'
 import { cn } from '../../lib/format'
 import { api, errorMessage } from '../../lib/api'
 import { selectProcesses, useStore } from '../../store'
+import { useRemoteChat } from '../../lib/chatEnv'
 import { Button } from '../ui/controls'
 import { Popover } from '../ui/layers'
 import { Tip } from '../ui/Tooltip'
@@ -36,6 +37,8 @@ function ProcessRow({
   now: number
 }): React.JSX.Element {
   const stopProcess = useStore((s) => s.stopProcess)
+  // chat que roda em outro dispositivo: os logs e o Parar seriam DESTE aparelho — só a lista do host
+  const remote = !!useRemoteChat(chatId)
   const [logs, setLogs] = useState<ProcessLogsResult | null>(null)
   const [open, setOpen] = useState(false)
   const [err, setErr] = useState<string | null>(null)
@@ -83,55 +86,59 @@ function ProcessRow({
       {p.lastLine && !open && (
         <p className="mt-0.5 truncate pl-3.5 font-mono text-[12px] text-faint">{p.lastLine}</p>
       )}
-      <div className="mt-1 -mb-1 flex items-center gap-1 pl-1">
-        <Button
-          size="sm"
-          variant="ghost"
-          icon={
-            <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
-          }
-          onClick={() => setOpen((o) => !o)}
-        >
-          Ver logs
-          <span className="font-normal text-faint">· {p.lines.toLocaleString('pt-BR')} linhas</span>
-        </Button>
-        <span className="flex-1" />
-        {running ? (
-          <Tip label="Encerrar o comando (o agente recebe o aviso de término)">
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid="process-stop"
-              disabled={stopping}
-              className="!text-danger"
-              icon={<CircleStop className="size-3.5" />}
-              onClick={() => {
-                setStopping(true)
-                void stopProcess(chatId, p.id).finally(() => setStopping(false))
-              }}
-            >
-              {stopping ? 'Parando…' : 'Parar'}
-            </Button>
-          </Tip>
-        ) : (
-          <Tip label="Tirar da lista (o arquivo de log continua no disco)">
-            <Button
-              size="sm"
-              variant="ghost"
-              data-testid="process-dismiss"
-              disabled={stopping}
-              icon={<X className="size-3.5" />}
-              onClick={() => {
-                setStopping(true)
-                void stopProcess(chatId, p.id).finally(() => setStopping(false))
-              }}
-            >
-              Remover
-            </Button>
-          </Tip>
-        )}
-      </div>
-      {open && (
+      {!remote && (
+        <div className="mt-1 -mb-1 flex items-center gap-1 pl-1">
+          <Button
+            size="sm"
+            variant="ghost"
+            icon={
+              <ChevronRight className={cn('size-3.5 transition-transform', open && 'rotate-90')} />
+            }
+            onClick={() => setOpen((o) => !o)}
+          >
+            Ver logs
+            <span className="font-normal text-faint">
+              · {p.lines.toLocaleString('pt-BR')} linhas
+            </span>
+          </Button>
+          <span className="flex-1" />
+          {running ? (
+            <Tip label="Encerrar o comando (o agente recebe o aviso de término)">
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="process-stop"
+                disabled={stopping}
+                className="!text-danger"
+                icon={<CircleStop className="size-3.5" />}
+                onClick={() => {
+                  setStopping(true)
+                  void stopProcess(chatId, p.id).finally(() => setStopping(false))
+                }}
+              >
+                {stopping ? 'Parando…' : 'Parar'}
+              </Button>
+            </Tip>
+          ) : (
+            <Tip label="Tirar da lista (o arquivo de log continua no disco)">
+              <Button
+                size="sm"
+                variant="ghost"
+                data-testid="process-dismiss"
+                disabled={stopping}
+                icon={<X className="size-3.5" />}
+                onClick={() => {
+                  setStopping(true)
+                  void stopProcess(chatId, p.id).finally(() => setStopping(false))
+                }}
+              >
+                Remover
+              </Button>
+            </Tip>
+          )}
+        </div>
+      )}
+      {open && !remote && (
         <div className="mt-2">
           <div className="mb-1 flex items-center gap-2 text-[12px] text-faint">
             <ScrollText className="size-3.5 shrink-0" />

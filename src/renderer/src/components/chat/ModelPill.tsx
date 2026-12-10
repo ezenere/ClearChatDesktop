@@ -11,6 +11,7 @@ import { useChatRequirements } from '../../lib/chatCompat'
 import { cn } from '../../lib/format'
 import { barAttrs, useBarLevel } from '../../lib/useBarCollapse'
 import { useStore } from '../../store'
+import { useChatEnv, useModelInfo, useRemoteModelName } from '../../lib/chatEnv'
 import { ModelInfoLine, ReasoningField } from '../panel/editors'
 import { ChatInheritProvider, InheritMark } from '../panel/inherit'
 import { useHostInfo } from '../sync/hooks'
@@ -44,9 +45,16 @@ export function ModelPill({
   const level = useBarLevel('model-pill')
   const [open, setOpen] = useState(false)
   const anchor = useRef<HTMLButtonElement>(null)
-  const info = useStore((s) => s.models[providerId]?.list.find((m) => m.id === model))
-  const [vendor, name] = pillLabel(model, info?.name)
-  const label = info?.name && info.name !== model ? `${info.name} (${model})` : model
+  const info = useModelInfo(providerId || null, model, { load: false })
+  // chat que roda em outro dispositivo (1.28.0): o nome pela lista do host (ou o do anúncio ao
+  // vivo); o motor roda lá; abrir a pílula pede de novo o ambiente e a lista ao host
+  const { remote } = useChatEnv()
+  const remoteName = useRemoteModelName(providerId, model)
+  const loadHostEnv = useStore((s) => s.loadHostEnv)
+  const loadHostModels = useStore((s) => s.loadHostModels)
+  const shownName = info?.name ?? remoteName
+  const [vendor, name] = pillLabel(model, shownName)
+  const label = shownName && shownName !== model ? `${shownName} (${model})` : model
   return (
     <>
       <Tip
@@ -62,7 +70,7 @@ export function ModelPill({
                   <code className="font-mono">
                     {providerKind(provider) === 'claude-code' ? 'claude' : 'agy'}
                   </code>{' '}
-                  deste computador (assinatura)
+                  {remote ? `no ${remote.hostName}` : 'deste computador'} (assinatura)
                 </>
               ) : (
                 <>
@@ -71,7 +79,10 @@ export function ModelPill({
                     ? `${provider.baseUrl}/${providerKind(provider) === 'anthropic' ? 'messages' : providerKind(provider) === 'chatgpt' ? 'responses (assinatura ChatGPT)' : 'chat/completions'}`
                     : 'o endpoint do provedor'}
                 </>
-              )}{' '}
+              )}
+              {remote && !(provider && isEngineKind(providerKind(provider)))
+                ? ` · roda no ${remote.hostName}`
+                : ''}{' '}
               ·{' '}
               {sub
                 ? 'clique para trocar o modelo deste subagente'
@@ -91,6 +102,10 @@ export function ModelPill({
           aria-expanded={open}
           onClick={(e) => {
             e.stopPropagation()
+            if (!open && remote && !remote.offline) {
+              void loadHostEnv(remote.chatId, true)
+              if (providerId) void loadHostModels(remote.chatId, providerId, true)
+            }
             setOpen((v) => !v)
           }}
           className={cn(

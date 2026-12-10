@@ -7,6 +7,7 @@ import { autoTitleEnabled, normalizeAutoTitleSettings } from '@shared/autoTitle'
 import type { Chat } from '@shared/types'
 import { cn } from '../../lib/format'
 import { useStore } from '../../store'
+import { useChatEnv } from '../../lib/chatEnv'
 import { Spinner } from '../ui/controls'
 import { Tip } from '../ui/Tooltip'
 
@@ -16,8 +17,10 @@ export function GenerateTitleButton({ chat }: { chat: Chat }): React.JSX.Element
   )
   const generateTitle = useStore((s) => s.generateTitle)
   const [busy, setBusy] = useState(false)
+  // chat que roda em outro dispositivo: o título seria gerado AQUI (provedor deste aparelho)
+  const { remote } = useChatEnv()
   // sem título ainda = sem 1ª mensagem (o título provisório nasce com ela)
-  if (!enabled || !chat.title) return null
+  if (!enabled || !chat.title || remote) return null
   return (
     <Tip label={busy ? 'Gerando título…' : 'Gerar título com o modelo do título'} side="bottom">
       <button

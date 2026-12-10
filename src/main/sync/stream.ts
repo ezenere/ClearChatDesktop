@@ -13,19 +13,23 @@ export interface DraftDelta {
   off: { content: number; reasoning: number }
   append: { content?: string; reasoning?: string }
   toolCalls?: { index: number; id?: string; name?: string; argsAppend?: string }[]
+  /** Estado do bloco de raciocínio quando muda (desde 1.28.0) — ver `draftThinking`. */
+  thinking?: 'open' | 'closed'
 }
 
 /**
- * Diferença entre o último draft enviado e o atual. Se o atual não continua o anterior (nova
- * resposta do assistente), começa um `streamId` novo com off 0.
+ * Estado do bloco de raciocínio que vai no stream (`thinking`, desde 1.28.0): pelas marcas do
+ * runner local (`reasoningStartedAt`/`reasoningEndedAt` — markReasoning, que conta o bloco sem
+ * texto do `display: "omitted"`) ou o que já veio do stream. undefined = sem raciocínio.
  */
-export function diffDraft(
-  sessionId: string,
-  prev: DraftState | null,
-  next: StreamDraft
-): { delta: DraftDelta | null; state: DraftState } {
-  const continues =
-    !!prev &&
+export function draftThinking(d: StreamDraft): 'open' | 'closed' | undefined {
+  if (d.reasoningStartedAt != null) return d.reasoningEndedAt != null ? 'closed' : 'open'
+  return d.thinking === 'open' || d.thinking === 'closed' ? d.thinking : undefined
+}
+
+/** `next` continua `prev` (a mesma resposta, só com mais texto/argumentos)? */
+export function continuesDraft(prev: StreamDraft, next: StreamDraft): boolean {
+  return (
     next.content.startsWith(prev.content) &&
     next.reasoning.startsWith(prev.reasoning) &&
     prev.toolCalls.every(
@@ -34,6 +38,20 @@ export function diffDraft(
         next.toolCalls[i].id === t.id &&
         next.toolCalls[i].arguments.startsWith(t.arguments)
     )
+  )
+}
+
+/**
+ * Diferença entre o último draft enviado e o atual. Se o atual não continua o anterior (nova
+ * resposta do assistente), começa um `streamId` novo com off 0. `thinking` vai quando o estado do
+ * bloco de raciocínio muda (o relógio do "Pensando…" no receptor é o dele).
+ */
+export function diffDraft(
+  sessionId: string,
+  prev: DraftState | null,
+  next: StreamDraft
+): { delta: DraftDelta | null; state: DraftState } {
+  const continues = !!prev && continuesDraft(prev, next)
   const base: DraftState = continues
     ? prev!
     : { streamId: randomUUID(), content: '', reasoning: '', toolCalls: [] }
@@ -59,13 +77,16 @@ export function diffDraft(
       })
   })
   if (tcs.length) delta.toolCalls = tcs
+  const thinking = draftThinking(next)
+  if (thinking && thinking !== base.thinking) delta.thinking = thinking
   const state: DraftState = {
     streamId: base.streamId,
     content: next.content,
     reasoning: next.reasoning,
-    toolCalls: next.toolCalls.map((t) => ({ ...t }))
+    toolCalls: next.toolCalls.map((t) => ({ ...t })),
+    ...(thinking ? { thinking } : {})
   }
-  const empty = !delta.append.content && !delta.append.reasoning && !tcs.length
+  const empty = !delta.append.content && !delta.append.reasoning && !tcs.length && !delta.thinking
   return { delta: empty && continues ? null : delta, state }
 }
 
@@ -90,19 +111,45 @@ export function applyDraftDelta(cur: DraftState | null, d: DraftDelta): DraftSta
       old.arguments += t.argsAppend ?? ''
     }
   }
+  // host < 1.28.0 não manda `thinking`; um valor desconhecido é ignorado
+  const thinking = d.thinking === 'open' || d.thinking === 'closed' ? d.thinking : base.thinking
   return {
     streamId: d.streamId,
     content: base.content + (d.append.content ?? ''),
     reasoning: base.reasoning + (d.append.reasoning ?? ''),
-    toolCalls
+    toolCalls,
+    ...(thinking ? { thinking } : {})
   }
 }
 
+/** O draft como a tela (ou o `snapshot`) o vê: sem o `streamId` e sem as marcas do runner local. */
 export const toStreamDraft = (d: DraftState): StreamDraft => ({
   content: d.content,
   reasoning: d.reasoning,
-  toolCalls: d.toolCalls.map((t) => ({ ...t }))
+  toolCalls: d.toolCalls.map((t) => ({ ...t })),
+  ...(d.thinking ? { thinking: d.thinking } : {})
 })
+
+/**
+ * O draft de uma sessão do `snapshot` recebido, só com os campos do protocolo (§11): texto,
+ * raciocínio, tool calls e `thinking` (desde 1.28.0). Marcas de relógio do host nunca passam — o
+ * relógio do "Pensando…" é o de quem recebe. null = sem draft (ou ilegível).
+ */
+export function snapshotDraft(x: unknown): StreamDraft | null {
+  if (!x || typeof x !== 'object') return null
+  const d = x as Record<string, unknown>
+  const str = (v: unknown): string => (typeof v === 'string' ? v : '')
+  const toolCalls = (Array.isArray(d.toolCalls) ? d.toolCalls : [])
+    .filter((t): t is Record<string, unknown> => !!t && typeof t === 'object')
+    .map((t) => ({ id: str(t.id), name: str(t.name), arguments: str(t.arguments) }))
+  const thinking = d.thinking === 'open' || d.thinking === 'closed' ? d.thinking : undefined
+  return {
+    content: str(d.content),
+    reasoning: str(d.reasoning),
+    toolCalls,
+    ...(thinking ? { thinking } : {})
+  }
+}
 
 /**
  * A mensagem `assistant` persistida é a resposta que este draft transmitia? (o texto gravado
@@ -115,4 +162,38 @@ export function draftMatchesMessage(d: StreamDraft, m: ApiMessage): boolean {
   const calls = m.tool_calls ?? []
   if (calls.length < d.toolCalls.length) return false
   return d.toolCalls.every((t, i) => !t.id || !calls[i].id || calls[i].id === t.id)
+}
+
+/**
+ * Mensagem `assistant` gravada que o controle remoto já mostra (`at`: relógio do espelho;
+ * `claimed`: ela trocou um draft quando chegou).
+ */
+export interface ShownMessage {
+  message: ApiMessage
+  at: number
+  claimed?: boolean
+}
+
+/**
+ * O draft é a resposta de uma mensagem que JÁ está na tela (chegou antes do `draft.end`, ou um
+ * `snapshot` atrasado trouxe o draft de volta)? Mais estrito que `draftMatchesMessage` — que basta
+ * para trocar o draft encerrado pela mensagem que chega —, porque aqui o draft some sem nada no
+ * lugar: sem texto nem tool call, nunca; com tool calls, os ids precisam bater; só texto, só uma
+ * mensagem que não trocou outro draft (a resposta seguinte pode repetir o texto da anterior) e com
+ * o mesmo texto — ou um começo dele, se a mensagem chegou depois que o stream do draft começou
+ * (`since`, no relógio de `at`).
+ */
+export function draftAlreadyShown(
+  d: StreamDraft,
+  shown: readonly ShownMessage[],
+  since?: number
+): boolean {
+  if (!d.content.trim() && !d.toolCalls.length) return false
+  return shown.some((s) => {
+    if (!draftMatchesMessage(d, s.message)) return false
+    if (d.toolCalls.length && d.toolCalls.every((t) => t.id)) return true
+    if (s.claimed) return false
+    if ((s.message.content ?? '') === d.content) return true
+    return since != null && s.at >= since
+  })
 }

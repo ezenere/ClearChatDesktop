@@ -1,10 +1,10 @@
 // Suporte do modelo atual a anexos (composer, clipe e overlay de arrastar). Ver SPEC.md → "Anexos".
-import { useEffect } from 'react'
 import { acceptedKinds, modalitySupport, type ModalitySupport } from '@shared/attachments'
 import { sessionProviderId } from '@shared/models'
 import { providerKind } from '@shared/providerKinds'
 import type { AttachmentInfo, AttachmentKind, Session } from '@shared/types'
 import { useStore } from '../../store'
+import { useModelsEntry } from '../../lib/chatEnv'
 
 const ACCEPT_LABEL: Record<AttachmentKind, string> = {
   image: 'imagens',
@@ -45,11 +45,8 @@ export function useAttachmentSupport(session: Session | undefined): AttachmentSu
   const chat = useStore((s) => (session ? s.chats.find((c) => c.id === session.chatId) : undefined))
   const providerId = chat && session ? sessionProviderId(chat.config, session) : ''
   const provider = useStore((s) => s.providers.find((p) => p.id === providerId))
-  const models = useStore((s) => s.models[providerId])
-  const loadModels = useStore((s) => s.loadModels)
-  useEffect(() => {
-    if (providerId) void loadModels(providerId)
-  }, [providerId, loadModels])
+  // num chat remoto (1.28.0), as modalidades segundo a lista do HOST
+  const models = useModelsEntry(providerId || null)
   const model = session ? models?.list.find((m) => m.id === session.model) : undefined
   const pk = provider ? providerKind(provider) : 'openai'
   const known = !!model?.inputModalities

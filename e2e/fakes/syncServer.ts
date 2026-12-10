@@ -52,6 +52,8 @@ export interface FakeSyncOptions {
   liveChats?: boolean
   /** false → servidor anterior a 1.14.0: sem `features.mcpServers` e recusa o tipo `mcp_server`. */
   mcpServers?: boolean
+  /** false → servidor anterior a 1.28.0: recusa host.env / models.list / fs.dirs / chat.root. */
+  hostEnv?: boolean
   log?: (line: string) => void
 }
 
@@ -348,6 +350,11 @@ const COMMAND_KINDS = new Set([
   // desde 1.3.0: arquivos do host (só leitura, §8.6)
   'fs.list',
   'fs.read',
+  // desde 1.28.0: ambiente do host (§8.6 "Ambiente do host"; sem janela)
+  'host.env',
+  'models.list',
+  'fs.dirs',
+  'chat.root',
   // desde 1.8.0: chats só ao vivo (§23.5, §23.7)
   'history.list',
   'history.changes',
@@ -356,6 +363,7 @@ const COMMAND_KINDS = new Set([
   'attach.put',
   'attach.get'
 ])
+const HOST_ENV_KINDS = new Set(['host.env', 'models.list', 'fs.dirs', 'chat.root'])
 const LIVE_ONLY_KINDS = new Set([
   'history.list',
   'history.changes',
@@ -414,6 +422,7 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
     push: !!opts.push,
     liveChats: !!opts.liveChats,
     mcpServers: opts.mcpServers !== false,
+    hostEnv: opts.hostEnv !== false,
     log: opts.log ?? ((): void => {})
   }
 
@@ -2125,6 +2134,8 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
       }
       case 'remote.send': {
         if (typeof f.cmd_id !== 'string' || !f.cmd_id || !COMMAND_KINDS.has(f.kind))
+          throw err('invalid_request', { reason: 'command' })
+        if (!o.hostEnv && HOST_ENV_KINDS.has(f.kind))
           throw err('invalid_request', { reason: 'command' })
         if (!validEnvelope(f.env)) throw err('invalid_request', { reason: 'envelope' })
         if (JSON.stringify(f.env).length > COMMAND_MAX) throw err('payload_too_large')

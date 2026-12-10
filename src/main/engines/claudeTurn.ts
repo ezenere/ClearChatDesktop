@@ -417,20 +417,33 @@ export async function runClaudeTurn(
             t0 = Date.now()
           }
           if (!acc) return
-          if (ev.type === 'content_block_start') {
-            const b = (ev.content_block ?? {}) as { type?: string; id?: string; name?: string }
-            if (b.type === 'tool_use' && b.id && b.name && !b.name.startsWith(CLAUDE_TOOL_PREFIX)) {
-              builtin.set(b.id, b.name)
-              nativeIds.add(b.id)
-            }
+          const block =
+            ev.type === 'content_block_start'
+              ? ((ev.content_block ?? {}) as { type?: string; id?: string; name?: string })
+              : null
+          // tool NATIVA do CLI (o Read): pelo nome cru do bloco, que a ponte prefixa
+          if (
+            block?.type === 'tool_use' &&
+            block.id &&
+            block.name &&
+            !block.name.startsWith(CLAUDE_TOOL_PREFIX)
+          ) {
+            builtin.set(block.id, block.name)
+            nativeIds.add(block.id)
           }
           applyAnthropicEvent(acc, ev)
+          // a tool da ponte perde o prefixo assim que o bloco abre (uma vez só — uma tool do app
+          // pode começar com o mesmo prefixo): o rascunho (e o stream ao vivo, §11) e a mensagem
+          // gravada levam o nome do app
+          if (block?.type === 'tool_use') {
+            const t = acc.toolCalls.at(-1)
+            if (t) t.name = fromClaudeToolName(t.name)
+          }
           markReasoning(acc, Date.now())
           if (ev.type === 'message_stop') {
             const a = acc
             acc = null
             a.completed = true
-            for (const t of a.toolCalls) if (t) t.name = fromClaudeToolName(t.name)
             if (a.content) lastText = a.content
             d.onCommit(a, t0)
             const ids = a.toolCalls.filter(Boolean).map((t) => t.id)

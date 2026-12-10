@@ -48,11 +48,14 @@ import { SchedulesBadge } from './SchedulesBadge'
 import { SessionSwitcher, StatusDot } from './SessionSwitcher'
 import { DivergencePanel } from '../sync/ChatHost'
 import { useHostInfo } from '../sync/hooks'
+import { useChatRoot, useRemoteModelName } from '../../lib/chatEnv'
 
 function EmptyChat({ chat }: { chat: Chat }): React.JSX.Element {
-  const homeDir = useStore((s) => s.homeDir)
   const setPanel = useStore((s) => s.setPanel)
   const focusConfig = useStore((s) => s.focusConfig)
+  // chat que roda em outro dispositivo (1.28.0): a pasta (e a home) e o nome do modelo são os do host
+  const root = useChatRoot(chat)
+  const modelName = useRemoteModelName(chat.config.providerId, chat.config.model)
   return (
     <div className="flex animate-fade-in flex-col items-center pt-[16vh] text-center">
       <div className="mb-5 flex size-11 items-center justify-center rounded-card bg-surface">
@@ -66,16 +69,23 @@ function EmptyChat({ chat }: { chat: Chat }): React.JSX.Element {
           onClick={() => focusConfig('modelo')}
           className="press flex h-7 max-w-full items-center rounded-full bg-hover px-3 text-subtle hover:bg-active hover:text-fg"
         >
-          <ModelLabel providerId={chat.config.providerId} model={chat.config.model} />
+          <ModelLabel
+            providerId={chat.config.providerId}
+            model={chat.config.model}
+            modelName={modelName}
+          />
         </button>
-        <button
-          type="button"
-          onClick={() => setPanel(true)}
-          className="press flex h-7 items-center gap-1.5 rounded-full bg-hover px-3 font-mono text-subtle hover:bg-active hover:text-fg"
-        >
-          <FolderOpen className="size-3 shrink-0" />
-          <span title={chat.config.cwd}>{compactPath(chat.config.cwd, homeDir, 56)}</span>
-        </button>
+        {(!root.remote || root.cwd) && (
+          <button
+            type="button"
+            data-testid="empty-chat-root"
+            onClick={() => setPanel(true)}
+            className="press flex h-7 items-center gap-1.5 rounded-full bg-hover px-3 font-mono text-subtle hover:bg-active hover:text-fg"
+          >
+            <FolderOpen className="size-3 shrink-0" />
+            <span title={root.cwd ?? ''}>{compactPath(root.cwd ?? '', root.home, 56)}</span>
+          </button>
+        )}
       </div>
     </div>
   )

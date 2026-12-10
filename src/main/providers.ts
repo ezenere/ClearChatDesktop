@@ -210,6 +210,11 @@ export function invalidateModels(providerId: string): void {
   cache.delete(providerId)
 }
 
+/** Quando a lista em cache do provedor foi buscada (ms; null = sem lista) — `models.list` (§8.6). */
+export function modelsFetchedAt(providerId: string): number | null {
+  return cache.get(providerId)?.at ?? null
+}
+
 export async function testProvider(p: ProviderTestInput): Promise<ProviderTestResult> {
   try {
     const base = (p.baseUrl ?? '').trim().replace(/\/+$/, '')

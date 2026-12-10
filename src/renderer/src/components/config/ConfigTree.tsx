@@ -50,6 +50,8 @@ import { memoryConfigOf, memoryWillSend } from '../../lib/memory'
 import { skillsConfigOf } from '../../lib/skills'
 import { useVoiceSettings } from '../../lib/voice/voiceSettings'
 import { useStore } from '../../store'
+import { useChatEnv } from '../../lib/chatEnv'
+import { hostBwrap, hostMcpViews } from '../../lib/hostEnv'
 import { ChatApprovalSection } from '../approvals/ChatApprovalSection'
 import { McpSection } from '../mcp/McpSection'
 import { useMemoryCollections } from '../memory/hooks'
@@ -155,14 +157,19 @@ export function ConfigTree(props: ConfigTreeProps): React.JSX.Element {
   ]
 
   const provider = useStore((s) => s.providers.find((p) => p.id === cfg.providerId))
-  const bwrap = useStore((s) => s.capabilities.bwrap)
-  const mcpViews = useStore((s) => s.mcp)
+  // chat que roda em outro dispositivo (1.28.0): sandbox, conectores e skills são os do HOST
+  const { remote, env, phone } = useChatEnv()
+  const isRemote = isChat && !!remote
+  const localBwrap = useStore((s) => s.capabilities.bwrap)
+  const bwrap = isRemote ? !phone && (hostBwrap(env) ?? true) : localBwrap
+  const localMcp = useStore((s) => s.mcp)
+  const mcpViews = isRemote ? hostMcpViews(localMcp, env, phone) : localMcp
   const loadMcp = useStore((s) => s.loadMcp)
   useEffect(() => {
-    if (!mcpViews) void loadMcp()
-  }, [mcpViews, loadMcp])
+    if (!localMcp) void loadMcp()
+  }, [localMcp, loadMcp])
   const cols = useMemoryCollections()
-  const { disc } = useSkillsDiscovery(cfg.cwd || null)
+  const { disc } = useSkillsDiscovery(cfg.cwd || null, { enabled: !isRemote })
   const voiceDefaults = useVoiceSettings((s) => s.view.voiceCallDefaults)
   const personaVoice = useStore((s) =>
     isChat && cfg.presetId
@@ -187,7 +194,7 @@ export function ConfigTree(props: ConfigTreeProps): React.JSX.Element {
     limits.changed && limits.text
   ])
   const sc = skillsConfigOf(cfg)
-  const skillsAll = disc?.skills ?? []
+  const skillsAll: { name: string }[] = isRemote ? (env?.skills ?? []) : (disc?.skills ?? [])
   const skillsActive = skillsAll.filter((s) => !sc.disabled.includes(s.name)).length
   const mem = memoryConfigOf(cfg)
   const sa = normalizeSmartApprove(cfg.smartApprove)
@@ -431,7 +438,8 @@ export function ConfigTree(props: ConfigTreeProps): React.JSX.Element {
           : { text: 'padrão', changed: false },
       render: smart('prompt', { pages: ['smart-advanced', 'smart-prompt'] })
     },
-    'tools/smart/test': {
+    // chat remoto: o teste rodaria NESTE aparelho (provedor, listas e disco daqui) — escondido
+    'tools/smart/test': !isRemote && {
       description: 'Manda uma chamada de exemplo ao juiz',
       title: 'Testar com uma chamada de exemplo',
       render: smart('test', { pages: ['smart-test'] })
@@ -479,8 +487,11 @@ export function ConfigTree(props: ConfigTreeProps): React.JSX.Element {
       render: memoryPage(['memory-snapshot'])
     },
 
-    // Voz
-    voice: { ...tabRow('voice'), summary: callOn ? 'chamada ligada' : 'chamada desligada' },
+    // Voz (chat remoto: escondida — a chamada só roda no host, §8.6 "Ambiente do host")
+    voice: !isRemote && {
+      ...tabRow('voice'),
+      summary: callOn ? 'chamada ligada' : 'chamada desligada'
+    },
     'voice/tts': {
       description: 'Com que voz o agente fala',
       summary: voiceOwn(voice.tts, personaVoice?.tts),

@@ -2,7 +2,7 @@
 // restringe a um subconjunto (checklist), prompt de apoio e skills nos subagentes. Os LOCAIS
 // (pastas) são globais — Configurações → Skills.
 import { ArrowUpRight, Lightbulb, TriangleAlert } from 'lucide-react'
-import type { SkillsConfig } from '@shared/skills'
+import type { SkillInfo, SkillsConfig } from '@shared/skills'
 import type { ChatConfig } from '@shared/types'
 import { cn } from '../../lib/format'
 import {
@@ -15,12 +15,19 @@ import {
 import { skillsDetailsSummary, skillsSummary } from '../../lib/configSummary'
 import { useConfigFocus } from '../../lib/configFocus'
 import { useStore } from '../../store'
+import { useChatEnv } from '../../lib/chatEnv'
 import { SkillsSendInfo, SkillsSubagentsInfo, SkillsSupportInfo } from '../apiDocs'
 import { AutoTextarea, Button, IconButton, Switch } from '../ui/controls'
 import { Tip } from '../ui/Tooltip'
 import type { CfgProps } from '../panel/editors'
 import { CollapsibleSection, RestoreButton, ToggleRow } from '../panel/fields'
 import { useSkillsDiscovery } from './hooks'
+
+/** O que a lista de skills mostra (descoberta daqui, ou a lista do host num chat remoto). */
+type SkillRow = Pick<
+  SkillInfo,
+  'name' | 'description' | 'locationId' | 'locationLabel' | 'warnings' | 'dir'
+>
 
 export function SkillsSection({
   cfg,
@@ -35,8 +42,20 @@ export function SkillsSection({
   const sc = skillsConfigOf(cfg)
   const set = (next: SkillsConfig): void => patch({ skills: next } as Partial<ChatConfig>)
   const openSkills = useStore((s) => s.openSkills)
-  const { disc, error } = useSkillsDiscovery(cfg.cwd || null)
-  const all = disc?.skills ?? []
+  // chat que roda em outro dispositivo (1.28.0): as skills que o HOST acha para o chat (os locais e
+  // as pastas daqui não valem lá — sem "Locais" nem "Ver a skill")
+  const { remote, env, phone } = useChatEnv()
+  const { disc, error } = useSkillsDiscovery(cfg.cwd || null, { enabled: !remote })
+  const all: SkillRow[] = remote
+    ? (env?.skills ?? []).map((x) => ({
+        name: x.name,
+        description: x.description,
+        locationId: x.origin,
+        locationLabel: x.origin,
+        warnings: [],
+        dir: ''
+      }))
+    : (disc?.skills ?? [])
   const off = new Set(sc.disabled)
   const activeCount = all.filter((s) => !off.has(s.name)).length
   const support = supportPromptText(sc)
@@ -81,13 +100,28 @@ export function SkillsSection({
                       </span>{' '}
                       skills ativas {where}
                     </>
+                  ) : remote ? (
+                    phone ? (
+                      `O host deste chat (${remote.hostName}) é um celular: sem skills`
+                    ) : env ? (
+                      `Nenhuma skill encontrada em ${remote.hostName}`
+                    ) : (
+                      `As skills de ${remote.hostName} aparecem quando ele responder`
+                    )
                   ) : (
                     'Nenhuma skill encontrada nos locais habilitados'
                   )}
                 </span>
-                <Button size="sm" variant="ghost" className="ml-auto" onClick={() => openSkills()}>
-                  Locais <ArrowUpRight className="size-3.5" />
-                </Button>
+                {!remote && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="ml-auto"
+                    onClick={() => openSkills()}
+                  >
+                    Locais <ArrowUpRight className="size-3.5" />
+                  </Button>
+                )}
               </div>
               {error && <p className="px-0.5 text-[13px] text-danger">{error}</p>}
             </div>
@@ -149,13 +183,15 @@ export function SkillsSection({
                           {s.description}
                         </p>
                       </div>
-                      <IconButton
-                        size="xs"
-                        label={`Ver a skill ${s.name}`}
-                        onClick={() => openSkills(s.name)}
-                      >
-                        <ArrowUpRight />
-                      </IconButton>
+                      {!remote && (
+                        <IconButton
+                          size="xs"
+                          label={`Ver a skill ${s.name}`}
+                          onClick={() => openSkills(s.name)}
+                        >
+                          <ArrowUpRight />
+                        </IconButton>
+                      )}
                     </div>
                   )
                 })}

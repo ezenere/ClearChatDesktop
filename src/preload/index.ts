@@ -325,6 +325,11 @@ const api: FullClearApi = {
     remoteListDir: (chatId, path) => invoke(IPC.sync.remoteListDir, chatId, path),
     remoteReadFile: (chatId, path, offset, length) =>
       invoke(IPC.sync.remoteReadFile, chatId, path, offset, length),
+    hostEnv: (chatId) => invoke(IPC.sync.hostEnv, chatId),
+    hostModels: (chatId, providerId, refresh) =>
+      invoke(IPC.sync.hostModels, chatId, providerId, refresh),
+    hostDirs: (chatId, path) => invoke(IPC.sync.hostDirs, chatId, path),
+    hostSetRoot: (chatId, path) => invoke(IPC.sync.hostSetRoot, chatId, path),
     liveChats: () => invoke(IPC.sync.liveChats),
     liveOpen: (chatId) => invoke(IPC.sync.liveOpen, chatId),
     liveAttach: (chatId, name, mime, data) => invoke(IPC.sync.liveAttach, chatId, name, mime, data),

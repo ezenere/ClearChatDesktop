@@ -1,6 +1,6 @@
 # ClearChat Sync — Protocolo v1 (contrato)
 
-> **Versão do protocolo: 1.27.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-09
+> **Versão do protocolo: 1.28.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-09
 >
 > ⚠️ **AVISO — CONTRATO COMPARTILHADO ENTRE OS REPOSITÓRIOS**
 > Fonte única: `docs/SYNC_PROTOCOL.md` e `docs/test-vectors/` do repositório pai `ezenere/ClearChat`.
@@ -1415,7 +1415,7 @@ mcpSubagents?: boolean   // subagentes recebem as tools dos conectores ligados (
 
 | Item | Onde fica no app | Motivo |
 |---|---|---|
-| `ChatConfig.cwd` (diretório raiz de cada chat) | `chats.config_json.cwd` | caminho da máquina; cada dispositivo guarda o seu |
+| `ChatConfig.cwd` (diretório raiz de cada chat) | `chats.config_json.cwd` | caminho da máquina; cada dispositivo guarda o seu (desde 1.28.0 o host também o troca a pedido de um controle remoto, `chat.root`, §8.6) |
 | `cwd` opcional das personas | `presets.config_json.cwd` | idem |
 | `defaultCwd` | `settings` | pasta padrão desta máquina |
 | settings de voz `audioInput`, `sttSettings`, `ttsSettings`, `voiceCallDefaults` (desde 1.9.0; antes sincronizavam, §4.3.2) | `settings` | dependem do que está instalado/configurado em cada máquina; a voz que sincroniza é a da persona/chat (`config.voice.tts`/`stt`) |
@@ -2005,8 +2005,8 @@ servidor atualizado antes dos clientes.
 
 | `kind` | Plaintext (`sv: 1` + …) | Equivalente no app |
 |---|---|---|
-| `send` | `{ sessionId, text, attachments: AttachmentInfo[], skills: string[], createdAt, meta?: InterChatSendMeta \| { openFile: { path } } }` | `agent.send` (rodando → fila; ocioso → turno); com `meta` (desde 1.6.0) = `send_to_chat` de um agente em outro dispositivo; desde 1.13.0 `meta` PODE ser `{ openFile: { path } }` sem `kind` — o arquivo selecionado do usuário (§4.3.8): o host o valida (texto ≤ 1024, sem caracteres de controle) e normaliza pela raiz dele; inválido → ignorado; hosts < 1.13.0 o descartam |
-| `force` | `{ sessionId, text, attachments, skills, createdAt, meta?: { openFile: { path } } }` | enviar já com ⚡ (`send` + `forceSend`); `meta.openFile` como no `send` (desde 1.13.0) |
+| `send` | `{ sessionId, text, attachments: AttachmentInfo[], skills: string[], createdAt, meta?: InterChatSendMeta \| { openFile?: { path }, voice?: DictationMeta } }` | `agent.send` (rodando → fila; ocioso → turno); com `meta` (desde 1.6.0) = `send_to_chat` de um agente em outro dispositivo; desde 1.13.0 `meta` PODE ser `{ openFile: { path } }` sem `kind` — o arquivo selecionado do usuário (§4.3.8): o host o valida (texto ≤ 1024, sem caracteres de controle) e normaliza pela raiz dele; inválido → ignorado; hosts < 1.13.0 o descartam. Desde 1.28.0 o mesmo objeto PODE levar `voice` = a marca do texto ditado no controle remoto, `DictationMeta = { source: 'dictation', durationMs?: number, sttModel?: string }` (o ditado roda no aparelho onde a pessoa fala): o host a valida (só `source: 'dictation'`; `durationMs` > 0, arredondado; `sttModel` cortado em 120 caracteres; o resto descartado) e grava em `MessageMeta.voice` da mensagem (§4.3.8); outra `source` → ignorada; hosts < 1.28.0 a descartam |
+| `force` | `{ sessionId, text, attachments, skills, createdAt, meta?: { openFile?: { path }, voice?: DictationMeta } }` | enviar já com ⚡ (`send` + `forceSend`); `meta.openFile` como no `send` (desde 1.13.0); `meta.voice` como no `send` (desde 1.28.0) |
 | `queue.force` | `{ sessionId, queuedId }` | `agent.forceSend` |
 | `queue.remove` | `{ sessionId, queuedId }` | `agent.removeQueued` |
 | `stop` | `{ sessionId }` | `agent.stop` |
@@ -2026,6 +2026,10 @@ servidor atualizado antes dos clientes.
 | `fs.list` | `{ chatId, path }` | aba Arquivos (`fs.listDir`) do chat no host (desde 1.3.0; só leitura, sem janela — ver "Arquivos do host") |
 | `fs.read` | `{ chatId, path, offset, length }` | visualizador de arquivos do host, um pedaço por comando (desde 1.3.0; só leitura, sem janela) |
 | `schedule.stop` | `{ id }` | Parar um agendamento do chat no host (desde 1.15.0, §4.3.6; sem janela — não escreve conteúdo; o aviso que o agente recebe é o resultado de um disparo, nunca deste comando). Id desconhecido → `rejected`; hosts < 1.15.0 respondem `comando desconhecido` |
+| `host.env` | `{ chatId }` | o ambiente do host para as configurações do chat num controle remoto (desde 1.28.0; só leitura, sem janela — ver "Ambiente do host") |
+| `models.list` | `{ chatId, providerId, refresh?: boolean }` | a lista de modelos de um provedor **como o host a vê** (desde 1.28.0; só leitura, sem janela) |
+| `fs.dirs` | `{ chatId, path }` | pastas do host para escolher a raiz do chat, fora do confinamento (desde 1.28.0; só leitura, sem janela) |
+| `chat.root` | `{ chatId, path }` | troca a raiz do chat no host, como "Alterar…" na tela dele (desde 1.28.0; sem janela) |
 | `history.list` | `{ chatId, type: 'chat'\|'session'\|'message', sessionId?, after: string \| null, limit?, order?: 'desc' }` | histórico de um chat só ao vivo, paginado (desde 1.8.0; só leitura, sem janela — §23.5). `order: 'desc'` (desde 1.22.0): as mensagens das mais novas para as mais antigas (§23.5) |
 | `history.changes` | `{ chatId, since: number }` | o que mudou num chat só ao vivo depois de `lseq = since` (desde 1.8.0, §23.5) |
 | `history.item` | `{ chatId, items?: [{ type, id }], piece?: { type, id, offset } }` | itens por id, ou um pedaço de um item grande (desde 1.8.0, §23.5) |
@@ -2155,6 +2159,81 @@ Regras:
     arquivos (`read_file`/`list_dir` com as mesmas regras); `fs.*` só dispensam o modelo. O servidor vê
     o `kind`, quem pediu e o tamanho dos envelopes (dá para estimar o tamanho do arquivo pela soma dos
     pedaços), nunca nomes, caminhos nem conteúdo. O site não usa estes comandos (ainda).
+- **Ambiente do host (desde 1.28.0)**: num chat que roda em **outro** dispositivo (online com host
+  remoto ou em tolerância, §8; ou só ao vivo, §23), o que depende da máquina é **do host**: provedores
+  utilizáveis, lista de modelos e as informações deles (janela, preço, parâmetros e níveis de raciocínio
+  aceitos, modalidades), raiz e home, shell, sandbox, skills, estado dos conectores, cota das assinaturas
+  e modo de envio das tools. O controle remoto NÃO DEVE preencher essas opções e avisos com o próprio
+  ambiente; os **valores** continuam sendo os da config do chat (registro, §4.3.6, ou `chat.update`,
+  §23.7), editáveis de qualquer dispositivo. Quatro comandos, nenhum de conteúdo: sem janela, aceitos com
+  o agente rodando, sem dedupe (repetir é inofensivo; `chat.root` é idempotente), `payload.chatId` = o
+  `chat_id` do frame, só com o host online (abaixo), no limite de leituras em voo do controle remoto
+  (como `fs.*`). Recusa no formato do `fs.*` (`{ sv: 1, status: 'rejected', error, code? }`).
+  - `host.env { chatId }` →
+    ```ts
+    HostEnv = { sv: 1, status: 'accepted',
+      device: { client: 'desktop' | 'mobile', platform: 'linux' | 'windows' | 'macos' | 'android' | 'ios',
+                os: string /* ex.: "Windows 10.0.26200 (x64)" */, appVersion: string, protocol: string },
+      home: string,                                     // home do usuário no host (para mostrar "~/…")
+      root: { cwd: string, confine: boolean } | null,   // raiz e confinamento EFETIVOS do chat no host; null = sem raiz
+      shell: { name: 'zsh' | 'bash' | 'pwsh', version?: string, os?: string,
+               flavor?: 'git-bash' | 'windows-powershell' } | null,   // null = nenhum shell no host
+      bwrap: boolean,                                   // o sandbox do shell existe no host
+      providers: { id: string, available: boolean, reason?: string }[],  // registros `provider` com chat (§4.3.1); reason em pt-BR
+      skills: { name: string, description: string, origin: string, enabled: boolean }[],  // as que o host acha para este chat; origin = rótulo do local; enabled = ativa neste chat
+      mcp: { id: string, state: 'ready' | 'not_activated' | 'needs_login' | 'error', error?: string }[],  // por registro `mcp_server`
+      quota: { kind: 'claude-code' | 'antigravity' | 'chatgpt', providerId?: string,
+               windows: { id: string, label: string, usedPercent: number, resetsAt?: number }[], at: number }[],
+      toolSearch: { mode: 'native-anthropic' | 'native-openrouter' | 'local' | 'off', reason?: string } | null,  // modo da próxima request da sessão principal ('off' = tools completas, sem compactar); null = o host não soube dizer
+      contextWindow: number | null                      // janela efetiva da sessão principal no host
+    }
+    ```
+    `available: false` quando o host não consegue usar o provedor (CLI do motor ausente ou sem login,
+    ChatGPT sem login, URL inválida); `reason` diz o porquê ("Claude Code não está instalado no
+    <host>"). `quota` traz só leituras que o host já tem (nunca dispara consulta paga).
+  - `models.list { chatId, providerId, refresh? }` → `{ sv: 1, status: 'accepted', providerId,
+    fetchedAt: number, truncated: boolean, models: ModelInfo[] }` — a lista que o host usa (o cache dele;
+    `refresh: true` = buscar de novo), `ModelInfo` como no app (`id`, `name?`, `contextLength?`,
+    `maxOutputTokens?`, `promptPrice?`, `completionPrice?`, `supportsTools?`, `inputModalities?`,
+    `supportedParams?`, `reasoning?`, `endpoints?`). JSON ≤ `MODELS_LIST_MAX_JSON_BYTES`: acima, o host
+    corta o fim da lista e marca `truncated`. Recusa: `missing` (provedor desconhecido no host),
+    `unavailable` (o host não consegue usá-lo — `error` = o `reason` do `host.env` — ou a busca da lista
+    falhou nele, com o motivo no `error`), `invalid`.
+  - `fs.dirs { chatId, path }` → `{ sv: 1, status: 'accepted', dir: string, parent: string | null,
+    home: string, truncated: boolean, entries: { name: string, hidden?: true }[] }` — só **pastas**
+    (inclusive symlinks para pastas), em ordem alfabética, **sem** o confinamento do chat: serve para
+    escolher outra raiz. `path` absoluto no formato do host, `~`/`~/…` = home do host, vazio = a raiz atual
+    do chat (sem raiz, a home); `parent` = a pasta de cima (null na raiz do disco); teto de
+    `FS_LIST_MAX_ENTRIES` entradas e ~600 KiB de JSON. Recusa: `missing` (não existe / não é pasta),
+    `denied` (sem permissão de leitura), `invalid`.
+  - `chat.root { chatId, path }` → `{ sv: 1, status: 'accepted', cwd: string }` — o host aplica como a
+    troca de raiz na própria tela de configuração: `path` absoluto, pasta existente e legível (o `cwd`
+    devolvido é o caminho gravado); grava o `config.cwd` local dele (§4.4) e publica a raiz nova —
+    `hostCwd` no registro `chat` (§4.3.6) num chat online, novo anúncio com `hostCwd` (§23.4) num chat só
+    ao vivo. Recusa: `missing`, `denied`, `invalid`.
+  - **Cache no controle remoto**: as respostas ficam **só em memória**, por host e chat (nada em disco,
+    como o espelho dos chats ao vivo, §23.5); o controle remoto pede de novo ao abrir as configurações do
+    chat ou um seletor de modelo e quando o host muda. Host em tolerância/offline: usa a última resposta
+    desta execução do app, se houver; sem ela, os seletores mostram só o valor atual e o "ID livre".
+  - **Host celular**: o celular recusa comandos remotos nos chats que executa (salvo o `send` entre chats,
+    acima), então não responde a estes. O controle remoto deduz pelo `host.platform` (`android`/`ios`,
+    em `ChatState.host` e `LiveChat.host`): só provedores de API (motores e ChatGPT indisponíveis,
+    §4.3.1), sem raiz, sandbox, skills nem conectores stdio; valem as tools do celular e não as do
+    computador (§4.3.6). As listas de modelos de API ele mesmo busca (são iguais em qualquer aparelho).
+  - **Host < 1.28.0** (`comando desconhecido`): as listas de modelos de API o controle remoto busca ele
+    mesmo; o resto fica sem informação, com o aviso "atualize o app no <host>".
+  - **O que o controle remoto esconde** (DEVERIA): "Ver request" e as prévias montadas com o ambiente
+    local (bloco `<environment>`, definição das tools, conectores na request, texto padrão das tools); a
+    página de voz do chat (a chamada só roda no host); as ações que rodariam no próprio controle remoto
+    — testar o juiz do Smart-Approve, gerar título, atualizar o índice da memória, editar o contexto
+    capturado, logs e parada de processos; os atalhos para ativar ou entrar em conectores e os locais de
+    skills deste aparelho; num chat só ao vivo, apagar e "incluir a pasta" ao salvar como persona.
+  - Segurança: as mesmas de "Arquivos do host" (só a mesma conta, só o host atual; revogar corta).
+    `fs.dirs` lista nomes de pastas fora da raiz confinada, mas não é capacidade nova: qualquer
+    dispositivo da conta já pode desligar o confinamento do chat e listar o mesmo com `fs.list`, ou pedir
+    ao agente; `chat.root` faz o que "Alterar…" faz no host. O servidor vê o `kind`, quem pediu e os
+    tamanhos, nunca caminhos, nomes de provedores, modelos ou skills. Servidor < 1.28.0 recusa os quatro
+    `kind` com `invalid_request` (o controle remoto trata como host < 1.28.0).
 - **Só com o host online** (`host.status = online`): com host `grace`/`offline` → erro `host_offline` na
   hora; sem host → `no_host` (quem pode hospedar roda localmente, §8.7). Nada é guardado no servidor.
 - Entrega **no máximo uma vez**: o servidor mantém o comando só em memória, enquanto espera o resultado.
@@ -2443,7 +2522,7 @@ do servidor.
 | `kind` | Campos | Origem (`AgentEvent` do app) |
 |---|---|---|
 | `snapshot` | `{ sessions: { [sessionId]: { status, draft: StreamDraft \| null, tools: { [toolCallId]: { running, output?, judging? } }, compaction: { state, text? } \| null } }, queues: { [sessionId]: QueuedMessage[] }, approvals: ApprovalRequest[], questions: QuestionRequest[], retries: RetryRequest[], processes: ProcessInfo[], schedules?: ScheduleInfo[], skills: { name: string, description: string }[] }` (`schedules` desde 1.15.0) | estado completo do host |
-| `draft.delta` | `{ sessionId, streamId, off: { content, reasoning }, append: { content?, reasoning? }, toolCalls?: [{ index, id?, name?, argsAppend? }] }` | `draft` (diferença) |
+| `draft.delta` | `{ sessionId, streamId, off: { content, reasoning }, append: { content?, reasoning? }, toolCalls?: [{ index, id?, name?, argsAppend? }], thinking?: 'open' \| 'closed' }` (`thinking` desde 1.28.0) | `draft` (diferença) |
 | `draft.end` | `{ sessionId, streamId }` | `draft` com `null` |
 | `session` | `{ session: Session }` | `session-created/updated` (status ao vivo) |
 | `tool` | `{ sessionId, toolCallId, running, output?, judging? }` | `tool-running` |
@@ -2462,6 +2541,15 @@ Num chat só ao vivo o `snapshot` ganha `live: { lseq }` (o `lseq` atual do host
 - **Deltas**: `off` = tamanho que o receptor deve ter antes de aplicar (`content`/`reasoning`). Diferente
   → pede `stream.resync`. `streamId` muda a cada resposta do assistente. O host envia deltas a no
   máximo ~10/s por sessão (junta o texto) e um `snapshot` a cada 50 eventos ou 10 s rodando.
+- **Raciocínio sem texto (desde 1.28.0)**: alguns modelos abrem um bloco de raciocínio sem mandar o
+  texto dele (Claude ≥ 4.7 com raciocínio omitido; os motores de assinatura). Sem texto, o receptor não
+  saberia que o modelo está "pensando". O host manda `thinking` no `draft.delta` quando o estado do
+  bloco muda — `'open'` ao abrir, `'closed'` ao fechar (ou quando começa o conteúdo ou uma tool call) —
+  e o `StreamDraft` do `snapshot` PODE levar o mesmo campo `thinking` com o estado atual. O receptor
+  marca o início e o fim do "Pensando…" com o próprio relógio, na hora em que recebe. Receptores
+  < 1.28.0 ignoram o campo (como antes: sem "Pensando…" quando não há texto).
+- **Nomes das tools no draft**: o draft leva os nomes do app (os mesmos da mensagem persistida, §4.3.8),
+  nunca nomes internos de um motor (ex.: o prefixo da ponte MCP do Claude Code).
 - **Buracos**: receptor vê `n` pulando, ou acabou de se inscrever/reconectar → `stream.resync` → o
   servidor manda `stream.resync_request` ao host → o host envia um `snapshot` (com `n` seguinte).
 - Mensagens persistidas **não** vão pelo stream: chegam como registros (`sync.changes`) quase ao mesmo
@@ -2933,7 +3021,8 @@ sequenceDiagram
 | `HANDOVER_FORCE_TIMEOUT_S` | 20 |
 | `COMMAND_RESULT_TIMEOUT_S` | 30 |
 | `COMMAND_MAX_BYTES` | 1 MiB (envelope de `remote.send`, `remote.result` e `host.release.forwarded[]`) |
-| `FS_READ_CHUNK_BYTES` / `FS_READ_MAX_FILE_BYTES` / `FS_LIST_MAX_ENTRIES` (host, §8.6) | 512 KiB por `fs.read` / 200 MiB por arquivo / 5000 entradas |
+| `FS_READ_CHUNK_BYTES` / `FS_READ_MAX_FILE_BYTES` / `FS_LIST_MAX_ENTRIES` (host, §8.6) | 512 KiB por `fs.read` / 200 MiB por arquivo / 5000 entradas (também `fs.dirs`) |
+| `MODELS_LIST_MAX_JSON_BYTES` (host, `models.list`, §8.6, desde 1.28.0) | 600 KiB |
 | `TOMBSTONE_RETENTION_DAYS` | 180 |
 | `PUSH_RECEIPT_TTL_DAYS` | 7 |
 | `BLOB_ORPHAN_GRACE_H` | 24 |
@@ -3076,6 +3165,7 @@ gastem o limite do dono do e-mail ou o bloqueiem.
 | 1.25.0 | 2026-12-08 | Adição compatível — **subagente isolado num worktree** (§4.3.6): `delegate_task.worktree` (repositórios em que o subagente trabalha numa cópia própria do git, partindo do estado atual com as mudanças não commitadas) e a tool `subagent_changes` (`show`/`apply`/`discard` do patch que ele deixou; só no computador, vem com o `delegate_task`, fora de `enabledTools`). Nada é commitado; aplicar mostra conflitos. Hosts < 1.25.0 e o celular ignoram o parâmetro. O host PODE apagar sozinho subagentes parados há mais de 30 dias (só quem hospeda; leitores aguentam `subSessionId` de sessão apagada). Sem mudança no servidor além da versão. |
 | 1.26.0 | 2026-12-08 | Mudança compatível — **mensagens entre chats de dispositivos diferentes** (§8.6, §23.10): o `list_chats` separa os chats deste dispositivo dos executados agora por outro dispositivo conectado (online com host `online` e só ao vivo anunciados — estes também viram destino, pelo `send` com o `epoch` ao vivo, §23.7); destino em outro dispositivo nunca tem `wait_for_reply` (a tool responde na hora; a resposta, se o agente de lá quiser, volta como mensagem entre chats — sem resposta automática; o app mobile deixa de ler a resposta pelo sync); o celular passa a aceitar o `send` com `meta` `inter-chat` nos chats que executa (só em primeiro plano; o resto do controle remoto continua recusado); a dica de resposta do cabeçalho só quando a origem é alcançável pelo destino, e mais forte quando o remetente pediu `wait_for_reply` ("o remetente queria aguardar a sua resposta…"). Sem fila. Remetentes < 1.26.0 não listam chats só ao vivo de outros dispositivos; celulares < 1.26.0 recusam a mensagem com o motivo de sempre. Sem mudança no servidor além da versão. |
 | 1.27.0 | 2026-12-09 | Mudança compatível — **limite entre chats por tempo** (§8.6): o teto fixo de 3 saltos (uma conversa entre dois agentes parava antes da 2ª resposta) sai (`LIMITS.interChatMaxHops` removido; os saltos ficam só para exibir) e entra uma janela móvel por par de chats — no máximo `LIMITS.interChatWindowMax` (3) mensagens entre os mesmos dois chats, nos dois sentidos, em qualquer `LIMITS.interChatWindowMs` (60 s), cada uma deixando de contar 60 s depois; o remetente confere antes de enviar e o erro da tool diz o limite e quanto esperar. Host ≤ 1.26.0 continua recusando a partir do 4º salto, com o erro de sempre ao remetente; nenhum formato muda. |
+| 1.28.0 | 2026-12-09 | Adição compatível — **ambiente do host no controle remoto** (§8.6, "Ambiente do host"): num chat que roda em outro dispositivo, o que depende da máquina (provedores utilizáveis, modelos e as informações deles, raiz e home, shell, sandbox, skills, conectores, cota, modo de envio das tools) vem do host, nunca do controle remoto. Quatro `kind` novos, sem janela: `host.env` (o ambiente), `models.list` (a lista de modelos de um provedor como o host a vê), `fs.dirs` (pastas do host fora do confinamento, para escolher a raiz) e `chat.root` (troca a raiz no host e publica o `hostCwd` novo). Host celular não responde: o controle remoto deduz pela plataforma. O controle remoto esconde "Ver request", as prévias montadas com o ambiente local, a página de voz e as ações que rodariam nele. `send`/`force` ganham `meta.voice` (marca de ditado). Streaming (§11): `draft.delta` (e o draft do `snapshot`) ganha `thinking` (`'open'`/`'closed'`), para o "Pensando…" de raciocínio sem texto chegar ao controle remoto; o draft leva os nomes de tools do app, nunca os internos de um motor. Constante `MODELS_LIST_MAX_JSON_BYTES`. O servidor precisa aceitar os quatro `kind` antes dos apps (servidor antigo → `invalid_request`, tratado como host antigo). |
 | 1.16.0 | 2026-11-16 | Adição compatível — **previsão do tempo**: tool `weather` (`place`/`country`, `latitude`+`longitude` ou a posição do aparelho que a fornece — o celular, com a aprovação de localização dele; `days`, `hours`, `past_days`), pelo Open-Meteo (geocodificação + previsão, sem chave; crédito CC BY 4.0 na saída) ou, escolhido em "Tempo e mapas", pelo Google (Maps Experience agent tools, um pedido por momento, atribuição na saída; o que ele não cobre e as falhas dele vão ao Open-Meteo); no padrão de tools do app, em qualquer aparelho, sem aprovação; chat antigo sem ela herda (§4.3.6). Settings novos `weatherProvider` e `googleMapsApiKey` (§4.3.2; apps < 1.16.0 ignoram os ids). Apps < 1.16.0 mostram a tool como desconhecida. Sem mudança no servidor além da versão. |
 | 1.15.0 | 2026-11-15 | Adição compatível — **agendamentos**: tools `schedule` (lembrete e/ou tool num horário fixo, daqui a X ou a cada X, com `times`), `schedule_list` e `schedule_stop` (só no computador, só na sessão principal; §4.3.6), item de aprovação `schedule` (padrão perguntar; vale o mais restritivo entre ele e a tool agendada; §4.3.2), mensagens `meta.kind: 'schedule'` (disparo que acorda o agente; aviso de cancelamento que não acorda) com `MessageMeta.schedule` (§4.3.8). Estado só do host e só com o app aberto (tabela local, §4.4): fechar o app ou o chat ir para outro aparelho cancela, com aviso. Stream: `snapshot.schedules` e o evento `schedules` (§11); comando `schedule.stop` (§8.6) — o servidor passa a aceitar o tipo. Apps < 1.15.0 mostram as tools como desconhecidas e as mensagens como sintéticas genéricas (vão ao modelo). |
 | 1.14.0 | 2026-11-15 | Adição compatível — **conectores (servidores MCP)**: registro `mcp_server` (LWW por campo; cadastro da conta: transporte stdio/HTTP, OAuth, aprovação por conector/tool, teto, última lista de tools vista) e a escolha por persona/chat em `ChatConfig.mcpServers` (unidade da herança por conector) e `mcpSubagents` (§4.3.10, §4.3.6). Estado do aparelho nunca sincronizado: stdio só roda depois de "Ativar neste computador" (comando exato; muda → confirma de novo), login OAuth e tokens por aparelho (`mcpLocal`/`mcpAuth`, §4.4). Servidor: aceita o tipo e anuncia `features.mcpServers` (§6.2); clientes só enviam o tipo com a feature. Merge do primeiro login deduplica conectores pelo nome e remapeia as chaves de `mcpServers` (§12). Conector ligado conta como ferramenta local na troca de host (§8.9). Apps < 1.14.0 ignoram o tipo (opaco) e preservam os campos da config. |
@@ -3661,7 +3751,8 @@ esquecer as mais antigas (e responder `reset`).
   = congelar; `presetId: <id>` = trocar de persona, mantendo `overrides` — um chat ainda não migrado é
   migrado antes contra a persona atual) → `{ sv: 1, status: 'accepted' }`, ou `rejected` com `error` em texto. Nos
   chats online, renomear/editar continua sendo o registro `chat` (§4.3.6) — o servidor recusa
-  `chat.update` sem vínculo ao vivo.
+  `chat.update` sem vínculo ao vivo. A raiz não passa por aqui: desde 1.28.0 ela é trocada por
+  `chat.root` (§8.6, "Ambiente do host"), nos dois tipos de chat.
 - **Entre chats** (§8.6): um agente noutro dispositivo PODE mandar `send` com `meta` a um chat ao vivo
   que o dispositivo dele conhece pelo anúncio; a resposta não pode ser lida dos registros (não há).
 - **Push** (§22.5): o host avisa como em qualquer chat; o `from_device_id` do comando decide o "turno do

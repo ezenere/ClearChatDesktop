@@ -57,6 +57,15 @@ import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, parsePanelWidth } from '../lib/pa
 import { VOICE_CALL_INACTIVE, type VoiceCallState } from '@shared/voice'
 import { SECTION_PAGE } from '../lib/configPages'
 import { splitPath } from '../lib/pageTree'
+import {
+  hostEnvKey,
+  hostModelsKey,
+  loadingEnvEntry,
+  nextEnvEntry,
+  nextModelsEntry,
+  remoteChatOf,
+  type HostEnvEntry
+} from '../lib/hostEnv'
 
 export type View = { kind: 'new' } | { kind: 'chat'; chatId: string; sessionId: string }
 
@@ -292,6 +301,13 @@ interface State {
   sync: SyncStatus | null
   /** Sync: host de execução / divergência por chat. */
   chatHosts: Record<string, ChatHostInfo>
+  /**
+   * Ambiente do HOST dos chats remotos (protocolo 1.28.0, §8.6 "Ambiente do host"): só em memória,
+   * por host e chat (`hostEnvKey`) — a última resposta desta execução vale com o host offline.
+   */
+  hostEnvs: Record<string, HostEnvEntry>
+  /** Listas de modelos como o host as vê: só em memória, por host e provedor (`hostModelsKey`). */
+  hostModels: Record<string, ModelsEntry>
   /** Chats só ao vivo de OUTROS dispositivos (§23 — só memória). */
   liveChats: LiveChatView[]
   /** Chat ao vivo sendo aberto (histórico vindo do host). */
@@ -421,6 +437,17 @@ interface Actions {
   retryConnection(id: string): Promise<void>
   cancelRetry(id: string): Promise<void>
   loadModels(providerId: string, force?: boolean): Promise<void>
+  /** Chat remoto: pede o ambiente ao host (`force` = mesmo com uma resposta desta execução). */
+  loadHostEnv(chatId: string, force?: boolean): Promise<void>
+  /** Chat remoto: a lista de um provedor como o host a vê (`force` = pedir de novo; refresh lá). */
+  loadHostModels(
+    chatId: string,
+    providerId: string,
+    force?: boolean,
+    refresh?: boolean
+  ): Promise<void>
+  /** Chat remoto: troca a raiz NO HOST (`chat.root`) → o caminho gravado, ou a falha (texto). */
+  setHostRoot(chatId: string, path: string): Promise<{ cwd: string } | { error: string }>
   /** Painel direito (a árvore de arquivos do chat). */
   setPanel(open: boolean): void
   /** Largura do painel lateral; `persist` grava (fim do arraste, teclado, duplo clique). */
@@ -660,6 +687,8 @@ export const useStore = create<Store>()((set, get) => ({
   mcpElicits: [],
   sync: null,
   chatHosts: {},
+  hostEnvs: {},
+  hostModels: {},
   liveChats: [],
   liveOpening: {},
   remoteSending: {},
@@ -1470,6 +1499,75 @@ export const useStore = create<Store>()((set, get) => ({
     }
   },
 
+  async loadHostEnv(chatId, force) {
+    const r = remoteChatOf(
+      get().chats.find((c) => c.id === chatId),
+      get().chatHosts[chatId]
+    )
+    if (!r) return
+    const key = hostEnvKey(r)
+    const cur = get().hostEnvs[key]
+    // sem forçar: a resposta desta execução vale; uma falha (host offline) tenta de novo
+    if (cur?.status === 'loading' || (!force && cur && cur.status !== 'error')) return
+    set((s) => ({ hostEnvs: { ...s.hostEnvs, [key]: loadingEnvEntry(cur) } }))
+    let res: Awaited<ReturnType<typeof api.sync.hostEnv>>
+    try {
+      res = await api.sync.hostEnv(chatId)
+    } catch (err) {
+      res = { ok: false, reason: 'error', message: errorMessage(err) }
+    }
+    set((s) => ({
+      hostEnvs: { ...s.hostEnvs, [key]: nextEnvEntry(s.hostEnvs[key], res, Date.now()) }
+    }))
+  },
+
+  async loadHostModels(chatId, providerId, force, refresh) {
+    const r = remoteChatOf(
+      get().chats.find((c) => c.id === chatId),
+      get().chatHosts[chatId]
+    )
+    if (!r || !providerId) return
+    const key = hostModelsKey(r, providerId)
+    const cur = get().hostModels[key]
+    if (cur?.status === 'loading' || (!force && cur && cur.status !== 'error')) return
+    set((s) => ({
+      hostModels: { ...s.hostModels, [key]: { status: 'loading', list: cur?.list ?? [] } }
+    }))
+    let res: Awaited<ReturnType<typeof api.sync.hostModels>>
+    try {
+      res = await api.sync.hostModels(chatId, providerId, !!refresh)
+    } catch (err) {
+      res = { ok: false, reason: 'error', message: errorMessage(err) }
+    }
+    set((s) => ({ hostModels: { ...s.hostModels, [key]: nextModelsEntry(cur, res) } }))
+  },
+
+  async setHostRoot(chatId, path) {
+    let res: Awaited<ReturnType<typeof api.sync.hostSetRoot>>
+    try {
+      res = await api.sync.hostSetRoot(chatId, path)
+    } catch (err) {
+      return { error: errorMessage(err) }
+    }
+    if (!res.ok) return { error: res.message }
+    const cwd = res.cwd
+    // a resposta do host desta execução passa a ter a raiz nova (o hostCwd / anúncio chega depois)
+    const r = remoteChatOf(
+      get().chats.find((c) => c.id === chatId),
+      get().chatHosts[chatId]
+    )
+    if (r) {
+      const key = hostEnvKey(r)
+      set((s) => {
+        const cur = s.hostEnvs[key]
+        if (!cur?.env) return {}
+        const root = { cwd, confine: cur.env.root?.confine ?? true }
+        return { hostEnvs: { ...s.hostEnvs, [key]: { ...cur, env: { ...cur.env, root } } } }
+      })
+    }
+    return { cwd }
+  },
+
   setPanel(open) {
     set({ panelOpen: open })
   },
@@ -1808,9 +1906,10 @@ function applyEvent(e: AgentEvent): void {
             }
           }
         }
-        // a resposta gravada substitui o rascunho segurado no MESMO render (sem piscar)
-        const fromDraft =
-          e.type === 'message-added' && m.role === 'assistant' && releaseHeldDraft(sid)
+        // a resposta gravada substitui o rascunho segurado no MESMO render (sem piscar) — também
+        // quando ela chega como atualização (controle remoto: o espelho manda o `draft: null` antes
+        // da mensagem, nova ou atualizada; aqui o runner nunca atualiza uma mensagem entre os dois)
+        const fromDraft = m.role === 'assistant' && releaseHeldDraft(sid)
         if (e.type === 'message-added') {
           arrivedMessages.add(e.message.id)
           for (const old of arrivedMessages) {
@@ -1864,7 +1963,8 @@ function applyEvent(e: AgentEvent): void {
       })
       break
     case 'draft':
-      if (e.draft === null && useStore.getState().drafts[e.sessionId]) {
+      // `persisted` (controle remoto): a mensagem gravada deste rascunho já está na tela — sai já
+      if (e.draft === null && !e.persisted && useStore.getState().drafts[e.sessionId]) {
         // fim do stream: segura o rascunho até a mensagem gravada chegar (ver DRAFT_HOLD_MS)
         const sid = e.sessionId
         releaseHeldDraft(sid)

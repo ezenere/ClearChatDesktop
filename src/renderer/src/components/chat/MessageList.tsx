@@ -56,6 +56,7 @@ import {
 import type { ApprovalRequest, Session, StoredMessage, StreamDraft } from '@shared/types'
 import { isTypedUserMessage } from '@shared/smartApproveContext'
 import { api } from '../../lib/api'
+import { useModelsEntry } from '../../lib/chatEnv'
 import {
   cn,
   formatCost,
@@ -116,7 +117,7 @@ import {
 } from '../../lib/branchView'
 import { useHostInfo } from '../sync/hooks'
 import { BranchSwitcher } from './BranchSwitcher'
-import { reasoningHeader } from '../../lib/reasoning'
+import { draftAnswering, draftHasReasoning, reasoningHeader } from '../../lib/reasoning'
 import { CallMarker, EndCallLine, VoiceBadge } from './VoiceMarks'
 import { ShellDoneCard } from './ShellDoneCard'
 import { contributeCtx } from '../../lib/contextMenu'
@@ -1585,8 +1586,8 @@ function assistantBlocks(m: StoredMessage, results: Map<string, StoredMessage>):
 
 /** Os blocos do rascunho (a mesma ordem do `DraftView`). */
 function draftBlocks(d: StreamDraft): BlockKind[] {
-  const thinking = !!d.reasoning || d.reasoningStartedAt != null
-  const live = !d.content && !d.toolCalls.length && d.reasoningEndedAt == null
+  const thinking = draftHasReasoning(d)
+  const live = !draftAnswering(d)
   const out: BlockKind[] = []
   if (thinking) out.push('reasoning')
   if (d.content || (!d.toolCalls.length && !(thinking && live))) out.push('text')
@@ -1903,8 +1904,9 @@ const DraftView = memo(function DraftView({
   const clock = useStore((s) => s.reasoningClocks[ctx.sessionId])
   const inCall = useStore((s) => s.voiceCall.active && s.voiceCall.sessionId === ctx.sessionId)
   // raciocínio: o texto dele ou, sem texto (bloco omitido da Messages API), as marcas do stream
-  const thinking = !!draft.reasoning || draft.reasoningStartedAt != null
-  const live = !draft.content && !draft.toolCalls.length && draft.reasoningEndedAt == null
+  // (local) ou o `thinking` do stream ao vivo (controle remoto)
+  const thinking = draftHasReasoning(draft)
+  const live = !draftAnswering(draft)
   const hasTools = draft.toolCalls.length > 0
   // mesma ordem e mesmo trilho da resposta gravada (raciocínio · texto · tools)
   const items: { key: string; kind: BlockKind; el: ReactNode; live?: boolean }[] = []
@@ -2092,7 +2094,7 @@ export function MessageList({
     const chat = s.chats.find((c) => c.id === chatId)
     return chat ? sessionProviderId(chat.config, session) : ''
   })
-  const modelList = useStore((s) => (providerId ? s.models[providerId]?.list : undefined))
+  const modelList = useModelsEntry(providerId || null, { load: false })?.list
   const modelNames = useMemo(() => {
     const m = new Map<string, string>()
     for (const x of modelList ?? []) if (x.name) m.set(x.id, x.name)

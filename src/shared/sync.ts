@@ -9,6 +9,8 @@ export const OFFICIAL_SYNC_URL = 'https://clear.ezenere.com'
 export const OFFICIAL_SYNC_LABEL = 'clear.ezenere.com'
 /** Faixa de versões do protocolo que este app fala. */
 export const SYNC_PROTOCOL = 1
+/** Versão do contrato que este app implementa (docs/SYNC_PROTOCOL.md; vai no `host.env`, §8.6). */
+export const SYNC_PROTOCOL_VERSION = '1.28.0'
 
 export type SyncServerKind = 'official' | 'self'
 
@@ -166,7 +168,18 @@ export type ChatHostMode = 'off' | 'local' | 'remote' | 'host-offline' | 'offlin
 export interface ChatHostInfo {
   chatId: string
   mode: ChatHostMode
-  host: { deviceId: string; name: string; status: HostStatus; self: boolean } | null
+  /**
+   * `platform` (desde 1.28.0 no app; o servidor já mandava em `ChatState.host` / `LiveChat.host`):
+   * `linux`/`windows`/`macos`/`android`/`ios` — host celular é deduzido por ela (§8.6 "Ambiente do
+   * host"). Ausente/vazia = desconhecida.
+   */
+  host: {
+    deviceId: string
+    name: string
+    status: HostStatus
+    self: boolean
+    platform?: string
+  } | null
   running: boolean
   pinned: boolean
   epoch: number

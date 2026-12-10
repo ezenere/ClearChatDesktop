@@ -53,6 +53,7 @@ import {
 import { useStore } from '../../store'
 import { ProviderQuota } from '../chat/QuotaChip'
 import { requestQuota } from '../../lib/useEngineQuota'
+import { useHostPickerSource } from '../../lib/chatEnv'
 import { Popover } from './layers'
 import { Button, IconButton, Spinner } from './controls'
 import { Tip } from './Tooltip'
@@ -134,14 +135,17 @@ export function ModelPicker({
   const chatProviders = useMemo(() => allProviders.filter(isChatProvider), [allProviders])
   const storeModels = useStore((s) => s.models)
   const storeLoad = useStore((s) => s.loadModels)
-  const providers: PickerProvider[] = source?.providers ?? chatProviders
-  const models = source?.models ?? storeModels
+  // chat que roda em outro dispositivo (1.28.0): provedores e listas do HOST
+  const host = useHostPickerSource(!source)
+  const src = source ?? host
+  const providers: PickerProvider[] = src?.providers ?? chatProviders
+  const models = src?.models ?? storeModels
   const loadModels = useMemo(
     () =>
-      source
-        ? (id: string, force?: boolean): void => source.load(id, force)
+      src
+        ? (id: string, force?: boolean): void => src.load(id, force)
         : (id: string, force?: boolean): void => void storeLoad(id, force),
-    [source, storeLoad]
+    [src, storeLoad]
   )
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
 
@@ -184,8 +188,8 @@ export function ModelPicker({
   // lista aberta: a cota de cada provedor de assinatura (os anéis no cabeçalho do grupo), mesmo os
   // que estão fora da área visível — o main segura em uma leitura por motor/login a cada 2 min
   useEffect(() => {
-    if (open && !source) for (const p of chatProviders) requestQuota(p)
-  }, [open, source, chatProviders])
+    if (open && !source && !host) for (const p of chatProviders) requestQuota(p)
+  }, [open, source, host, chatProviders])
 
   const collapsed = useMemo(() => {
     const c = new Set(stored)
@@ -239,7 +243,9 @@ export function ModelPicker({
   )
 
   const openList = (): void => {
-    for (const p of providers) void loadModels(p.id)
+    // chat remoto: abrir o seletor pede de novo ao host o ambiente e as listas
+    if (host) host.onOpen()
+    else for (const p of providers) void loadModels(p.id)
     setStored(loadCollapsed())
     setForcedOpen(selected?.providerId ?? null)
     setQuery('')
@@ -359,11 +365,13 @@ export function ModelPicker({
               {r.name}
             </span>
             <span className="shrink-0 text-[11px] text-faint tabular-nums">
-              {r.status === 'ok' || r.total > 0
-                ? searching
-                  ? `${r.shown} de ${r.total}`
-                  : r.total
-                : ''}
+              {r.unavailable
+                ? 'indisponível'
+                : r.status === 'ok' || r.total > 0
+                  ? searching
+                    ? `${r.shown} de ${r.total}`
+                    : r.total
+                  : ''}
             </span>
             {/* assinatura (Claude Code / Antigravity / ChatGPT) com leitura: os anéis da cota */}
             {!source && <ProviderQuota providerId={r.providerId} />}
@@ -478,6 +486,15 @@ export function ModelPicker({
               <>
                 <Spinner className="size-3" /> Carregando modelos…
               </>
+            ) : r.status === 'unavailable' ? (
+              <span
+                data-testid="model-provider-unavailable"
+                className="flex min-w-0 flex-1 items-center gap-1.5 text-subtle"
+                title={r.error}
+              >
+                <TriangleAlert className="size-3 shrink-0 text-warning" />
+                <span className="truncate">{r.error}</span>
+              </span>
             ) : r.status === 'error' ? (
               <>
                 <span className="min-w-0 flex-1 truncate text-warning" title={r.error}>

@@ -1,6 +1,5 @@
 // Hooks das chamadas laterais (juiz, resumidor, título): política de raciocínio do modelo escolhido
 // e a request exata para o (i) "Enviado à API". Mesma lógica do main (@shared/sideReasoning).
-import { useEffect } from 'react'
 import { providerKind } from '@shared/providerKinds'
 import {
   planSideCall,
@@ -11,6 +10,7 @@ import {
 } from '@shared/sideReasoning'
 import { sideCacheNote, sideWireMessages, type SideMessage } from '@shared/sideCache'
 import { useStore } from '../store'
+import { useChatEnv, useModelInfo } from './chatEnv'
 
 /** Política de raciocínio da chamada lateral para o par provedor + modelo (null = sem modelo). */
 export function useSideReasoning(
@@ -18,15 +18,11 @@ export function useSideReasoning(
   model: string | null | undefined
 ): SideReasoning | null {
   const provider = useStore((s) => s.providers.find((p) => p.id === providerId))
-  const info = useStore((s) =>
-    providerId && model ? s.models[providerId]?.list.find((m) => m.id === model) : undefined
-  )
+  // metadados do /models (OpenRouter: reasoning.mandatory/supported_efforts) — mesmo cache do
+  // seletor; num chat remoto (1.28.0), a lista do HOST
+  const { remote } = useChatEnv()
   const loaded = useStore((s) => (providerId ? !!s.models[providerId] : true))
-  const loadModels = useStore((s) => s.loadModels)
-  // metadados do /models (OpenRouter: reasoning.mandatory/supported_efforts) — mesmo cache do seletor
-  useEffect(() => {
-    if (provider && !loaded) void loadModels(provider.id)
-  }, [provider, loaded, loadModels])
+  const info = useModelInfo(provider ? provider.id : null, model, { load: !!remote || !loaded })
   if (!provider || !model?.trim()) return null
   return sideReasoning({ kind: providerKind(provider), model, info })
 }
@@ -49,9 +45,7 @@ export function useSideRequestPreview(input: {
   const { providerId, messages } = input
   const model = input.model?.trim() || '<modelo>'
   const provider = useStore((s) => s.providers.find((p) => p.id === providerId))
-  const info = useStore((s) =>
-    providerId ? s.models[providerId]?.list.find((m) => m.id === model) : undefined
-  )
+  const info = useModelInfo(providerId, model, { load: false })
   const kind = provider ? providerKind(provider) : 'openai'
   const plan = planSideCall({ ...input, kind, model, info })
   const endpoint = kind === 'anthropic' ? 'messages' : 'chat/completions'

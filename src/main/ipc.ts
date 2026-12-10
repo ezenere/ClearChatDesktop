@@ -52,6 +52,7 @@ import type {
   QuestionAnswer
 } from '@shared/types'
 import {
+  applyLocalChatUpdate,
   chatOfMessage,
   chatOfSession,
   gateById,
@@ -964,15 +965,10 @@ export function registerIpc(): void {
           config: { ...cur.config, ...(patch?.config ?? {}) }
         }
       }
-      const { chat, modelChanged } = chatsRepo.update(id, patch ?? {})
-      // raiz escolhida neste dispositivo (chat vindo de outro): não pergunta mais ao virar host
-      if (patch?.config?.cwd) syncEngine()?.setChatRow(id, { cwd_confirmed: 1 })
-      if (modelChanged && chat.mainSessionId) {
-        const s = sessionsRepo.setModel(chat.mainSessionId, chat.config.model)
-        if (s) emit({ type: 'session-updated', session: s })
-      }
-      emit({ type: 'chat-updated', chat })
-      return chat
+      // o mesmo caminho do chat.update ao vivo e do chat.root de um controle remoto (sync/index.ts):
+      // raiz escolhida aqui não pergunta mais ao virar host e, se este dispositivo executa o chat,
+      // vira o `hostCwd` / anúncio novo
+      return applyLocalChatUpdate(id, patch ?? {})
     },
     [IPC.chats.delete]: async (id: string) => {
       const e = syncEngine()

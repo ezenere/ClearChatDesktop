@@ -28,6 +28,7 @@ import type {
 } from './sync'
 import type { UpdateStatus } from './updates'
 import type { RemoteDirResult, RemoteReadResult } from './remoteFs'
+import type { HostDirsResult, HostEnvResult, HostModelsResult, HostRootResult } from './hostEnv'
 import type { SkillsDiscoverOptions, SkillsDiscovery, SkillsSettings } from './skills'
 import type {
   Memory,
@@ -268,6 +269,10 @@ export const IPC = {
     hostSkills: 'sync:hostSkills',
     remoteListDir: 'sync:remoteListDir',
     remoteReadFile: 'sync:remoteReadFile',
+    hostEnv: 'sync:hostEnv',
+    hostModels: 'sync:hostModels',
+    hostDirs: 'sync:hostDirs',
+    hostSetRoot: 'sync:hostSetRoot',
     liveChats: 'sync:liveChats',
     liveOpen: 'sync:liveOpen',
     liveAttach: 'sync:liveAttach',
@@ -1640,6 +1645,18 @@ export interface ClearApi {
       offset: number,
       length: number
     ): Promise<RemoteReadResult>
+    /**
+     * Controle remoto (§8.6 "Ambiente do host", 1.28.0): o ambiente do HOST do chat (provedores,
+     * raiz e home, shell, sandbox, skills, conectores, cota…). Host celular ou < 1.28.0 → deduzido
+     * pela plataforma (`source: 'inferred'`). Nunca rejeita: falha vem no resultado.
+     */
+    hostEnv(chatId: string): Promise<HostEnvResult>
+    /** A lista de modelos de um provedor como o host a vê (`refresh` = buscar de novo lá). */
+    hostModels(chatId: string, providerId: string, refresh?: boolean): Promise<HostModelsResult>
+    /** Pastas do host para escolher a raiz (`fs.dirs`): `''` = raiz do chat, `~` = home. */
+    hostDirs(chatId: string, path: string): Promise<HostDirsResult>
+    /** Troca a raiz do chat no host (`chat.root`), como "Alterar…" na tela dele. */
+    hostSetRoot(chatId: string, path: string): Promise<HostRootResult>
     /** Chats só ao vivo de OUTROS dispositivos (§23.4 — só memória). */
     liveChats(): Promise<LiveChatView[]>
     /** Abre um chat ao vivo de outro dispositivo (histórico vindo do host, §23.5). */

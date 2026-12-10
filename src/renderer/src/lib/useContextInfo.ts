@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react'
+import { useMemo } from 'react'
 import {
   autoCompactThreshold,
   compactThreshold,
@@ -11,6 +11,7 @@ import { sessionProviderId } from '@shared/models'
 import type { Chat, Session } from '@shared/types'
 import { selectMessages, useStore } from '../store'
 import { useBranchView } from './useBranchView'
+import { useChatEnv, useModelsEntry } from './chatEnv'
 
 export interface ContextInfo {
   usage: ContextUsage | null
@@ -33,16 +34,16 @@ export function useContextInfo(chat: Chat, session: Session): ContextInfo {
   const all = useStore(selectMessages(session.id))
   const messages = useBranchView(session, all).path
   const providerId = sessionProviderId(chat.config, session)
-  const models = useStore((s) => s.models[providerId]?.list)
-  const loadModels = useStore((s) => s.loadModels)
-  useEffect(() => {
-    if (providerId) void loadModels(providerId)
-  }, [providerId, loadModels])
+  // num chat remoto (1.28.0): a lista do HOST e, na principal, a janela efetiva que o host usa
+  const models = useModelsEntry(providerId || null)?.list
+  const { remote, env } = useChatEnv()
+  const hostWindow = remote && session.depth === 0 ? (env?.contextWindow ?? null) : null
   return useMemo(() => {
     const usage = contextUsage(messages)
-    const window = resolveContextWindow(chat.config, session, models)
-    const fromModel = models?.find((m) => m.id === session.model)?.contextLength
     const override = chat.config.contextWindow && chat.config.contextWindow > 0
+    const window =
+      hostWindow && !override ? hostWindow : resolveContextWindow(chat.config, session, models)
+    const fromModel = models?.find((m) => m.id === session.model)?.contextLength
     const source: ContextInfo['source'] = !window
       ? null
       : session.depth === 0
@@ -61,5 +62,5 @@ export function useContextInfo(chat: Chat, session: Session): ContextInfo {
       autoThreshold: autoCompactThreshold(chat.config),
       canCompact: hasCompactableHistory(messages)
     }
-  }, [messages, models, chat.config, session])
+  }, [messages, models, chat.config, session, hostWindow])
 }

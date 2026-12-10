@@ -3,7 +3,9 @@
 // modo headless (stream-json no stdin/stdout) sem chamar modelo nenhum.
 // - FAKE_CLAUDE_LOG: arquivo onde grava {args, stdin, cwd, env} de cada execução (JSON por linha);
 // - FAKE_CLAUDE_SCENARIO: 'text' (padrão) | 'tool' (chama read_file pela ponte MCP e responde com o
-//   resultado) | 'error' (resultado com erro) | 'hang' (não responde — para testar o cancelamento).
+//   resultado) | 'think-tool' (como 'tool', com um bloco de raciocínio vazio e texto antes da tool
+//   na mesma resposta) | 'error' (resultado com erro) | 'hang' (não responde — para testar o
+//   cancelamento).
 // - Fila como a do CLI real (2.1.337): mensagem com `uuid` → `command_lifecycle` queued/started/
 //   completed; no cenário 'tool', o que chegou durante a tool é absorvido depois do resultado dela
 //   (`absorb: false` = não absorve: vira um turno seguinte); `toolDelayMs` atrasa a chamada da tool;
@@ -303,6 +305,50 @@ async function turn(msg, followUp) {
       subtype: 'success',
       is_error: false,
       result: 'o código é X',
+      session_id: sessionId,
+      usage: {}
+    })
+    return
+  }
+  if (scenario === 'think-tool') {
+    // como o Opus com raciocínio omitido: bloco de raciocínio VAZIO, texto e uma tool da ponte na
+    // mesma resposta; depois do resultado, a resposta final
+    se({
+      type: 'message_start',
+      message: { id: 'm1', model: `claude-${model}`, usage: { input_tokens: 10 } }
+    })
+    se({ type: 'content_block_start', index: 0, content_block: { type: 'thinking', thinking: '' } })
+    se({ type: 'content_block_stop', index: 0 })
+    se({ type: 'content_block_start', index: 1, content_block: { type: 'text', text: '' } })
+    for (const part of ['Achei o PR. ', 'Vejo o que entrou nele:'])
+      se({ type: 'content_block_delta', index: 1, delta: { type: 'text_delta', text: part } })
+    se({ type: 'content_block_stop', index: 1 })
+    se({
+      type: 'content_block_start',
+      index: 2,
+      content_block: {
+        type: 'tool_use',
+        id: 'toolu_A',
+        name: `mcp__tools__${fileCfg.toolName || 'read_file'}`,
+        input: {}
+      }
+    })
+    for (const part of ['{"path":', '"a.txt"}'])
+      se({
+        type: 'content_block_delta',
+        index: 2,
+        delta: { type: 'input_json_delta', partial_json: part }
+      })
+    se({ type: 'content_block_stop', index: 2 })
+    se({ type: 'message_delta', delta: { stop_reason: 'tool_use' }, usage: { output_tokens: 7 } })
+    se({ type: 'message_stop' })
+    const { result } = await callBridge('a.txt')
+    textMessage(`li: ${result.content[0].text}`, 'm2')
+    out({
+      type: 'result',
+      subtype: 'success',
+      is_error: false,
+      result: `li: ${result.content[0].text}`,
       session_id: sessionId,
       usage: {}
     })

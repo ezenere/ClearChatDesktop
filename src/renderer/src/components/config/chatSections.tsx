@@ -18,6 +18,9 @@ import { SavePresetDialog } from '../presets/SavePresetDialog'
 import { Chip } from '../ui/Chip'
 import { Button } from '../ui/controls'
 import { Select } from '../ui/Select'
+import { useChatEnv, useChatRoot } from '../../lib/chatEnv'
+import { isOutdatedHostEnv } from '@shared/hostEnv'
+import { HostFolderPicker } from './HostFolderPicker'
 
 const NO_PERSONA = '__none__'
 
@@ -178,12 +181,19 @@ export function ChatInfoSection({ chat }: { chat: Chat }): React.JSX.Element {
       <SavePresetDialog
         open={saveOpen}
         onClose={() => setSaveOpen(false)}
-        cwd={chat.config.cwd}
+        // chat só ao vivo de outro dispositivo: a pasta é do host — não vira a pasta local da persona
+        cwd={viewer ? null : chat.config.cwd}
         base={origin}
-        buildConfig={(_mode, includeCwd) =>
+        buildConfig={(mode, includeCwd) => {
           // a voz/transcrição herdada ao vivo da persona de origem vai junto (o chat não a guarda)
-          snapshotPreset(withInheritedVoice(chat.config, origin?.config.voice), { includeCwd })
-        }
+          const cfg = snapshotPreset(withInheritedVoice(chat.config, origin?.config.voice), {
+            includeCwd: includeCwd && !viewer
+          })
+          // ao atualizar a persona a partir de um chat ao vivo, a pasta dela fica como estava
+          return viewer && mode === 'update' && origin?.config.cwd
+            ? { ...cfg, cwd: origin.config.cwd }
+            : cfg
+        }}
         // a persona salva é igual ao chat: o chat passa a segui-la por inteiro
         onSaved={(p) => void setChatPersona(chat.id, p.id, { inheritAll: true })}
       />
@@ -191,17 +201,29 @@ export function ChatInfoSection({ chat }: { chat: Chat }): React.JSX.Element {
   )
 }
 
-/** Diretório raiz do chat: o caminho e "Alterar…" (as opções da raiz ficam em Raiz e ambiente). */
+/**
+ * Diretório raiz do chat: o caminho e "Alterar…" (as opções da raiz ficam em Raiz e ambiente). Chat
+ * que roda em outro dispositivo (1.28.0): a raiz e a home do HOST, e "Alterar…" abre as pastas do
+ * host (`fs.dirs`) e grava lá (`chat.root`); host celular = sem raiz.
+ */
 export function ChatRootSection({ chat }: { chat: Chat }): React.JSX.Element {
   const patchConfig = useStore((s) => s.patchConfig)
-  const homeDir = useStore((s) => s.homeDir)
   const run = useStore((s) => s.run)
   const showFolder = useStore((s) => s.showFolder)
   const closeChatConfig = useStore((s) => s.closeChatConfig)
   const openChat = useStore((s) => s.openChat)
   const isViewed = useStore((s) => s.view.kind === 'chat' && s.view.chatId === chat.id)
-  const c = chat.config
+  const root = useChatRoot(chat)
+  const { remote, env } = useChatEnv()
+  const [picking, setPicking] = useState(false)
+  const cwd = root.cwd ?? ''
+  // host antigo (sem `fs.dirs`) ou offline: sem como escolher a pasta de lá agora
+  const canPick = !remote || (!remote.offline && !isOutdatedHostEnv(env))
   const pick = async (): Promise<void> => {
+    if (remote) {
+      setPicking(true)
+      return
+    }
     const d = await run(() => api.fs.pickDirectory(), 'Erro ao escolher pasta')
     if (d) patchConfig(chat.id, { cwd: d })
   }
@@ -218,30 +240,54 @@ export function ChatRootSection({ chat }: { chat: Chat }): React.JSX.Element {
             <FolderOpen />
           </span>
           <span
+            data-testid="chat-root-path"
             className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-muted"
-            title={c.cwd}
+            title={cwd || undefined}
           >
-            {compactPath(c.cwd, homeDir, 48)}
+            {root.phone
+              ? 'sem pasta raiz (o host é um celular)'
+              : cwd
+                ? compactPath(cwd, root.home, 48)
+                : remote
+                  ? 'desconhecida'
+                  : compactPath(cwd, root.home, 48)}
           </span>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => {
-              // o painel de arquivos é o do chat aberto (o modal pode ser de outro — "Propriedades")
-              closeChatConfig()
-              if (!isViewed) void openChat(chat.id)
-              showFolder(chat.id, c.cwd)
-            }}
-          >
-            Ver arquivos
-          </Button>
-          {!chat.liveViewer && (
-            <Button size="sm" variant="ghost" onClick={() => void pick()}>
+          {!root.phone && (
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                // o painel de arquivos é o do chat aberto (o modal pode ser de outro — "Propriedades")
+                closeChatConfig()
+                if (!isViewed) void openChat(chat.id)
+                showFolder(chat.id, cwd)
+              }}
+            >
+              Ver arquivos
+            </Button>
+          )}
+          {!root.phone && (remote ? true : !chat.liveViewer) && (
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!canPick}
+              data-testid="chat-root-change"
+              onClick={() => void pick()}
+            >
               Alterar…
             </Button>
           )}
         </div>
       </div>
+      {remote && (
+        <HostFolderPicker
+          chatId={chat.id}
+          hostName={remote.hostName}
+          current={root.cwd}
+          open={picking}
+          onClose={() => setPicking(false)}
+        />
+      )}
     </CollapsibleSection>
   )
 }

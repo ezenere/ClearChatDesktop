@@ -327,9 +327,16 @@ const CONFIG_NAV_ITEMS: ConfigNavItem[] = CONFIG_TABS.map((id) => ({
 }))
 
 /** Barra lateral das configurações do chat: as seis partes e a busca (que acha subpáginas). */
-export function filterConfigNav(query: string): ConfigNavFilter {
+export function filterConfigNav(
+  query: string,
+  /** Abas escondidas (chat remoto: a Voz — §8.6 "Ambiente do host"). */
+  hidden: readonly ConfigTab[] = []
+): ConfigNavFilter {
   const has = normalizeSearch(query) !== ''
-  const matches = CONFIG_NAV_ITEMS.flatMap((item) => {
+  const items = hidden.length
+    ? CONFIG_NAV_ITEMS.filter((i) => !hidden.includes(i.id as ConfigTab))
+    : CONFIG_NAV_ITEMS
+  const matches = items.flatMap((item) => {
     if (!has) return [{ item, score: 0 }]
     const hit = navHit(CONFIG_PAGES[item.id], query)
     if (!hit) return []

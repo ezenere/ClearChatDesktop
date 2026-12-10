@@ -3,7 +3,7 @@
 // conectores", as tools de cada um, as instruções do servidor (desligadas por padrão — nada
 // escondido) e os conectores nos subagentes. O cadastro é global (Configurações → Conectores).
 import { ArrowUpRight, Plug } from 'lucide-react'
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { compactToolsOn, sendsCompact, sentToolDefinition } from '@shared/compactTools'
 import {
   mcpInstructionsBlock,
@@ -31,6 +31,8 @@ import {
 } from '../../lib/mcp'
 import { useToolSearchMode } from '../../lib/useToolSearchMode'
 import { useStore } from '../../store'
+import { useChatEnv } from '../../lib/chatEnv'
+import { hostMcpViews } from '../../lib/hostEnv'
 import type { CfgProps } from '../panel/editors'
 import { CollapsibleSection, OptionRow, ToggleRow } from '../panel/fields'
 import { ToolFullChip } from '../panel/ToolFullChip'
@@ -52,13 +54,20 @@ export function McpSection({
   /** Pedaço mostrado numa página das configurações (sem = tudo). */
   part?: 'main' | 'details'
 }): React.JSX.Element {
-  const views = useStore((s) => s.mcp)
+  const localViews = useStore((s) => s.mcp)
   const loadMcp = useStore((s) => s.loadMcp)
   const openMcp = useStore((s) => s.openMcp)
   const tsView = useToolSearchMode(cfg, chatId)
   useEffect(() => {
-    if (!views) void loadMcp()
-  }, [views, loadMcp])
+    if (!localViews) void loadMcp()
+  }, [localViews, loadMcp])
+  // chat que roda em outro dispositivo (1.28.0): o estado de cada conector é o do HOST; ativar /
+  // entrar seria neste aparelho (não vale lá) e a prévia da request seria a montada aqui — somem
+  const { remote, env, phone } = useChatEnv()
+  const views = useMemo(
+    () => (remote ? hostMcpViews(localViews, env, phone) : localViews),
+    [remote, localViews, env, phone]
+  )
   const list = views ?? []
   const choices = mcpChoicesOf(cfg)
   const set = (id: string, c: McpServerChoice): void =>
@@ -77,7 +86,9 @@ export function McpSection({
       inherit={[...list.map((v) => unit(v.server.id)), 'mcpSubagents']}
       inheritClosed
       help="Servidores MCP do cadastro (Configurações → Conectores). Ligado: as tools dele vão na request como mcp__<nome>__<tool>, com a aprovação definida no conector."
-      aside={<McpSendInfo cfg={cfg} views={list} entries={entries} view={tsView} />}
+      aside={
+        remote ? undefined : <McpSendInfo cfg={cfg} views={list} entries={entries} view={tsView} />
+      }
     >
       <div data-testid={chatScope ? 'mcp-panel' : 'preset-mcp'} className="space-y-3">
         {part !== 'details' && (
@@ -86,15 +97,17 @@ export function McpSection({
               <div className="group-card">
                 <div className="settings-row flex-row! items-center gap-2 text-[13px] text-subtle">
                   Nenhum conector cadastrado.
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="ml-auto flex-row-reverse"
-                    icon={<ArrowUpRight className="size-3.5" />}
-                    onClick={() => openMcp()}
-                  >
-                    Adicionar
-                  </Button>
+                  {!remote && (
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="ml-auto flex-row-reverse"
+                      icon={<ArrowUpRight className="size-3.5" />}
+                      onClick={() => openMcp()}
+                    >
+                      Adicionar
+                    </Button>
+                  )}
                 </div>
               </div>
             ) : (
@@ -105,7 +118,8 @@ export function McpSection({
                     view={v}
                     choice={mcpChoiceOf(cfg, v.server.id)}
                     onChange={(c) => set(v.server.id, c)}
-                    onOpen={() => openMcp(v.server.id)}
+                    onOpen={remote ? undefined : () => openMcp(v.server.id)}
+                    host={remote?.hostName}
                   />
                 ))}
               </div>
@@ -122,15 +136,17 @@ export function McpSection({
                     `Nenhum conector ligado ${where}`
                   )}
                 </span>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  className="-mr-2 ml-auto flex-row-reverse"
-                  icon={<ArrowUpRight className="size-3.5" />}
-                  onClick={() => openMcp()}
-                >
-                  Conectores
-                </Button>
+                {!remote && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="-mr-2 ml-auto flex-row-reverse"
+                    icon={<ArrowUpRight className="size-3.5" />}
+                    onClick={() => openMcp()}
+                  >
+                    Conectores
+                  </Button>
+                )}
               </div>
             )}
           </>
@@ -178,15 +194,20 @@ function ServerRow({
   view,
   choice,
   onChange,
-  onOpen
+  onOpen,
+  host
 }: {
   view: McpServerView
   choice: McpServerChoice
   onChange: (c: McpServerChoice) => void
-  onOpen: () => void
+  /** Abrir o conector nas Configurações deste aparelho (sem = chat remoto). */
+  onOpen?: () => void
+  /** Chat remoto: o nome do host (o estado da linha é o de lá). */
+  host?: string
 }): React.JSX.Element {
   const s = view.server
-  const reason = mcpUnavailableReason(view)
+  const localReason = mcpUnavailableReason(view)
+  const reason = host && localReason ? localReason.replace(/ aqui$/, ` no ${host}`) : localReason
   const total = s.tools?.tools.length ?? 0
   const off = new Set(choice.off ?? [])
   const active = s.tools?.tools.filter((t) => !off.has(t.name)).length ?? 0
@@ -220,9 +241,15 @@ function ServerRow({
               testId="mcp-reason"
               tone="warning"
               tip={
-                reason === 'precisa entrar'
-                  ? 'Entre em Configurações → Conectores (o login fica neste aparelho).'
-                  : 'Ative em Configurações → Conectores — sem isso as tools dele não vão daqui.'
+                host
+                  ? localReason === 'só no computador'
+                    ? `O host deste chat (${host}) é um celular: conectores locais (stdio) não rodam lá.`
+                    : localReason === 'precisa entrar'
+                      ? `Entre no conector em ${host} (Configurações → Conectores de lá).`
+                      : `Ative em ${host} (Configurações → Conectores de lá) — sem isso as tools dele não vão.`
+                  : reason === 'precisa entrar'
+                    ? 'Entre em Configurações → Conectores (o login fica neste aparelho).'
+                    : 'Ative em Configurações → Conectores — sem isso as tools dele não vão daqui.'
               }
             >
               {reason}
@@ -235,13 +262,15 @@ function ServerRow({
               </Chip>
             )
           )}
-          <IconButton
-            size="xs"
-            label={`Abrir o conector ${label} nas Configurações`}
-            onClick={onOpen}
-          >
-            <ArrowUpRight />
-          </IconButton>
+          {onOpen && (
+            <IconButton
+              size="xs"
+              label={`Abrir o conector ${label} nas Configurações`}
+              onClick={onOpen}
+            >
+              <ArrowUpRight />
+            </IconButton>
+          )}
           <Switch
             checked={choice.on}
             label={`Conector ${label}`}
