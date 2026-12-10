@@ -1285,6 +1285,8 @@ export type AgentEvent =
   | { type: 'sync-live-chats'; chats: import('./sync').LiveChatView[] }
   /** Sync: aviso para o usuário (toast; `chatId` = aviso também no chat). */
   | { type: 'sync-notice'; kind: 'info' | 'error' | 'success'; text: string; chatId?: string }
+  /** Sync (presença, §24.5): a lista inteira dos avisos de pendências de outros aparelhos. */
+  | { type: 'sync-attention'; notices: import('./sync').AttentionNoticeView[] }
   /** Atualizações: resultado de uma checagem da última release (aviso discreto; nunca toast). */
   | { type: 'update-status'; status: import('./updates').UpdateStatus }
 

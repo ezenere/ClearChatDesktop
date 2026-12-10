@@ -50,6 +50,8 @@ import {
   runJudge,
   takeOverride
 } from '../src/main/agent/smartApprove.ts'
+import { setModelInfoSource, setSideInfoWarmer } from '../src/main/agent/request.ts'
+import { SIDE_THINKING } from '../src/shared/sideReasoning.ts'
 import type {
   Provider,
   SmartApproveConfig,
@@ -593,6 +595,51 @@ test('juiz: falhas nunca liberam (ambíguo, vazio, HTTP, rede, timeout, abort, s
   assert.equal(r.decision, 'ask')
   assert.equal(r.fallback, 'error')
   assert.match(r.error!, /Falha de rede/)
+})
+
+test('juiz: sem o item do modelo em cache, espera a lista do provedor antes de montar a request', async () => {
+  await startServer()
+  let listed = false
+  const warmed: string[] = []
+  setModelInfoSource((pid, model) =>
+    listed && pid === 'pj' && model === 'judge/1'
+      ? { id: 'judge/1', reasoning: { mandatory: true, efforts: ['low', 'medium', 'high'] } }
+      : undefined
+  )
+  setSideInfoWarmer(async (p) => {
+    warmed.push(p.id)
+    await new Promise((r) => setTimeout(r, 20))
+    listed = true
+  })
+  try {
+    script = { body: 'APPROVED\nSó lista arquivos.' }
+    let r = await judge()
+    assert.equal(r.decision, 'approve')
+    assert.deepEqual(warmed, ['pj'])
+    // a request já sai com o plano do modelo: esforço mínimo + tokens de pensamento
+    let hit = hits.at(-1)
+    assert.equal(hit.body.reasoning_effort, 'low')
+    assert.equal(hit.body.max_tokens, 300 + SIDE_THINKING.judge)
+    // com o item em cache: não busca de novo
+    r = await judge()
+    assert.equal(r.decision, 'approve')
+    assert.deepEqual(warmed, ['pj'])
+    // a busca falhou: segue como antes (plano desconhecido), sem lançar
+    listed = false
+    setSideInfoWarmer(async () => {
+      throw new Error('rede')
+    })
+    r = await judge()
+    assert.equal(r.decision, 'approve')
+    hit = hits.at(-1)
+    assert.equal(hit.body.reasoning_effort, undefined)
+    assert.equal(hit.body.max_tokens, 300)
+  } finally {
+    setSideInfoWarmer(async () => undefined)
+    setModelInfoSource(() => undefined)
+    server.closeAllConnections()
+    server.close()
+  }
 })
 
 // ======================= 0.8.4: listas antes do juiz, juiz sem negar, contexto =======================

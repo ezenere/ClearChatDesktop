@@ -54,6 +54,13 @@ export interface FakeSyncOptions {
   mcpServers?: boolean
   /** false → servidor anterior a 1.28.0: recusa host.env / models.list / fs.dirs / chat.root. */
   hostEnv?: boolean
+  /**
+   * true → presença dos aparelhos (1.29.0, §24): aceita a cap `presence`, `presence.update`, manda
+   * `presence` às outras conexões e `welcome.presence`. Padrão false (servidor < 1.29.0).
+   */
+  presence?: boolean
+  /** Teto de `presence.update` por conexão por minuto (padrão PRESENCE_MAX_PER_MIN = 60). */
+  presenceMaxPerMin?: number
   log?: (line: string) => void
 }
 
@@ -96,6 +103,10 @@ export interface FakeSyncServer {
   /** Define/remove o token de push de um dispositivo (como o app móvel faria). */
   setPushToken(deviceId: string, token: string | null): void
   wsLog: { dir: 'in' | 'out'; deviceId?: string; t: string; frame: any }[]
+  /** Último estado aceito em `presence.update` da conexão atual do dispositivo (§24.2); null = nenhum. */
+  presenceOf(deviceId: string): { active: boolean; chats: string[]; attention: any[] } | null
+  /** Troca o teto de `presence.update` por conexão por minuto (0 → tudo `rate_limited`). */
+  setPresenceLimit(perMin: number): void
   /** Vínculos ao vivo em memória do usuário (§23.3). */
   liveBindings(userId: string): {
     chat_id: string
@@ -216,6 +227,10 @@ interface Conn {
   closed: boolean
   /** `hello.caps` aceitas (§10.3). */
   caps: Set<string>
+  /** Último `presence.update` aceito (§24.2); null = ainda não mandou. */
+  presence: { active: boolean; chats: string[]; attention: any[] } | null
+  /** Momentos dos `presence.update` no último minuto (teto por conexão). */
+  presenceAt: number[]
 }
 
 interface PendingCmd {
@@ -241,6 +256,7 @@ class ApiError extends Error {
 
 const MESSAGES: Record<string, string> = {
   invalid_request: 'Requisição inválida.',
+  rate_limited: 'Muitas requisições — tente de novo daqui a pouco.',
   captcha_failed: 'Verificação anti-robô falhou.',
   signup_closed: 'O cadastro está fechado nesta instância.',
   invite_invalid: 'Convite inválido ou expirado.',
@@ -276,6 +292,7 @@ const MESSAGES: Record<string, string> = {
 
 const STATUS: Record<string, number> = {
   invalid_request: 400,
+  rate_limited: 429,
   captcha_failed: 400,
   signup_closed: 403,
   invite_invalid: 400,
@@ -423,6 +440,8 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
     liveChats: !!opts.liveChats,
     mcpServers: opts.mcpServers !== false,
     hostEnv: opts.hostEnv !== false,
+    presence: !!opts.presence,
+    presenceMaxPerMin: opts.presenceMaxPerMin ?? 60,
     log: opts.log ?? ((): void => {})
   }
 
@@ -813,12 +832,72 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
     }
   }
 
+  // ---------------- presença (§24) ----------------
+
+  /** Evento `presence` (sem `t`) do estado da conexão. */
+  function presenceFrame(c: Conn, online: boolean): any {
+    const d = devices.get(c.deviceId ?? '')
+    const st = online && c.presence ? c.presence : { active: false, chats: [], attention: [] }
+    return { device_id: c.deviceId, name: d?.name ?? '', online, ...st, at: nowIso() }
+  }
+
+  function presenceBroadcast(c: Conn, online: boolean): void {
+    if (!c.userId) return
+    const frame = { t: 'presence', ...presenceFrame(c, online) }
+    for (const x of userConns(c.userId))
+      if (x !== c && x.deviceId !== c.deviceId && x.caps.has('presence')) send(x, frame)
+  }
+
+  const PRESENCE_ID = (v: unknown): boolean =>
+    typeof v === 'string' && v.length > 0 && v.length <= 64
+
+  function presenceUpdate(c: Conn, f: any): void {
+    if (!c.caps.has('presence')) throw err('invalid_request', { reason: 'caps_required' })
+    const now = Date.now()
+    c.presenceAt = c.presenceAt.filter((t) => now - t < 60_000)
+    if (c.presenceAt.length >= o.presenceMaxPerMin) throw err('rate_limited')
+    c.presenceAt.push(now)
+    const chats = f.chats
+    const att = f.attention
+    const ok =
+      typeof f.active === 'boolean' &&
+      Array.isArray(chats) &&
+      chats.length <= 8 &&
+      chats.every(PRESENCE_ID) &&
+      Array.isArray(att) &&
+      att.length <= 32 &&
+      att.every(
+        (a: any) =>
+          a &&
+          typeof a === 'object' &&
+          PRESENCE_ID(a.chat_id) &&
+          PRESENCE_ID(a.request_id) &&
+          ['approval', 'question', 'retry'].includes(a.kind)
+      )
+    if (!ok) throw err('invalid_request', { reason: 'presence' })
+    const next = {
+      active: f.active,
+      chats: [...chats],
+      attention: att.map((a: any) => ({
+        chat_id: a.chat_id,
+        kind: a.kind,
+        request_id: a.request_id
+      }))
+    }
+    const changed = JSON.stringify(next) !== JSON.stringify(c.presence)
+    c.presence = next
+    ack(c, f, {})
+    if (changed) presenceBroadcast(c, true)
+  }
+
   /** Conexão caiu/fechou: tolerância do host (ou nada, se substituída). */
   function onConnGone(c: Conn): void {
     if (c.closed) return
     c.closed = true
     conns.delete(c)
     if (c.helloTimer) clearTimeout(c.helloTimer)
+    // §24.3: o dispositivo saiu (substituída por outra conexão dele não conta)
+    if (c.presence && !c.superseded) presenceBroadcast(c, false)
     if (!c.deviceId || !c.userId || c.superseded) return
     const dev = devices.get(c.deviceId)
     const u = users.get(c.userId)
@@ -1792,7 +1871,9 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
       lastFrameAt: Date.now(),
       superseded: false,
       closed: false,
-      caps: new Set()
+      caps: new Set(),
+      presence: null,
+      presenceAt: []
     }
     conns.add(c)
     c.helloTimer = setTimeout(() => {
@@ -1870,6 +1951,7 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
     c.userId = u.id
     if (o.liveChats && Array.isArray(f.caps) && f.caps.includes('live_chats'))
       c.caps.add('live_chats')
+    if (o.presence && Array.isArray(f.caps) && f.caps.includes('presence')) c.caps.add('presence')
     const liveBack = (dev.inGrace || dev.wentOffline) && liveOf(u, dev.id).length > 0
     for (const id of Array.isArray(f.subscriptions) ? f.subscriptions : [])
       if (typeof id === 'string') c.subscriptions.add(id)
@@ -1926,7 +2008,15 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
       resumed_windows: resumed,
       lost_windows: lost,
       keys_rev: u.keys?.keys_rev ?? 0,
-      caps: [...c.caps]
+      caps: [...c.caps],
+      // §24.3: o estado dos outros dispositivos conectados que já mandaram presence.update
+      ...(c.caps.has('presence')
+        ? {
+            presence: userConns(u.id)
+              .filter((x) => x !== c && x.deviceId !== dev.id && x.presence)
+              .map((x) => presenceFrame(x, true))
+          }
+        : {})
     })
     if (liveBack)
       for (const o2 of liveConns(u.id, dev.id))
@@ -2248,6 +2338,8 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
             sendDevice(h, { t: 'live.refresh_request', requester_device_id: dev.id })
         return ack(c, f, {})
       }
+      case 'presence.update':
+        return presenceUpdate(c, f)
       default:
         throw err('invalid_request', { reason: 'unknown_frame', t: f.t })
     }
@@ -2384,6 +2476,13 @@ export async function startFakeSyncServer(opts: FakeSyncOptions = {}): Promise<F
         deviceId: c.deviceId ?? '',
         subscriptions: [...c.subscriptions]
       }))
+    },
+    presenceOf(deviceId) {
+      const c = connOf(deviceId)
+      return c?.presence ? JSON.parse(JSON.stringify(c.presence)) : null
+    },
+    setPresenceLimit(perMin) {
+      o.presenceMaxPerMin = perMin
     },
     liveBindings(userId) {
       const u = users.get(userId)

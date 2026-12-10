@@ -174,6 +174,33 @@ export function modelInfoFor(providerId: string, model: string): ModelInfo | und
   return modelInfoSource(providerId, model)
 }
 
+/**
+ * Busca a lista de modelos do provedor antes de uma chamada lateral (juiz, resumidor, título), cujo
+ * plano de raciocínio depende do item do /models (`modelInfoFor`). Padrão: nada (os testes puros
+ * não vão à rede); o main registra `providers.ensureModelList` no início (index.ts).
+ */
+let sideInfoWarmer: (provider: Provider, signal?: AbortSignal) => Promise<unknown> = async () =>
+  undefined
+export function setSideInfoWarmer(
+  fn: (provider: Provider, signal?: AbortSignal) => Promise<unknown>
+): void {
+  sideInfoWarmer = fn
+}
+
+/** Sem o item do modelo em cache: espera a lista do provedor (prazo curto; falha engolida). */
+export async function warmSideModelInfo(
+  provider: Provider,
+  model: string,
+  signal?: AbortSignal
+): Promise<void> {
+  if (!model || modelInfoFor(provider.id, model)) return
+  try {
+    await sideInfoWarmer(provider, signal)
+  } catch {
+    // segue sem a lista: o plano cai no "desconhecido", como antes
+  }
+}
+
 /** Item do /models com fallback para o id sem `:variante` (OpenRouter: `x/y:free` → `x/y`). */
 function modelInfoLoose(providerId: string, model: string): ModelInfo | undefined {
   const info = modelInfoFor(providerId, model)

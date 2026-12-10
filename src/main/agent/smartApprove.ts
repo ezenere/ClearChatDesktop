@@ -21,7 +21,7 @@ import type {
   ToolName
 } from '@shared/types'
 import { newAccumulator, streamChat } from './llm'
-import { maskRequest, modelInfoFor, type BuiltRequest } from './request'
+import { maskRequest, modelInfoFor, warmSideModelInfo, type BuiltRequest } from './request'
 import { asChatgptRequest } from './adapters/responses'
 import { adapterFor } from './adapters'
 import { buildAnthropicBody } from './adapters/anthropic'
@@ -136,6 +136,8 @@ export async function runJudge(input: JudgeInput): Promise<SmartApproveRecord> {
     model: sa.model ?? '',
     ...(judged.length ? { judged } : {})
   }
+  // o plano de raciocínio do juiz lê o item do /models: sem a lista (app recém-aberto), espera por ela
+  if (provider && sa.model) await warmSideModelInfo(provider, sa.model, input.signal)
   const req = buildJudgeRequest(input)
   if (!req || !provider) {
     return {

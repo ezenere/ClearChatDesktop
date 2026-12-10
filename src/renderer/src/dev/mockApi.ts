@@ -2698,6 +2698,7 @@ export function createMockApi(scenario: string): ClearApi {
       hostDirs: (chatId, path) => mockHost.dirs(chatId, path),
       hostSetRoot: (chatId, path) => mockHost.setRoot(chatId, path),
       liveChats: () => Promise.resolve([]),
+      attention: () => Promise.resolve([]),
       liveOpen: noSync,
       liveAttach: noSync,
       liveStats: () => Promise.resolve({ messages: 0, attachments: 0, bytes: 0 }),

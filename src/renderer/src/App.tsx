@@ -16,7 +16,7 @@ import { TopBar } from './components/TopBar'
 import { VoiceCallController } from './components/voice/VoiceCallDock'
 import { SyncPrompts } from './components/sync/ChatHost'
 import { McpElicitDock } from './components/mcp/McpElicitForm'
-import { IconButton, Spinner } from './components/ui/controls'
+import { Button, IconButton, Spinner } from './components/ui/controls'
 import { TooltipProvider } from './components/ui/Tooltip'
 import { cn } from './lib/format'
 import { applyAppearance } from './lib/theme'
@@ -34,6 +34,7 @@ function Toasts(): React.JSX.Element {
           role={t.kind === 'error' ? 'alert' : 'status'}
           data-testid="toast"
           data-kind={t.kind}
+          data-key={t.key}
           className={cn(
             'pointer-events-auto flex animate-slide-up items-start gap-2.5 rounded-card bg-elevated py-3 pr-2 pl-4 text-[13px] leading-[18px] shadow-popover',
             // erro: o anel 1 px vira danger (a sombra da camada continua a do popover)
@@ -48,10 +49,26 @@ function Toasts(): React.JSX.Element {
             <Info className="mt-px size-4 shrink-0 text-accent-strong" />
           )}
           <span className="min-w-0 flex-1 break-words text-fg">{t.text}</span>
+          {/* ação do aviso (ex.: "Abrir" o chat de uma pendência de outro aparelho), como o "Baixar"
+            do aviso de versão: Button sm ghost na cor do tema */}
+          {t.action && (
+            <Button
+              size="sm"
+              variant="ghost"
+              data-testid="toast-action"
+              className="-mt-[4px] -mb-[6px] !px-2 !text-accent-strong"
+              onClick={() => t.action!.run()}
+            >
+              {t.action.label}
+            </Button>
+          )}
           <IconButton
             label="Fechar notificação"
             size="xs"
-            onClick={() => dismiss(t.id)}
+            onClick={() => {
+              t.onClose?.()
+              dismiss(t.id)
+            }}
             className="-my-[3px]"
           >
             <X />

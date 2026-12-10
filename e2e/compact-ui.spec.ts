@@ -772,14 +772,15 @@ async function main(): Promise<void> {
       assert((await chip.innerText()).trim() === 'buscou tools: datetime', await chip.innerText())
       await chip.scrollIntoViewIfNeeded()
       await chip.hover()
-      // as informações da chamada ficam na faixa entre chamadas (ou no rodapé do fim do trecho)
-      const meta = page.getByTestId('tool-search-meta').last()
-      await chip
+      // as informações da chamada ficam na faixa entre chamadas (ou no rodapé do fim do trecho) e
+      // não mostram mais o modo de envio das tools (está no `{ }` do "Ver request" — 2026-12-10)
+      const info = chip
         .locator('xpath=ancestor::*[@data-row][1]')
         .locator('[data-testid="call-gap"], [data-testid="call-foot"]')
         .first()
-        .hover()
-      await meta.waitFor({ timeout: 5000 })
+      await info.hover()
+      await info.getByTestId('msg-tokens').waitFor({ timeout: 5000 })
+      assert((await page.getByTestId('tool-search-meta').count()) === 0, 'sem o modo das tools')
       await shot('toolsearch-02-transcript-chip')
     }
   )

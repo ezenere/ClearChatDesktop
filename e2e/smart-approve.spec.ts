@@ -667,14 +667,27 @@ async function main(): Promise<void> {
     await shot('selo-ok-smart-approve')
     await page.keyboard.press('Escape')
     await details.waitFor({ state: 'detached', timeout: 5000 })
-    // o custo do juiz fica nas informações da chamada (faixa entre chamadas ou rodapé do fim do
-    // trecho — aparecem no hover; o elemento já está lá)
-    const judgeUsage = page.getByTestId('judge-usage').last()
-    await judgeUsage.waitFor()
-    const callInfo = judgeUsage.locator(
-      'xpath=ancestor::*[@data-testid="call-gap" or @data-testid="call-foot"][1]'
-    )
-    assert((await callInfo.count()) === 1, 'custo do juiz nas informações da chamada')
+    // o custo do juiz fica só no selo de aprovação (a linha do Smart-Approve acima); as informações
+    // da chamada não o repetem (2026-12-10)
+    assert((await page.getByTestId('judge-usage').count()) === 0, 'sem custo do juiz no rodapé')
+    // rodapé da chamada: Modelo · in/out[/cache] · [custo] · tempo — rótulos na dica
+    const callInfo = card
+      .locator('xpath=ancestor::*[@data-row][1]')
+      .locator('[data-testid="call-gap"], [data-testid="call-foot"]')
+      .first()
+    await callInfo.hover()
+    const tokens = callInfo.getByTestId('msg-tokens')
+    await tokens.waitFor({ timeout: 5000 })
+    const tokensText = (await tokens.innerText()).trim()
+    assert(/^[\d.]+[kM]?(\/[\d.]+[kM]?){1,2}$/.test(tokensText), `tokens: ${tokensText}`)
+    assert(!/raciocínio|juiz|tools/.test(await callInfo.innerText()), await callInfo.innerText())
+    await tokens.hover()
+    const tip = page.getByTestId('msg-tokens-tip')
+    await tip.waitFor({ timeout: 5000 })
+    assert(/Entrada: .*Saída: /s.test(await tip.innerText()), await tip.innerText())
+    await sleep(400)
+    await shot('rodape-da-chamada')
+    await page.mouse.move(5, 5)
     const r = await toolResultFor('expr SA-APPROVED')
     assert(r.message.content.includes('SA-APPROVED'), 'saída do bash')
     assert(r.meta.smartApprove.decision === 'approve', 'meta')

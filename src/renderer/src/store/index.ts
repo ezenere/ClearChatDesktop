@@ -32,6 +32,7 @@ import type { MemoryCollection } from '@shared/memory'
 import type { EngineQuota } from '@shared/types'
 import type { McpServerView } from '@shared/mcp'
 import type {
+  AttentionNoticeView,
   ChatHostInfo,
   LiveChatView,
   NewChatStorage,
@@ -39,6 +40,7 @@ import type {
   SyncStatus
 } from '@shared/sync'
 import { api, errorMessage } from '../lib/api'
+import { attentionPlan, capToasts, type Toast, type ToastOptions } from '../lib/toasts'
 import { ATTACHMENT_LIMITS } from '@shared/limits'
 import { contentText, formatSize } from '@shared/attachments'
 import { setToolShellInfo } from '@shared/shellInfo'
@@ -52,7 +54,7 @@ import { createBranchSelects } from '../lib/branchSelects'
 import { loadVoiceSettings } from '../lib/voice/voiceSettings'
 import { canAutoOpen } from '../lib/fileSources'
 import { newerQuota, quotaKey } from '../lib/quotaRings'
-import { nextReasoningClock, type ReasoningClock } from '../lib/reasoning'
+import { draftEventClock, type ReasoningClock } from '../lib/reasoning'
 import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, parsePanelWidth } from '../lib/panelLayout'
 import { VOICE_CALL_INACTIVE, type VoiceCallState } from '@shared/voice'
 import { SECTION_PAGE } from '../lib/configPages'
@@ -103,11 +105,7 @@ export interface ModelsEntry {
   error?: string
 }
 
-export interface Toast {
-  id: number
-  kind: 'error' | 'info' | 'success'
-  text: string
-}
+export type { Toast, ToastOptions }
 
 export type { SubFailure }
 
@@ -474,8 +472,10 @@ interface Actions {
   /** Vai a uma subpágina da aba aberta (caminho dentro dela). */
   setSettingsPath(path: string[]): void
   setPreview(sessionId: string | null): void
-  toast(text: string, kind?: Toast['kind']): void
+  toast(text: string, kind?: Toast['kind'], opts?: ToastOptions): void
   dismissToast(id: number): void
+  /** Remove o toast da chave (aviso que deixou de valer). */
+  removeToast(key: string): void
   dismissError(sessionId: string): void
   /** Compactar a conversa (idle → já; rodando → agenda). */
   compact(sessionId: string, retry?: boolean): Promise<void>
@@ -916,6 +916,11 @@ export const useStore = create<Store>()((set, get) => ({
       mcpElicits: mcpElicits as McpElicitRequest[],
       booted: true
     })
+    // presença (§24.5): avisos de pendências de outros aparelhos que já estavam valendo
+    void api.sync
+      .attention()
+      .then(applyAttention)
+      .catch(() => undefined)
   },
 
   async refreshProviders() {
@@ -1666,15 +1671,22 @@ export const useStore = create<Store>()((set, get) => ({
     set({ previewSessionId: sessionId })
   },
 
-  toast(text, kind = 'info') {
-    // mesmo aviso repetido (ex.: vários chats do mesmo host caíram): um toast só
-    if (get().toasts.some((t) => t.text === text && t.kind === kind)) return
+  toast(text, kind = 'info', opts = {}) {
+    // mesmo aviso repetido (ex.: vários chats do mesmo host caíram): um toast só; com chave, um por chave
+    const dup = opts.key
+      ? get().toasts.some((t) => t.key === opts.key)
+      : get().toasts.some((t) => !t.key && t.text === text && t.kind === kind)
+    if (dup) return
     const id = ++toastSeq
-    set((s) => ({ toasts: [...s.toasts.slice(-3), { id, kind, text }] }))
-    setTimeout(() => get().dismissToast(id), kind === 'error' ? 6000 : 3000)
+    set((s) => ({ toasts: capToasts([...s.toasts, { id, kind, text, ...opts }]) }))
+    if (!opts.sticky) setTimeout(() => get().dismissToast(id), kind === 'error' ? 6000 : 3000)
   },
   dismissToast(id) {
     set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  },
+  removeToast(key) {
+    if (!get().toasts.some((t) => t.key === key)) return
+    set((s) => ({ toasts: s.toasts.filter((t) => t.key !== key) }))
   },
   dismissError(sessionId) {
     set((s) => ({ errors: { ...s.errors, [sessionId]: undefined } }))
@@ -1977,17 +1989,26 @@ function applyEvent(e: AgentEvent): void {
         )
         break
       }
-      releaseHeldDraft(e.sessionId)
-      set((s) => {
-        const prev = s.reasoningClocks[e.sessionId]
-        const clock = nextReasoningClock(prev, e.draft, Date.now())
-        return {
-          drafts: { ...s.drafts, [e.sessionId]: e.draft },
-          ...(clock !== prev
-            ? { reasoningClocks: { ...s.reasoningClocks, [e.sessionId]: clock } }
-            : {})
-        }
-      })
+      {
+        const ended = releaseHeldDraft(e.sessionId)
+        set((s) => {
+          const prev = s.reasoningClocks[e.sessionId]
+          // outra resposta (depois de um fim de stream ou sem continuar a da tela): relógio novo
+          const clock = draftEventClock({
+            clock: prev,
+            shown: s.drafts[e.sessionId],
+            ended,
+            draft: e.draft,
+            now: Date.now()
+          })
+          return {
+            drafts: { ...s.drafts, [e.sessionId]: e.draft },
+            ...(clock !== prev
+              ? { reasoningClocks: { ...s.reasoningClocks, [e.sessionId]: clock } }
+              : {})
+          }
+        })
+      }
       break
     case 'tool-running':
       set((s) => {
@@ -2117,6 +2138,9 @@ function applyEvent(e: AgentEvent): void {
     case 'update-status':
       set({ update: e.status })
       break
+    case 'sync-attention':
+      applyAttention(e.notices)
+      break
     case 'sync-notice':
       useStore.getState().toast(e.text, e.kind)
       if (e.chatId) {
@@ -2135,6 +2159,43 @@ function applyEvent(e: AgentEvent): void {
       }
       break
   }
+}
+
+// ---------------- presença: avisos de outros aparelhos (sync §24.5) ----------------
+
+/** Avisos fechados pelo X (não voltam enquanto a pendência existir). */
+let closedAttention = new Set<string>()
+
+/**
+ * Lista inteira dos avisos (main → `sync-attention`): cada um vira um toast fixo com "Abrir"; o que
+ * saiu da lista (pendência resolvida, aparelho offline, chat aberto aqui) some da tela.
+ */
+export function applyAttention(notices: AttentionNoticeView[]): void {
+  const st = useStore.getState()
+  const plan = attentionPlan(st.toasts, notices, closedAttention)
+  closedAttention = new Set(plan.keepClosed)
+  for (const k of plan.remove) st.removeToast(k)
+  for (const { key, notice: n } of plan.add)
+    st.toast(n.text, 'info', {
+      key,
+      sticky: true,
+      action: { label: 'Abrir', run: () => void openAttention(n, key) },
+      onClose: () => closedAttention.add(key)
+    })
+}
+
+async function openAttention(n: AttentionNoticeView, key: string): Promise<void> {
+  const st = useStore.getState()
+  st.removeToast(key)
+  closedAttention.add(key)
+  st.setSettingsOpen(false)
+  // chat só ao vivo de outro aparelho: o visualizador ao vivo, como a lista ao vivo
+  if (n.live) return st.openLiveChat(n.chatId)
+  if (!st.chats.some((c) => c.id === n.chatId)) {
+    st.toast('Este chat ainda não chegou a este dispositivo.', 'info')
+    return
+  }
+  await st.openChat(n.chatId)
 }
 
 // Rajadas de `sync-data-changed` → uma recarga por domínio.

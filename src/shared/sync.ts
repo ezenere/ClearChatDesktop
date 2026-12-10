@@ -10,7 +10,7 @@ export const OFFICIAL_SYNC_LABEL = 'clear.ezenere.com'
 /** Faixa de versões do protocolo que este app fala. */
 export const SYNC_PROTOCOL = 1
 /** Versão do contrato que este app implementa (docs/SYNC_PROTOCOL.md; vai no `host.env`, §8.6). */
-export const SYNC_PROTOCOL_VERSION = '1.28.0'
+export const SYNC_PROTOCOL_VERSION = '1.29.0'
 
 export type SyncServerKind = 'official' | 'self'
 
@@ -134,6 +134,22 @@ export interface LiveChatView {
   host: { deviceId: string; name: string; platform: string; status: 'online' | 'grace' }
   /** Sumiu da lista depois de uma reconexão e ainda está no prazo `settling_s` ("reconectando…"). */
   settling: boolean
+}
+
+/**
+ * Aviso dentro do app de uma pendência de OUTRO aparelho (presença, §24.5): "<nome> está pedindo
+ * aprovação em “<título>”" + "Abrir". Um por (aparelho, chat, tipo); some quando a pendência sai do
+ * `attention`, o aparelho fica offline ou o chat é aberto aqui.
+ */
+export interface AttentionNoticeView {
+  /** `request_id` da pendência mais antiga do grupo (chave do aviso). */
+  key: string
+  chatId: string
+  kind: 'approval' | 'question' | 'retry'
+  deviceId: string
+  text: string
+  /** Chat só ao vivo de outro aparelho: "Abrir" abre o visualizador ao vivo (§23.5). */
+  live: boolean
 }
 
 export interface SyncDevice {

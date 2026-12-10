@@ -16,7 +16,9 @@ import {
 import { normalizeSmartApprove } from '../src/shared/smartApprove.ts'
 import { normalizeCapture, normalizeSmartDefaults } from '../src/shared/smartDefaults.ts'
 import { normalizeAutoTitleSettings, defaultAutoTitleSettings } from '../src/shared/autoTitle.ts'
-import { mapModel } from '../src/main/providers.ts'
+import { createServer } from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { cachedModelInfo, ensureModelList, mapModel } from '../src/main/providers.ts'
 import { setModelInfoSource } from '../src/main/agent/request.ts'
 import { buildJudgeRequest, buildSideRequest } from '../src/main/agent/smartApprove.ts'
 import { buildAutoTitleRequest } from '../src/main/agent/autoTitle.ts'
@@ -321,5 +323,106 @@ test('prévia do renderer (sideAnthropicPreviewBody) = body do main', () => {
     const main = buildSideRequest({ provider: anth, model, messages, ...input }).body
     const plan = planSideCall({ kind: 'anthropic', model, ...input })
     assert.deepEqual(sideAnthropicPreviewBody(model, messages, plan), main, model)
+  }
+})
+
+// Juiz no OpenRouter com o app recém-aberto (lista de modelos ainda não buscada): o plano caía no
+// "desconhecido" (sem `reasoning`, max_tokens 300) e o Sonnet 5.5 — raciocínio obrigatório, padrão
+// "high" — gastava tudo pensando: "O juiz respondeu vazio". O main agora espera a lista antes.
+test('sem a lista em cache, o juiz do OpenRouter sai sem raciocínio e com 300 (o que a busca evita)', () => {
+  const sonnet: Record<string, unknown> = {
+    id: 'anthropic/claude-sonnet-5.5',
+    supported_parameters: ['include_reasoning', 'max_tokens', 'reasoning', 'reasoning_effort'],
+    reasoning: {
+      mandatory: true,
+      supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low'],
+      default_effort: 'high'
+    }
+  }
+  const sa = normalizeSmartApprove({
+    providerId: 'po',
+    model: 'anthropic/claude-sonnet-5.5',
+    thinkingTokens: 8000
+  })
+  const ctx = {
+    tool: 'shell' as const,
+    args: { command: 'ls' },
+    cwd: '/w',
+    confine: true,
+    sandbox: false,
+    history: []
+  }
+  const req = (): any =>
+    buildJudgeRequest({ sa, provider: orp, chatConfig: { appSignature: 'none' }, ctx })!.body
+  // lista fria: nada de raciocínio, os 8000 tokens de pensamento não entram
+  const cold = req()
+  assert.equal(cold.reasoning, undefined)
+  assert.equal(cold.max_tokens, 300)
+  // lista em cache: esforço mínimo + tokens de pensamento
+  models['po|anthropic/claude-sonnet-5.5'] = mapModel(sonnet)!
+  try {
+    const warm = req()
+    assert.deepEqual(warm.reasoning, { effort: 'low' })
+    assert.equal(warm.max_tokens, 300 + 8000)
+  } finally {
+    delete models['po|anthropic/claude-sonnet-5.5']
+  }
+})
+
+test('ensureModelList: uma busca por provedor, espera até o prazo, lembra a falha; só provedores HTTP de chat', async () => {
+  let hits = 0
+  let delay = 0
+  let fail = false
+  const server = createServer((_req, res) => {
+    hits++
+    setTimeout(() => {
+      if (fail) {
+        res.writeHead(500)
+        res.end('erro')
+        return
+      }
+      res.writeHead(200, { 'content-type': 'application/json' })
+      res.end(JSON.stringify({ data: [{ id: 'm/1' }] }))
+    }, delay)
+  })
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1`
+  const p = (id: string): Provider => ({ ...gen, id, baseUrl: base })
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
+  try {
+    // duas chamadas ao mesmo tempo: uma busca só
+    const both = await Promise.all([ensureModelList(p('e1'), 2000), ensureModelList(p('e1'), 2000)])
+    assert.deepEqual(both, [true, true])
+    assert.equal(hits, 1)
+    assert.ok(cachedModelInfo('e1', 'm/1'))
+    // já em cache: na hora, sem rede
+    assert.equal(await ensureModelList(p('e1'), 2000), true)
+    assert.equal(hits, 1)
+    // prazo curto: devolve sem a lista; a busca segue e serve à próxima
+    delay = 300
+    assert.equal(await ensureModelList(p('e2'), 50), false)
+    await sleep(400)
+    assert.ok(cachedModelInfo('e2', 'm/1'))
+    // sessão parada (abort): devolve na hora
+    const ac = new AbortController()
+    const t0 = Date.now()
+    setTimeout(() => ac.abort(), 30)
+    assert.equal(await ensureModelList(p('e3'), 5000, ac.signal), false)
+    assert.ok(Date.now() - t0 < 250, 'não espera o prazo depois do abort')
+    await sleep(400)
+    // falha: lembrada — a chamada seguinte não busca de novo (nem espera)
+    delay = 0
+    fail = true
+    const before = hits
+    assert.equal(await ensureModelList(p('e4'), 2000), false)
+    assert.equal(await ensureModelList(p('e4'), 2000), false)
+    assert.equal(hits, before + 1)
+    // motores/assinaturas: a lista não é deste caminho
+    const cc: Provider = { ...gen, id: 'cc', kind: 'claude-code', baseUrl: 'claude-code://' }
+    assert.equal(await ensureModelList(cc, 2000), false)
+    assert.equal(hits, before + 1)
+  } finally {
+    server.closeAllConnections()
+    server.close()
   }
 })

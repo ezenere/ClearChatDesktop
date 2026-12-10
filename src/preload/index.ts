@@ -331,6 +331,7 @@ const api: FullClearApi = {
     hostDirs: (chatId, path) => invoke(IPC.sync.hostDirs, chatId, path),
     hostSetRoot: (chatId, path) => invoke(IPC.sync.hostSetRoot, chatId, path),
     liveChats: () => invoke(IPC.sync.liveChats),
+    attention: () => invoke(IPC.sync.attention),
     liveOpen: (chatId) => invoke(IPC.sync.liveOpen, chatId),
     liveAttach: (chatId, name, mime, data) => invoke(IPC.sync.liveAttach, chatId, name, mime, data),
     liveStats: (chatId) => invoke(IPC.sync.liveStats, chatId),

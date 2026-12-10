@@ -34,6 +34,7 @@ import { ATTACHMENT_FILE_RE } from '@shared/attachments'
 import { removeChatToolOutputs } from '../tools/toolOutputs'
 import { ROOT_KEY, type BranchSel } from '@shared/branches'
 import { compareVersions, parseVersion } from '@shared/updates'
+import { PRESENCE_CAP } from '@shared/presence'
 import {
   aadRecord,
   aadWrap,
@@ -107,6 +108,7 @@ import type { HostEnvSources } from './hostEnv'
 import { LiveHost } from './live'
 import { LiveViewer } from './liveViewer'
 import { PushNotifier, type Presence } from './push'
+import { PresenceSync, type PresenceTiming } from './presence'
 import { buildBundle, extractBundle, folderContentHash, parseBundle } from './skillsBundle'
 import { attachmentsDir, saveStoreFile } from '../attachments'
 import { untouchedSeedCollection, untouchedSeedPreset } from '../seedPersonas'
@@ -147,10 +149,17 @@ export interface SyncDeps {
     pollMs?: number
     pushDebounceMs?: number
     retryMs?: number
+    /** Presença dos aparelhos (§24): junção dos envios, reavaliação, espera do rate_limited. */
+    presence?: PresenceTiming
   }
   log?: (...a: unknown[]) => void
   /** Presença do usuário (tela bloqueada / ocioso ≥ 5 min = ausente) para os avisos push (§22.5). */
   presence?: () => Presence
+  /**
+   * A janela principal está visível e não minimizada (o chat aberto nela conta como "à vista" para a
+   * presença, §24.2). Ausente = visível.
+   */
+  windowVisible?: () => boolean
   /** Espera das pendências antes do aviso push (padrão PUSH_PENDING_GRACE_S; testes encurtam). */
   pushGraceMs?: number
   /**
@@ -331,6 +340,8 @@ export class SyncEngine {
   readonly ws: RealtimeClient
   readonly host: HostController
   readonly push: PushNotifier
+  /** Presença dos aparelhos (§24, desde 1.29.0). */
+  readonly presence: PresenceSync
   /** Chats só ao vivo deste dispositivo (§23, host). */
   readonly live: LiveHost
   /** Chats só ao vivo de outros dispositivos (§23.5, visualizador — só memória). */
@@ -389,8 +400,9 @@ export class SyncEngine {
           state_cursor: Number(this.kv('state_cursor') ?? 0),
           active_windows: this.host.activeWindows(),
           subscriptions: this.host.subscriptions(),
-          // §10.3 (1.8.0): chats só ao vivo — o servidor só manda live.* a quem declarou
-          caps: ['live_chats']
+          // §10.3 (1.8.0): chats só ao vivo — o servidor só manda live.* a quem declarou;
+          // (1.29.0) presença dos aparelhos (§24)
+          caps: ['live_chats', PRESENCE_CAP]
         }
       },
       onWelcome: (w) => this.onWelcome(w),
@@ -410,6 +422,7 @@ export class SyncEngine {
     this.live = new LiveHost(this)
     this.liveViewer = new LiveViewer(this)
     this.push = new PushNotifier(this, { graceMs: deps.pushGraceMs })
+    this.presence = new PresenceSync(this, deps.timing?.presence)
     this.tokens = this.loadTokens()
   }
 
@@ -667,6 +680,7 @@ export class SyncEngine {
     setTracking(this.conn, true)
     this.connection = 'connecting'
     this.host.start()
+    this.presence.start()
     if (!this.unsubTurnEnd && this.deps.runner?.onTurnEnd)
       this.unsubTurnEnd = this.deps.runner.onTurnEnd((i) => {
         try {
@@ -701,6 +715,7 @@ export class SyncEngine {
     this.unsubTurnEnd?.()
     this.unsubTurnEnd = null
     this.push.reset()
+    this.presence.stop()
   }
 
   destroy(): void {
@@ -3851,7 +3866,10 @@ export class SyncEngine {
             : this.connection
     else if (s === 'offline') this.connection = 'offline'
     this.host.onConnection(s === 'online')
-    if (s !== 'online') this.live.onDisconnect()
+    if (s !== 'online') {
+      this.live.onDisconnect()
+      this.presence.onDisconnect()
+    }
     if (info?.code) this.log('ws fechado', info.code, info.reason)
     this.emitStatus()
   }
@@ -3863,6 +3881,7 @@ export class SyncEngine {
     this.host.onWelcome(w)
     this.live.onWelcome(w)
     this.liveViewer.onWelcome(w)
+    this.presence.onWelcome(w)
     if (typeof w.state_cursor === 'number') this.setKv('state_cursor', w.state_cursor)
     void this.refreshDevices()
     this.scheduleCycle(0)
@@ -3883,6 +3902,9 @@ export class SyncEngine {
       case 'account.deleted':
         this.localSignOut()
         this.emit({ type: 'sync-notice', kind: 'error', text: 'A conta foi apagada.' })
+        return
+      case 'presence':
+        this.presence.onEvent(f)
         return
       default:
         this.host.onEvent(f)

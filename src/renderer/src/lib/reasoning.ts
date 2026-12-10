@@ -48,6 +48,45 @@ export function nextReasoningClock(
   return end != null ? { start, end } : { start }
 }
 
+/**
+ * `next` continua o rascunho `prev` (a mesma resposta, só com mais texto/argumentos)? A mesma regra
+ * do `continuesDraft` do sync (main/sync/stream.ts, que o renderer não importa).
+ */
+export function draftContinues(prev: StreamDraft, next: StreamDraft): boolean {
+  return (
+    next.content.startsWith(prev.content) &&
+    next.reasoning.startsWith(prev.reasoning) &&
+    prev.toolCalls.every(
+      (t, i) =>
+        !!next.toolCalls[i] &&
+        next.toolCalls[i].id === t.id &&
+        next.toolCalls[i].arguments.startsWith(t.arguments)
+    )
+  )
+}
+
+/**
+ * Relógio a cada evento `draft` da sessão (store). O guardado só continua na MESMA resposta: depois
+ * de um fim de stream (o rascunho já saiu da tela, ou veio `draft: null` e ele está segurado —
+ * `ended`) ou de um rascunho que não continua o da tela (outra resposta: o controle remoto troca um
+ * encerrado pelo seguinte sem `null` no meio), começa de novo. O draft remoto não traz marcas: o
+ * relógio guardado era o único início, e o "Pensando…" de uma resposta herdava o de uma anterior.
+ */
+export function draftEventClock(input: {
+  /** Relógio guardado da sessão. */
+  clock: ReasoningClock | undefined
+  /** Rascunho na tela antes do evento. */
+  shown: StreamDraft | null | undefined
+  /** O rascunho da tela é um encerrado segurado (o `draft: null` dele já veio). */
+  ended: boolean
+  draft: StreamDraft | null
+  now: number
+}): ReasoningClock | undefined {
+  const { shown, draft } = input
+  const same = !input.ended && !!shown && !!draft && draftContinues(shown, draft)
+  return nextReasoningClock(same ? input.clock : undefined, draft, input.now)
+}
+
 const trimZero = (s: string): string => s.replace(/,0$/, '')
 
 /** Contagem compacta pt-BR: 850 · 1,2 mil · 12,3 mil · 123 mil · 1,2 mi. */

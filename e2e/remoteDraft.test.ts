@@ -186,7 +186,7 @@ const DRAFT_HOLD_MS = 1500
  * As regras do store do renderer (src/renderer/src/store/index.ts → applyEvent) para o rascunho:
  * `draft: null` com um rascunho na tela o SEGURA até a mensagem do assistente chegar (nova ou
  * atualizada — então os dois trocam no mesmo render), até a sessão parar ou DRAFT_HOLD_MS; com
- * `persisted` sai na hora. O relógio do raciocínio segue `nextReasoningClock` com a hora do evento.
+ * `persisted` sai na hora. O relógio do raciocínio segue `draftEventClock` com a hora do evento.
  */
 class Screen {
   private drafts = new Map<string, StreamDraft | null>()
@@ -202,9 +202,16 @@ class Screen {
         this.held.set(sid, at)
         return
       }
-      this.held.delete(sid)
+      const ended = this.held.delete(sid)
+      const clock = reasoning.draftEventClock({
+        clock: this.clocks.get(sid),
+        shown: this.drafts.get(sid),
+        ended,
+        draft: e.draft,
+        now: at
+      })
       this.drafts.set(sid, e.draft)
-      this.clocks.set(sid, reasoning.nextReasoningClock(this.clocks.get(sid), e.draft, at))
+      this.clocks.set(sid, clock)
     } else if (e.type === 'message-added' || e.type === 'message-updated') {
       this.messages.set(e.message.id, e.message)
       const sid = e.message.sessionId
@@ -235,6 +242,57 @@ class Screen {
     return null
   }
 }
+
+test('tela: o "Pensando…" de uma resposta nova não herda o relógio da anterior (draft remoto, sem marcas)', () => {
+  const sc = new Screen()
+  const sid = 's-clock'
+  const ev = (draft: StreamDraft | null): AgentEvent => ({ type: 'draft', sessionId: sid, draft })
+  const done = (id: string, content: string): AgentEvent => ({
+    type: 'message-added',
+    message: {
+      id,
+      sessionId: sid,
+      seq: 1,
+      message: { role: 'assistant', content },
+      meta: {},
+      createdAt: 0
+    } as StoredMessage
+  })
+  // resposta A: pensa de 1000 a 4000, responde; fim do stream (segurado) e a mensagem gravada
+  sc.apply(ev(D('', { reasoning: 'hmm' })), 1000)
+  sc.apply(ev(D('Feito.', { reasoning: 'hmm' })), 4000)
+  assert.deepEqual(sc.clocks.get(sid), { start: 1000, end: 4000 })
+  sc.apply(ev(null), 5000)
+  sc.apply(done('m-a', 'Feito.'), 5100)
+  // pedido novo 3 min depois: a resposta B começa pensando — relógio dela, não o de A
+  sc.apply(ev(D('', { reasoning: 'outra' })), 185_000)
+  assert.deepEqual(sc.clocks.get(sid), { start: 185_000 }, 'antes: { start: 1000 } (3 min a mais)')
+  sc.apply(ev(D('', { reasoning: 'outra coisa' })), 186_000)
+  assert.deepEqual(sc.clocks.get(sid), { start: 185_000 }, 'a mesma resposta continua o relógio')
+  // B chama uma tool; o passo seguinte chega DURANTE a espera do rascunho segurado
+  const call = { id: 't1', name: 'shell', arguments: '{}' }
+  sc.apply(ev(D('', { reasoning: 'outra coisa', toolCalls: [call] })), 190_000)
+  sc.apply(ev(null), 191_000)
+  sc.apply(ev(D('', { thinking: 'open' })), 191_500)
+  assert.deepEqual(sc.clocks.get(sid), { start: 191_500 })
+  // o host troca um encerrado pelo seguinte sem `null` no meio (o encerrado expirou lá)
+  sc.apply(ev(D('Resposta C', { reasoning: 'r' })), 200_000)
+  sc.apply(ev(D('', { reasoning: 'r2' })), 230_000)
+  assert.deepEqual(sc.clocks.get(sid), { start: 230_000 })
+  // local: as marcas do runner continuam valendo, com ou sem relógio guardado
+  assert.deepEqual(
+    reasoning.draftEventClock({
+      clock: { start: 1 },
+      shown: null,
+      ended: false,
+      draft: D('', { reasoning: 'x', reasoningStartedAt: 500 }),
+      now: 900
+    }),
+    { start: 500 }
+  )
+  assert.ok(reasoning.draftContinues(D('a', { toolCalls: [call] }), D('ab', { toolCalls: [call] })))
+  assert.ok(!reasoning.draftContinues(D('a', { toolCalls: [call] }), D('a')))
+})
 
 interface Frame {
   at: number

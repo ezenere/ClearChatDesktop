@@ -46,7 +46,7 @@ import type {
   Usage
 } from '@shared/types'
 import { newAccumulator, streamChat } from './llm'
-import type { BuiltRequest } from './request'
+import { warmSideModelInfo, type BuiltRequest } from './request'
 import { buildSideRequest } from './smartApprove'
 import { SIDE_THINKING } from '@shared/sideReasoning'
 import type { SideMessage } from '@shared/sideCache'
@@ -285,6 +285,9 @@ export class ContextCaptureService {
     const provider = providerId ? this.d.getProvider(providerId) : null
     if (!provider || !model)
       return { ok: false, error: 'O provedor do resumo não existe mais.', providerId, model, ms: 0 }
+    // o plano de raciocínio lê o item do /models: sem a lista (app recém-aberto), espera por ela
+    await warmSideModelInfo(provider, model, signal)
+    if (signal.aborted) return null
     const req = buildSideRequest({
       provider,
       model,

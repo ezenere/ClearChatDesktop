@@ -2175,6 +2175,11 @@ export class HostController {
     } catch (err) {
       this.engine.log('push', errMsg(err))
     }
+    try {
+      this.engine.presence.onAgentEvent(e)
+    } catch (err) {
+      this.engine.log('presence', errMsg(err))
+    }
     if (this.engine.live.isLive(chatId)) this.engine.live.onActivity(chatId)
     const pub = this.publisher(chatId)
     // estado local para snapshots
@@ -2380,11 +2385,17 @@ export class HostController {
 
   // ---------------- streaming: controle remoto espelha ----------------
 
+  /** Chat aberto na tela (o da inscrição no stream; a presença o conta como "à vista", §24.2). */
+  activeChat(): string | null {
+    return this.active
+  }
+
   /** Chat aberto na tela (inscrição no stream). */
   setActive(chatId: string | null): void {
     if (this.active === chatId) return
     const prev = this.active
     this.active = chatId
+    this.engine.presence.refresh()
     if (prev) {
       this.clearMirror(prev)
       void this.engine.ws.request('stream.unsubscribe', { chat_ids: [prev] }).catch(() => undefined)

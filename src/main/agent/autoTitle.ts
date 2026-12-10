@@ -14,7 +14,7 @@ import { EFFORT_ORDER, type ParamSupport } from '@shared/modelParams'
 import { SIDE_THINKING } from '@shared/sideReasoning'
 import type { Chat, ChatConfig, Provider, ReasoningEffort } from '@shared/types'
 import { newAccumulator, streamChat } from './llm'
-import type { BuiltRequest } from './request'
+import { warmSideModelInfo, type BuiltRequest } from './request'
 import { buildSideRequest } from './smartApprove'
 
 /**
@@ -121,6 +121,8 @@ export async function runAutoTitle(
       log(`título automático: memórias indisponíveis (${(e as Error).message})`)
     }
   }
+  // o plano de raciocínio lê o item do /models: sem a lista (app recém-aberto), espera por ela
+  await warmSideModelInfo(provider, s.model ?? '', job.signal)
   let req: BuiltRequest
   try {
     req = buildAutoTitleRequest({

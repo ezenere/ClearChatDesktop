@@ -1,8 +1,11 @@
 // Notificações push no celular pelo host (docs/SYNC_PROTOCOL.md §22.5): pendências (aprovação,
 // pergunta, retry) e fim de turno (resposta/erro) dos chats que ESTE dispositivo executa, quando o
-// turno veio de um celular (`from_device_id` com `push: true`) ou o computador está ausente. O
-// conteúdo vai cifrado com K_push; o servidor só repassa ao FCM. Fogo-e-esquece: uma falha aqui
-// nunca afeta o chat. Sem Electron (a presença vem de fora, em sync/index.ts).
+// turno veio de um celular (`from_device_id` com `push: true`) ou o computador está ausente. Com a
+// presença dos aparelhos (§24.4, cap `presence` aceita) vale onde o usuário está: quem está vendo o
+// chat não recebe aviso; pendência espera se alguém está ativo em algum aparelho e só avisa se ninguém
+// abrir o chat nesse tempo. O conteúdo vai cifrado com K_push; o servidor só repassa ao FCM.
+// Fogo-e-esquece: uma falha aqui nunca afeta o chat. Sem Electron (a presença vem de fora, em
+// sync/index.ts).
 import { randomBytes } from 'node:crypto'
 import type { AgentEvent } from '@shared/types'
 import {
@@ -22,6 +25,13 @@ import {
   type PushPendingKind,
   type PushTo
 } from '@shared/push'
+import {
+  pendingPresencePlan,
+  turnEndPresencePlan,
+  viewingChat,
+  withoutViewers,
+  type PresenceView
+} from '@shared/presence'
 import { aadPush, hex, hmacSha256, sealJson, utf8, type Envelope } from './crypto'
 import { SyncApiError } from './http'
 import type { SyncEngine } from './engine'
@@ -65,6 +75,8 @@ interface Pending {
   /** Destinos do aviso enviado (para o dismiss); null = ainda não enviado. */
   to: PushTo | null
   timer: ReturnType<typeof setTimeout> | null
+  /** Presença (§24.4): alguém viu o chat com ela pendente — não avisa mais. */
+  seen: boolean
 }
 
 const errMsg = (e: unknown): string => (e instanceof Error ? e.message : String(e))
@@ -92,6 +104,34 @@ export class PushNotifier {
   enabled(): boolean {
     const e = this.engine
     return e.active && !!e.sk && e.pushAvailable() && e.pushNotifyOn()
+  }
+
+  /** Regras da presença (§24.4): conectado com a cap `presence` aceita. */
+  private presenceOn(): boolean {
+    try {
+      return this.engine.presence.enabled()
+    } catch {
+      return false
+    }
+  }
+
+  private view(): PresenceView {
+    return this.engine.presence.view()
+  }
+
+  /** Aparelhos com token de push (GET /devices, em cache). */
+  private pushDeviceIds(): string[] {
+    return [...this.pushDevices].filter(([, on]) => on).map(([id]) => id)
+  }
+
+  /** Destinos sem os aparelhos que estão vendo o chat (§24.4). */
+  private trimViewers(to: PushTo, view: PresenceView, chatId: string): PushTo | null {
+    return withoutViewers(to, {
+      view,
+      chatId,
+      pushDevices: this.pushDeviceIds(),
+      self: this.engine.deviceId || null
+    })
   }
 
   private away(): boolean {
@@ -203,8 +243,16 @@ export class PushNotifier {
     content: () => { sessionId: string; text: string }
   ): void {
     if (this.pending.has(requestId) || !this.enabled() || !this.hosts(chatId)) return
-    const p: Pending = { chatId, kind, tag: randomBytes(16).toString('hex'), to: null, timer: null }
+    const p: Pending = {
+      chatId,
+      kind,
+      tag: randomBytes(16).toString('hex'),
+      to: null,
+      timer: null,
+      seen: false
+    }
     this.pending.set(requestId, p)
+    if (this.presenceOn()) return this.trackWithPresence(requestId, p, content)
     const away = this.away()
     this.run(async () => {
       const phone = await this.phoneOf(this.origins.get(chatId))
@@ -227,6 +275,72 @@ export class PushNotifier {
     })
   }
 
+  /**
+   * Pendência com presença (§24.4): vendo o chat → não avisa (fica vista); turno do celular → na hora,
+   * para ele; alguém ativo → espera e só avisa se continuar pendente e ninguém tiver visto o chat;
+   * ninguém ativo → na hora, todos. Os aparelhos que estão vendo o chat saem dos destinos.
+   */
+  private trackWithPresence(
+    requestId: string,
+    p: Pending,
+    content: () => { sessionId: string; text: string }
+  ): void {
+    const chatId = p.chatId
+    if (viewingChat(this.view(), chatId)) {
+      p.seen = true
+      return
+    }
+    this.run(async () => {
+      const phone = await this.phoneOf(this.origins.get(chatId))
+      // resolvido ou visto enquanto consultava os aparelhos
+      if (this.pending.get(requestId) !== p || p.seen) return
+      const plan = pendingPresencePlan({ view: this.view(), chatId, phoneOrigin: phone })
+      if (plan.action === 'seen') {
+        p.seen = true
+        return
+      }
+      const fire = async (): Promise<void> => {
+        p.timer = null
+        if (this.pending.get(requestId) !== p || p.seen || !this.enabled() || !this.hosts(chatId))
+          return
+        // confere de novo no disparo: alguém abriu o chat durante a espera → não avisa
+        const view = this.view()
+        if (this.presenceOn() && viewingChat(view, chatId)) {
+          p.seen = true
+          return
+        }
+        const to = this.presenceOn() ? this.trimViewers(plan.to, view, chatId) : plan.to
+        if (!to) return
+        const c = content()
+        p.to = to
+        await this.send(p.kind, p.tag, to, {
+          chatId,
+          sessionId: c.sessionId,
+          text: c.text,
+          requestId
+        })
+      }
+      if (plan.action === 'now') await fire()
+      else p.timer = setTimeout(() => this.run(fire), this.graceMs)
+    })
+  }
+
+  /**
+   * A presença mudou (evento `presence` de outro aparelho, chat aberto aqui, tela/janela): pendência
+   * ainda não avisada cujo chat alguém está vendo fica vista — não avisa mais, mesmo que a pessoa
+   * feche o chat sem responder (§24.4).
+   */
+  onPresenceChanged(): void {
+    if (!this.presenceOn()) return
+    const view = this.view()
+    for (const p of this.pending.values()) {
+      if (p.to || p.seen || !viewingChat(view, p.chatId)) continue
+      p.seen = true
+      if (p.timer) clearTimeout(p.timer)
+      p.timer = null
+    }
+  }
+
   private resolve(requestId: string): void {
     const p = this.pending.get(requestId)
     if (!p) return
@@ -244,9 +358,20 @@ export class PushNotifier {
     this.origins.delete(i.chatId)
     if (i.outcome === 'aborted' || i.compactOnly || !this.enabled() || !this.hosts(i.chatId)) return
     const away = this.away()
+    // com presença (§24.4): o que se sabe no fim do turno — vendo o chat → nada; ninguém ativo → todos
+    const view = this.presenceOn() ? this.view() : null
     this.run(async () => {
       const phone = await this.phoneOf(origin)
-      const to = turnEndPlan({ phoneOrigin: phone, away, userStopped: i.userStopped })
+      let to: PushTo | null
+      if (view) {
+        to = turnEndPresencePlan({
+          view,
+          chatId: i.chatId,
+          phoneOrigin: phone,
+          userStopped: i.userStopped
+        })
+        if (to) to = this.trimViewers(to, view, i.chatId)
+      } else to = turnEndPlan({ phoneOrigin: phone, away, userStopped: i.userStopped })
       if (!to) return
       const kind: PushKind = i.outcome === 'error' ? 'error' : 'reply'
       const text =

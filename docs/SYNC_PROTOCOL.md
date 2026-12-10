@@ -1,6 +1,6 @@
 # ClearChat Sync — Protocolo v1 (contrato)
 
-> **Versão do protocolo: 1.28.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-09
+> **Versão do protocolo: 1.29.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-10
 >
 > ⚠️ **AVISO — CONTRATO COMPARTILHADO ENTRE OS REPOSITÓRIOS**
 > Fonte única: `docs/SYNC_PROTOCOL.md` e `docs/test-vectors/` do repositório pai `ezenere/ClearChat`.
@@ -44,6 +44,7 @@ app (`createdAt` etc. dentro dos registros cifrados) em ms Unix, como no app hoj
 21. [Fase futura (opcional): servidor como gateway de execução](#21-fase-futura-opcional-servidor-como-gateway-de-execução)
 22. [Notificações push](#22-notificações-push-desde-170)
 23. [Chats só ao vivo](#23-chats-só-ao-vivo-desde-180)
+24. [Presença dos aparelhos](#24-presença-dos-aparelhos-desde-1290)
 
 ---
 
@@ -100,6 +101,7 @@ app (`createdAt` etc. dentro dos registros cifrados) em ms Unix, como no app hoj
 | parâmetros do KDF, salts, DEK embrulhada, `verifier` (SHA-256 de uma subchave) | desbloqueio; prova de posse |
 | notificações push (desde 1.7.0): token de push de cada celular, tipo do aviso, tag aleatória, destinos, horário e tamanho; no aviso "host caiu", o chat e o nome do dispositivo; desde 1.8.0, também o id do dispositivo que enviou cada aviso e o do host no "host caiu" | entrega pelo FCM (§22) — o conteúdo vai cifrado |
 | chats só ao vivo (desde 1.8.0), **só em memória** enquanto o host está conectado: ids dos chats ao vivo de cada host, `epoch` ao vivo, revisão e horário de cada anúncio, rodando/ocioso, tamanho dos anúncios, `kind`/tamanho dos comandos `history.*` e `attach.*` (dá para estimar o tamanho do histórico lido e dos anexos enviados/baixados) e dos eventos do stream; numa conversão online → ao vivo, o tombstone do `chat` (como qualquer exclusão) e que o mesmo id passou a ser anunciado | roteamento ao host e lista nos outros dispositivos (§23) — título, mensagens e todo o resto vão cifrados; nada disso é gravado |
+| presença (desde 1.29.0), **só em memória** enquanto a conexão está aberta: se o usuário está usando cada dispositivo, os ids dos chats abertos na tela dele e, nos hosts, os ids dos chats com pendência (aprovação, pergunta, nova tentativa), o tipo e o id de cada pendência | avisos onde o usuário está (§24) |
 
 Tudo o mais — conteúdo de mensagens, títulos, configs, chaves de API, nomes de skills, nomes de arquivos,
 memórias — é cifrado. Ids de registros são UUIDs aleatórios gerados pelo app (não revelam nada), exceto
@@ -2444,9 +2446,10 @@ Depois do `welcome`, o servidor já transmite eventos ao vivo; o cliente puxa de
 (guardando os `sync.changes` que chegarem nesse meio-tempo e aplicando depois os de `seq > cursor`).
 
 `caps` (desde 1.8.0, opcional): capacidades opcionais que o cliente entende; o `welcome` devolve as que
-o servidor aceitou para esta conexão. Hoje só `"live_chats"` (§23): o servidor só manda `live.*` a
+o servidor aceitou para esta conexão: `"live_chats"` (§23 — o servidor só manda `live.*` a
 conexões que a declararam, e o cliente só usa `live.*`/`history.*`/`chat.update` se ela voltou no
-`welcome`. Servidores < 1.8.0 ignoram o campo e não o devolvem; clientes < 1.8.0 não o mandam (nunca
+`welcome`) e, desde 1.29.0, `"presence"` (§24 — `presence.update`, o evento `presence` e
+`welcome.presence` só com ela aceita). Servidores < 1.8.0 ignoram o campo e não o devolvem; clientes < 1.8.0 não o mandam (nunca
 recebem nada de chats ao vivo). Valores desconhecidos são ignorados.
 
 ### 10.4 Catálogo — cliente → servidor (requisições com `id`)
@@ -2474,6 +2477,7 @@ recebem nada de chats ao vivo). Valores desconhecidos são ignorados.
 | `live.withdraw` | `chat_ids: string[] \| null, reason: 'deleted'\|'quit'\|'withdrawn'` (host; §23.4) | `{}` |
 | `live.list` | — (§23.4) | `{ chats: [LiveChat], settling_s }` |
 | `live.refresh` | `host_device_id?` (§23.4) | `{}` (o servidor pede reanúncio aos hosts) |
+| `presence.update` | `active, chats, attention` (desde 1.29.0, §24.2) | `{}` |
 
 ### 10.5 Catálogo — servidor → cliente (eventos)
 
@@ -2499,6 +2503,7 @@ recebem nada de chats ao vivo). Valores desconhecidos são ignorados.
 | `keys.changed` | `keys_rev` | todas |
 | `keys.reset` | — | todas (depois fecha `4403`, sem revogar dispositivos — §10.2) |
 | `account.deleted` | — | todas (depois fecha `4403`) |
+| `presence` | `device_id, name, online, active, chats, attention, at` (desde 1.29.0, §24.3) | conexões do usuário com `caps` `presence`, menos a do próprio dispositivo |
 
 Códigos de fechamento: `4000 protocol_error`, `4001 unsupported_protocol`, `4002 hello_timeout`,
 `4401 unauthorized` (token expirado/ inválido), `4403 forbidden` (revogado, conta banida/apagada,
@@ -3042,6 +3047,9 @@ sequenceDiagram
 | `LIVE_ITEM_INLINE_MAX_BYTES` / `LIVE_REC_INLINE_MAX_BYTES` / `HISTORY_ITEM_MAX_BYTES` (host, §23.5–§23.6) | 256 KiB (item inteiro num resultado; acima → `large`) / 128 KiB (item inteiro num `rec`; acima → `omitted`) / 32 MiB (teto de um item; acima → `too_large`) |
 | `HISTORY_CHANGES_MAX` (host, §23.5) | 5000 referências (acima → `reset`) |
 | `LIVE_CONVERT_WAIT_S` (visualizador, §23.8) | 5 |
+| `PRESENCE_MAX_CHATS` / `PRESENCE_MAX_ATTENTION` / `PRESENCE_ID_MAX_CHARS` (§24.2) | 8 / 32 / 64 |
+| `PRESENCE_MAX_PER_MIN` (servidor, por conexão, §24.2) / `PRESENCE_DEBOUNCE_MS` (cliente) | 60 / 1000 |
+| `PUSH_DISMISS_MEMORY_S` (celular, §22.7) / `PRESENCE_ENGAGED_S` (computador, §24.2) | 3600 / 60 |
 | `ATTACH_CHUNK_BYTES` (`attach.put`/`attach.get`, §23.7) | 512 KiB crus por pedaço |
 | `ATTACH_MAX_FILE_BYTES` / `ATTACH_MAX_FILES` / `ATTACH_MAX_MESSAGE_BYTES` (§23.7) | 20 MiB / 10 / 50 MiB (os limites de anexo do composer do app) |
 | `ATTACH_MAX_UPLOADS` / `ATTACH_MAX_PENDING_BYTES` (host, por chat, §23.7) | 10 uploads abertos / 50 MiB somados |
@@ -3165,6 +3173,7 @@ gastem o limite do dono do e-mail ou o bloqueiem.
 | 1.25.0 | 2026-12-08 | Adição compatível — **subagente isolado num worktree** (§4.3.6): `delegate_task.worktree` (repositórios em que o subagente trabalha numa cópia própria do git, partindo do estado atual com as mudanças não commitadas) e a tool `subagent_changes` (`show`/`apply`/`discard` do patch que ele deixou; só no computador, vem com o `delegate_task`, fora de `enabledTools`). Nada é commitado; aplicar mostra conflitos. Hosts < 1.25.0 e o celular ignoram o parâmetro. O host PODE apagar sozinho subagentes parados há mais de 30 dias (só quem hospeda; leitores aguentam `subSessionId` de sessão apagada). Sem mudança no servidor além da versão. |
 | 1.26.0 | 2026-12-08 | Mudança compatível — **mensagens entre chats de dispositivos diferentes** (§8.6, §23.10): o `list_chats` separa os chats deste dispositivo dos executados agora por outro dispositivo conectado (online com host `online` e só ao vivo anunciados — estes também viram destino, pelo `send` com o `epoch` ao vivo, §23.7); destino em outro dispositivo nunca tem `wait_for_reply` (a tool responde na hora; a resposta, se o agente de lá quiser, volta como mensagem entre chats — sem resposta automática; o app mobile deixa de ler a resposta pelo sync); o celular passa a aceitar o `send` com `meta` `inter-chat` nos chats que executa (só em primeiro plano; o resto do controle remoto continua recusado); a dica de resposta do cabeçalho só quando a origem é alcançável pelo destino, e mais forte quando o remetente pediu `wait_for_reply` ("o remetente queria aguardar a sua resposta…"). Sem fila. Remetentes < 1.26.0 não listam chats só ao vivo de outros dispositivos; celulares < 1.26.0 recusam a mensagem com o motivo de sempre. Sem mudança no servidor além da versão. |
 | 1.27.0 | 2026-12-09 | Mudança compatível — **limite entre chats por tempo** (§8.6): o teto fixo de 3 saltos (uma conversa entre dois agentes parava antes da 2ª resposta) sai (`LIMITS.interChatMaxHops` removido; os saltos ficam só para exibir) e entra uma janela móvel por par de chats — no máximo `LIMITS.interChatWindowMax` (3) mensagens entre os mesmos dois chats, nos dois sentidos, em qualquer `LIMITS.interChatWindowMs` (60 s), cada uma deixando de contar 60 s depois; o remetente confere antes de enviar e o erro da tool diz o limite e quanto esperar. Host ≤ 1.26.0 continua recusando a partir do 4º salto, com o erro de sempre ao remetente; nenhum formato muda. |
+| 1.29.0 | 2026-12-10 | Adição compatível — **presença dos aparelhos** (§24, `caps` `"presence"`): cada app conta ao servidor, pelo WebSocket, se o usuário está usando o aparelho agora (`active`), quais chats estão abertos na tela (`chats`) e, nos hosts, as pendências dos chats que executa (`attention`: aprovação, pergunta, nova tentativa). Requisição nova `presence.update` (estado inteiro, a cada mudança, sem heartbeat) e evento novo `presence` às outras conexões do usuário (com `online: false` quando o dispositivo cai); `welcome.presence` traz o estado atual. Só em memória no servidor (§2). Usos: o host decide os avisos push pelo usuário onde quer que ele esteja (§24.4, no lugar da §22.5) — quem está vendo o chat não recebe aviso; pendência espera `PUSH_PENDING_GRACE_S` se alguém estiver ativo em algum aparelho e só avisa se ninguém abrir o chat nesse tempo; sem ninguém ativo, avisa na hora; os outros aparelhos mostram dentro do app "<host> está pedindo aprovação em …" (§24.5). No celular (§22.7): lembrar as tags apagadas por `PUSH_DISMISS_MEMORY_S` (o `dismiss` pode chegar antes do aviso) e apagar o aviso de pendência que o `attention` do host diz resolvida. Constantes `PRESENCE_MAX_CHATS`, `PRESENCE_MAX_ATTENTION`, `PRESENCE_ID_MAX_CHARS`, `PRESENCE_MAX_PER_MIN`, `PRESENCE_DEBOUNCE_MS`, `PRESENCE_ENGAGED_S`, `PUSH_DISMISS_MEMORY_S`. Servidor ≥ 1.29.0 antes dos apps (sem a cap, os apps seguem a §22.5). |
 | 1.28.0 | 2026-12-09 | Adição compatível — **ambiente do host no controle remoto** (§8.6, "Ambiente do host"): num chat que roda em outro dispositivo, o que depende da máquina (provedores utilizáveis, modelos e as informações deles, raiz e home, shell, sandbox, skills, conectores, cota, modo de envio das tools) vem do host, nunca do controle remoto. Quatro `kind` novos, sem janela: `host.env` (o ambiente), `models.list` (a lista de modelos de um provedor como o host a vê), `fs.dirs` (pastas do host fora do confinamento, para escolher a raiz) e `chat.root` (troca a raiz no host e publica o `hostCwd` novo). Host celular não responde: o controle remoto deduz pela plataforma. O controle remoto esconde "Ver request", as prévias montadas com o ambiente local, a página de voz e as ações que rodariam nele. `send`/`force` ganham `meta.voice` (marca de ditado). Streaming (§11): `draft.delta` (e o draft do `snapshot`) ganha `thinking` (`'open'`/`'closed'`), para o "Pensando…" de raciocínio sem texto chegar ao controle remoto; o draft leva os nomes de tools do app, nunca os internos de um motor. Constante `MODELS_LIST_MAX_JSON_BYTES`. O servidor precisa aceitar os quatro `kind` antes dos apps (servidor antigo → `invalid_request`, tratado como host antigo). |
 | 1.16.0 | 2026-11-16 | Adição compatível — **previsão do tempo**: tool `weather` (`place`/`country`, `latitude`+`longitude` ou a posição do aparelho que a fornece — o celular, com a aprovação de localização dele; `days`, `hours`, `past_days`), pelo Open-Meteo (geocodificação + previsão, sem chave; crédito CC BY 4.0 na saída) ou, escolhido em "Tempo e mapas", pelo Google (Maps Experience agent tools, um pedido por momento, atribuição na saída; o que ele não cobre e as falhas dele vão ao Open-Meteo); no padrão de tools do app, em qualquer aparelho, sem aprovação; chat antigo sem ela herda (§4.3.6). Settings novos `weatherProvider` e `googleMapsApiKey` (§4.3.2; apps < 1.16.0 ignoram os ids). Apps < 1.16.0 mostram a tool como desconhecida. Sem mudança no servidor além da versão. |
 | 1.15.0 | 2026-11-15 | Adição compatível — **agendamentos**: tools `schedule` (lembrete e/ou tool num horário fixo, daqui a X ou a cada X, com `times`), `schedule_list` e `schedule_stop` (só no computador, só na sessão principal; §4.3.6), item de aprovação `schedule` (padrão perguntar; vale o mais restritivo entre ele e a tool agendada; §4.3.2), mensagens `meta.kind: 'schedule'` (disparo que acorda o agente; aviso de cancelamento que não acorda) com `MessageMeta.schedule` (§4.3.8). Estado só do host e só com o app aberto (tabela local, §4.4): fechar o app ou o chat ir para outro aparelho cancela, com aviso. Stream: `snapshot.schedules` e o evento `schedules` (§11); comando `schedule.stop` (§8.6) — o servidor passa a aceitar o tipo. Apps < 1.15.0 mostram as tools como desconhecidas e as mensagens como sintéticas genéricas (vão ao modelo). |
@@ -3361,6 +3370,8 @@ sem suporte) = presente.
 - `reply`/`error` DEVERIAM reutilizar uma tag por chat (o aviso novo substitui o anterior);
   `approval`/`question`/`retry` usam uma tag por pedido.
 - O host NÃO avisa sobre chats que não hospeda e não manda nada se `features.push` for `null`.
+- **Com presença (desde 1.29.0)**: o host que recebe `presence` (§24) usa as regras da §24.4 no lugar
+  desta tabela — onde o usuário está conta, não só a tela do host.
 
 ### 22.6 Aviso gerado pelo servidor: host caiu
 
@@ -3404,6 +3415,15 @@ instável não virar uma sequência de avisos:
 - **Chat só ao vivo** (`live: true`): tocar abre o visualizador ao vivo (§23.5) se o chat estiver na
   lista ao vivo; senão "Este chat só ao vivo não está disponível agora — <host> não está conectado".
   Celulares < 1.8.0 mostram o aviso, mas não conhecem o chat (tocar não abre nada).
+- **`dismiss` antes do aviso (desde 1.29.0)**: o FCM não garante a ordem (o `dismiss` vai com prioridade
+  normal, o aviso com alta, e o aviso pode estar sendo decifrado quando o `dismiss` chega). O celular
+  DEVE lembrar as tags apagadas por `PUSH_DISMISS_MEMORY_S` e não mostrar um aviso de tag já apagada —
+  a não ser que o `sent_at` do aviso seja maior que o do `dismiss` (a tag foi reutilizada depois: o
+  `host_offline` tem tag fixa por host, §22.6). Sem um dos dois `sent_at`, vale só a tag.
+- **Pendência resolvida vista pelo app (desde 1.29.0)**: o celular guarda o `requestId` nos dados de
+  cada aviso `approval`/`question`/`retry`. Com o app aberto e a presença do host conhecida (§24.3,
+  host `online`), aviso cujo `requestId` não está no `attention` do host é apagado da bandeja — cobre o
+  `dismiss` perdido ou atrasado.
 
 ---
 
@@ -3910,3 +3930,95 @@ sequenceDiagram
     S-->>O: sync.changes + chat.state + live.removed {saved_online}
     H->>S: demais lotes (replay, chat_bases 0)
 ```
+
+---
+
+## 24. Presença dos aparelhos (desde 1.29.0)
+
+Os avisos push (§22) dependiam só da tela do host: um computador que o usuário comanda por outro
+aparelho (uma máquina virtual, um PC no escritório) fica "ausente" mesmo com o usuário usando o chat
+pelo controle remoto, e avisava tudo no celular. Com a presença, cada app conta ao servidor se o usuário
+está nele e o que tem aberto; o servidor repassa aos outros aparelhos do usuário. Nada fica guardado:
+vale enquanto a conexão do WebSocket estiver aberta (§2).
+
+### 24.1 Capacidade
+
+`caps` `"presence"` no `hello`/`welcome` (§10.3). Só com ela aceita o cliente manda `presence.update` e o
+servidor manda `presence` e `welcome.presence` a essa conexão. Servidor < 1.29.0 ou cliente sem a cap:
+nada muda (§22.5 vale).
+
+### 24.2 `presence.update` (cliente → servidor)
+
+```json
+{ "t": "presence.update", "id": "9", "active": true, "chats": ["<chat_id>"],
+  "attention": [{ "chat_id": "<chat_id>", "kind": "approval", "request_id": "<id>" }] }
+```
+
+- `active` (`boolean`): o usuário está usando este aparelho agora. Computador: tela não bloqueada,
+  sistema não suspenso e sem ficar ocioso por `AWAY_IDLE_S` (o "ausente" da §22.5); sem como saber o
+  tempo ocioso = ativo. Celular: app em primeiro plano.
+- `chats` (`string[]`, ≤ `PRESENCE_MAX_CHATS`): chats cuja conversa está visível na tela deste aparelho
+  agora — locais, controlados à distância ou só ao vivo. Computador: janela visível, não minimizada e
+  com interação do usuário (teclado, mouse, rolagem) nela nos últimos `PRESENCE_ENGAGED_S` (uma janela
+  aberta num computador sem ninguém não prova que alguém está olhando; há sistemas em que o tempo ocioso
+  não é medido). Celular: a tela da conversa aberta com o app em primeiro plano. Vazio quando nenhuma
+  conversa está à vista.
+- `attention` (≤ `PRESENCE_MAX_ATTENTION`): pendências esperando o usuário nos chats que **este aparelho
+  executa** (§8), também de subagentes — `kind`: `approval` | `question` | `retry`; `request_id` = o id
+  do pedido (o mesmo dos comandos remotos e do `requestId` do aviso push). Aparelho que não é host de
+  nada manda `[]`.
+- Ids (`chats[]`, `chat_id`, `request_id`): strings não vazias de até `PRESENCE_ID_MAX_CHARS`.
+- O cliente manda o **estado inteiro** (substitui o anterior) logo depois do `welcome` e a cada mudança,
+  juntando mudanças em até `PRESENCE_DEBOUNCE_MS`. Sem heartbeat.
+- `ack` `{}`. Campos fora do formato ou listas acima do teto → `invalid_request` (o estado anterior
+  continua). Acima de `PRESENCE_MAX_PER_MIN` por conexão → `rate_limited` (idem; o cliente reenvia o
+  estado atual depois).
+
+### 24.3 `presence` (servidor → clientes)
+
+```json
+{ "t": "presence", "device_id": "…", "name": "PC de casa", "online": true, "active": true,
+  "chats": ["<chat_id>"], "attention": [{ "chat_id": "…", "kind": "approval", "request_id": "…" }],
+  "at": "2026-12-10T18:00:00.000Z" }
+```
+
+- Vai às outras conexões do usuário com a cap (nunca à do próprio dispositivo) quando um
+  `presence.update` aceito muda alguma coisa (`at` = hora do servidor).
+- Quando a conexão atual do dispositivo fecha (queda, logout, revogação, `superseded` por outra
+  conexão dele não conta), o servidor manda `online: false`, `active: false`, `chats: []`,
+  `attention: []`. Uma reconexão manda o estado de novo pelo `presence.update`.
+- `welcome.presence` (`Presence[]`, só com a cap): o estado atual dos outros dispositivos do usuário
+  conectados que já mandaram `presence.update`. Quem não mandou (app < 1.29.0) não aparece.
+- `name` = o nome do dispositivo (o de `GET /devices`).
+
+### 24.4 No host: os avisos push
+
+O host com presença (cap aceita) decide os avisos por estas regras, no lugar da tabela da §22.5:
+
+- **"Vendo o chat"**: algum aparelho do usuário com `active: true` e o chat em `chats` — o próprio host
+  (a conversa à vista na tela dele, com ele presente) ou qualquer outro pela `presence`.
+- **"Alguém ativo"**: o host presente (§22.5) ou algum outro aparelho `online` com `active: true`.
+- **"Turno do celular"**: como na §22.5.
+
+| Evento | Avisa |
+|---|---|
+| pendência (`approval`/`question`/`retry`, também de subagentes) | vendo o chat → não avisa, e a pendência fica marcada como vista. Turno do celular → na hora, para o celular. Alguém ativo → espera `PUSH_PENDING_GRACE_S` e avisa (`"all"`) só se continuar pendente e ninguém tiver visto o chat nesse tempo. Ninguém ativo → na hora, `"all"`. |
+| fim do turno da sessão principal (`reply`/`error`; parar pelo usuário não conta) | vendo o chat → não avisa. Turno do celular → o celular. Ninguém ativo → `"all"`. Senão, não avisa. |
+| pendência resolvida ou cancelada | `dismiss` aos mesmos destinos, se o aviso saiu (como na §22.5). |
+
+- Celular que está vendo o chat sai dos destinos (o host troca `"all"` pela lista explícita dos
+  celulares com token, sem ele).
+- O host publica no `attention` dele as pendências de todos os chats que executa, também as que não
+  geram aviso push (os outros aparelhos as mostram — §24.5).
+- Uma pendência que ficou vista não avisa depois, mesmo que quem a viu feche o chat sem responder.
+
+### 24.5 Nos outros aparelhos: aviso dentro do app
+
+- **Computador**: a cada `presence` de outro dispositivo, uma pendência nova no `attention` de um chat
+  que este aparelho não está mostrando vira um aviso dentro do app: "<nome> está pedindo aprovação em
+  “<título>”" (pergunta: "tem uma pergunta em", nova tentativa: "está esperando para tentar de novo em"),
+  com "Abrir". O aviso fica até a pendência sair do `attention`, o dispositivo ficar `online: false` ou o
+  usuário fechar. Título = o do chat neste aparelho (online) ou o do anúncio ao vivo (§23); sem título
+  conhecido, "um chat".
+- **Celular**: com o app aberto, apaga da bandeja os avisos de pendência resolvidos pelo `attention` do
+  host (§22.7).

@@ -30,12 +30,7 @@ import {
   scheduleToolSummary
 } from '@shared/schedule'
 import { splitInterChatText } from '@shared/interChat'
-import {
-  nativeSearchChip,
-  nativeSearches,
-  toolSearchMetaLabel,
-  type NativeTurn
-} from '@shared/toolSearch'
+import { nativeSearchChip, nativeSearches, type NativeTurn } from '@shared/toolSearch'
 import { isSiblingKind, splitSiblingText } from '@shared/siblings'
 import { isContextLengthError, isDisplayOnly, latestBoundaryIndex } from '@shared/context'
 import { isBranchEditable, selectionToReach, selEquals, type BranchSel } from '@shared/branches'
@@ -238,7 +233,7 @@ function Reasoning({
       <div className={rail ? '' : 'mb-2'}>
         <div
           data-testid="reasoning-omitted"
-          title="O modelo raciocina sem devolver o texto do raciocínio (só o tempo aparece aqui)."
+          title="O modelo raciocina sem devolver o texto do raciocínio (aqui só o tempo e os tokens, quando o provedor informa)."
           className={cn(
             'inline-flex items-center gap-1.5 text-[13px] text-subtle',
             rail ? 'h-7 px-2' : '-ml-1 px-1 py-0.5'
@@ -317,32 +312,6 @@ function Reasoning({
   )
 }
 
-/** Soma das chamadas ao Smart-Approve dos resultados das tools de uma resposta. */
-interface JudgeTotals {
-  calls: number
-  promptTokens: number
-  completionTokens: number
-  cost: number
-  hasCost: boolean
-}
-
-function judgeTotals(msg: StoredMessage, results: Map<string, StoredMessage>): JudgeTotals | null {
-  if (msg.message.role !== 'assistant' || !msg.message.tool_calls?.length) return null
-  const t: JudgeTotals = { calls: 0, promptTokens: 0, completionTokens: 0, cost: 0, hasCost: false }
-  for (const tc of msg.message.tool_calls) {
-    const rec = results.get(tc.id)?.meta.smartApprove
-    if (!rec) continue
-    t.calls++
-    t.promptTokens += rec.usage?.promptTokens ?? 0
-    t.completionTokens += rec.usage?.completionTokens ?? 0
-    if (rec.usage?.cost != null) {
-      t.cost += rec.usage.cost
-      t.hasCost = true
-    }
-  }
-  return t.calls ? t : null
-}
-
 /**
  * Buscas de tools feitas pelo provedor nesta resposta (busca nativa, 1.12.0 — blocos de `native`):
  * um chip por busca, ex.: "buscou tools: read_file, shell" (o padrão da busca no tooltip).
@@ -396,22 +365,26 @@ function ModelName({ msg, listed }: { msg: StoredMessage; listed?: string }): Re
   )
 }
 
+/**
+ * Informações da chamada: `Modelo · in / out / cache · custo · tempo` (cache e custo só quando
+ * existem). Pedido do usuário (2026-12-10): sem o modo de envio das tools (está no `{ }` do "Ver
+ * request"), sem o custo do juiz (está no selo de aprovação de cada tool) e sem os tokens de
+ * raciocínio (estão no cabeçalho do raciocínio).
+ */
 function UsageFooter({
   msg,
-  judge,
   listed,
   reveal = true
 }: {
   msg: StoredMessage
-  judge?: JudgeTotals | null
   /** Nome do modelo da chamada na lista em cache do provedor da sessão. */
   listed?: string
   /** Só aparece no hover da mensagem (rodapé); false = sempre (dentro do tooltip da hora do trilho). */
   reveal?: boolean
 }): React.JSX.Element | null {
   const u = msg.meta.usage
-  // só o modelo e o modo da busca encolhem (com reticências); números ficam inteiros — em coluna
-  // estreita eles encolhiam sem quebrar e um passava por cima do outro
+  // só o modelo encolhe (com reticências); números ficam inteiros — em coluna estreita eles
+  // encolhiam sem quebrar e um passava por cima do outro
   const parts: { node: ReactNode; truncate?: boolean }[] = []
   if (msg.meta.model)
     parts.push({
@@ -419,58 +392,53 @@ function UsageFooter({
       node: <ModelName msg={msg} listed={listed} />
     })
   if (u) {
+    // só os números no rodapé; o que é cada um fica na dica (com o valor exato)
+    const rows: [string, number][] = [
+      ['Entrada', u.promptTokens],
+      ['Saída', u.completionTokens],
+      ...(u.cachedTokens ? [['Lidos do cache', u.cachedTokens] as [string, number]] : [])
+    ]
     parts.push({
       node: (
-        <Tip label="Tokens de entrada / saída / lidos do cache">
-          <span className="tabular-nums">
-            {formatTokens(u.promptTokens)} in · {formatTokens(u.completionTokens)} out
-            {u.cachedTokens ? <> · {formatTokens(u.cachedTokens)} cache</> : null}
-            {u.reasoningTokens ? <> · {formatTokens(u.reasoningTokens)} raciocínio</> : null}
+        <Tip
+          label={
+            <span data-testid="msg-tokens-tip" className="block leading-snug">
+              <span className="block text-faint">
+                Tokens desta chamada: {rows.map(([k]) => k.toLowerCase()).join(' / ')}
+              </span>
+              {rows.map(([k, v]) => (
+                <span key={k} className="block tabular-nums">
+                  {k}: {v.toLocaleString('pt-BR')}
+                </span>
+              ))}
+            </span>
+          }
+        >
+          <span data-testid="msg-tokens" className="tabular-nums">
+            {rows.map(([, v]) => formatTokens(v)).join('/')}
           </span>
         </Tip>
       )
     })
     const cost = formatCost(u.cost)
-    if (cost) parts.push({ node: <span className="tabular-nums">{cost}</span> })
+    if (cost)
+      parts.push({
+        node: (
+          <Tip label="Custo desta chamada ao modelo">
+            <span data-testid="msg-cost" className="tabular-nums">
+              {cost}
+            </span>
+          </Tip>
+        )
+      })
   }
   const d = formatDuration(msg.meta.durationMs)
-  if (d) parts.push({ node: <span className="tabular-nums">{d}</span> })
-  // busca nativa de tools (1.12.0): o modo em que a resposta foi gerada (só exibição)
-  const ts = msg.meta.toolSearch
-  const tsLabel = ts ? toolSearchMetaLabel(ts) : null
-  if (ts && tsLabel)
-    parts.push({
-      truncate: true,
-      node: (
-        <Tip
-          label={
-            <span className="block max-w-[280px] leading-snug">
-              Envio das tools nesta resposta: {tsLabel}
-              {ts.reason ? ` — ${ts.reason}` : ''}
-            </span>
-          }
-        >
-          <span data-testid="tool-search-meta" data-mode={ts.mode} className="truncate">
-            {tsLabel}
-          </span>
-        </Tip>
-      )
-    })
-  if (judge)
+  if (d)
     parts.push({
       node: (
-        <Tip
-          label={
-            <span>
-              Smart-Approve: {judge.calls} chamada{judge.calls > 1 ? 's' : ''} ao juiz ·{' '}
-              {formatTokens(judge.promptTokens)} in · {formatTokens(judge.completionTokens)} out
-              {judge.hasCost ? ` · ${formatCost(judge.cost) ?? '$0'}` : ''} — fora do histórico, não
-              somado acima
-            </span>
-          }
-        >
-          <span data-testid="judge-usage" className="tabular-nums">
-            juiz {judge.hasCost ? (formatCost(judge.cost) ?? '$0') : `${judge.calls}×`}
+        <Tip label="Duração desta chamada ao modelo">
+          <span data-testid="msg-duration" className="tabular-nums">
+            {d}
           </span>
         </Tip>
       )
@@ -1565,11 +1533,25 @@ function isRailCall(m: StoredMessage): boolean {
   return k !== 'compaction' && k !== 'error' && k !== 'voice-call'
 }
 
+/**
+ * A resposta gravada mostra o cabeçalho do raciocínio: tem o texto dele, o tempo ou só a contagem de
+ * tokens (modelo que raciocina sem devolver nada além do `usage` — os tokens de raciocínio saíram
+ * das informações da chamada e ficam só aqui, 2026-12-10).
+ */
+function showsReasoning(m: StoredMessage): boolean {
+  return (
+    m.message.role === 'assistant' &&
+    (!!m.message.reasoning ||
+      (m.meta.reasoningMs ?? 0) > 0 ||
+      (m.meta.usage?.reasoningTokens ?? 0) > 0)
+  )
+}
+
 /** A sequência de blocos de uma resposta do assistente (a mesma ordem em que ela é desenhada). */
 function assistantBlocks(m: StoredMessage, results: Map<string, StoredMessage>): BlockKind[] {
   if (m.message.role !== 'assistant') return []
   const out: BlockKind[] = []
-  if (m.message.reasoning || (m.meta.reasoningMs ?? 0) > 0) out.push('reasoning')
+  if (showsReasoning(m)) out.push('reasoning')
   if (m.message.content || m.meta.voice?.unheard || m.meta.interrupted) out.push('text')
   if (nativeSearches(m.message.native).length) out.push('note')
   for (const tc of m.message.tool_calls ?? [])
@@ -1667,11 +1649,7 @@ function CallFoot({
     >
       <div className="flex min-h-6 items-center gap-3">
         {ctx.switcher(msg)}
-        <UsageFooter
-          msg={msg}
-          judge={judgeTotals(msg, ctx.results)}
-          listed={ctx.modelNames.get(msg.meta.model ?? '')}
-        />
+        <UsageFooter msg={msg} listed={ctx.modelNames.get(msg.meta.model ?? '')} />
         <MessageActions
           msg={msg}
           canEdit={canEdit}
@@ -1703,7 +1681,7 @@ function AssistantMessage({ msg, ctx }: { msg: StoredMessage; ctx: Ctx }): React
   // última resposta de um turno: regenerar cria uma nova versão (a atual continua salva)
   const canRegen = canEdit && ctx.depth === 0 && ctx.regenTargets.has(msg.id)
   const items: { key: string; kind: BlockKind; el: ReactNode }[] = []
-  if (!!m.reasoning || (msg.meta.reasoningMs ?? 0) > 0)
+  if (showsReasoning(msg))
     items.push({
       key: 'reasoning',
       kind: 'reasoning',

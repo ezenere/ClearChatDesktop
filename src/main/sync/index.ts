@@ -36,6 +36,7 @@ import { createInterChatSync } from './interChat'
 import { createHostEnvSources, localModelsOf } from './hostEnvSources'
 import type { Presence } from './push'
 import { AWAY_IDLE_S } from '@shared/push'
+import { PRESENCE_ENGAGED_S } from '@shared/presence'
 
 let engine: SyncEngine | null = null
 
@@ -292,15 +293,80 @@ function presence(): Presence {
   }
 }
 
+/** Presença dos aparelhos (§24): algo local mudou → reconfere e manda `presence.update` se mudou. */
+const presenceChanged = (): void => {
+  try {
+    engine?.presence.refresh()
+  } catch {
+    /* sync desligado */
+  }
+}
+
 function watchPresence(): void {
   try {
-    powerMonitor.on('lock-screen', () => (screenLocked = true))
-    powerMonitor.on('unlock-screen', () => (screenLocked = false))
-    powerMonitor.on('suspend', () => (suspended = true))
-    powerMonitor.on('resume', () => (suspended = false))
+    powerMonitor.on('lock-screen', () => {
+      screenLocked = true
+      presenceChanged()
+    })
+    powerMonitor.on('unlock-screen', () => {
+      screenLocked = false
+      presenceChanged()
+    })
+    powerMonitor.on('suspend', () => {
+      suspended = true
+      presenceChanged()
+    })
+    powerMonitor.on('resume', () => {
+      suspended = false
+      presenceChanged()
+    })
   } catch {
-    /* plataforma sem os eventos: fica só o estado ocioso */
+    /* plataforma sem os eventos: fica só o estado ocioso (reavaliado a cada 15 s) */
   }
+}
+
+/**
+ * Janela principal do app: o chat aberto nela só conta como "à vista" (presença, §24.2) com ela
+ * visível e não minimizada. Minimizar/restaurar/esconder/foco reavaliam na hora.
+ */
+let mainWin: BrowserWindow | null = null
+/**
+ * Última interação (teclado, mouse, rolagem) com a janela. A conversa só conta como "à vista" com
+ * interação nos últimos PRESENCE_ENGAGED_S: no Wayland o Electron não mede o tempo ocioso do sistema
+ * (sempre 0), e uma janela aberta num PC sem ninguém marcaria toda aprovação como vista.
+ */
+let lastInputAt = Date.now()
+export function setSyncWindow(win: BrowserWindow): void {
+  mainWin = win
+  lastInputAt = Date.now()
+  win.webContents.on('input-event', () => {
+    const stale = Date.now() - lastInputAt >= PRESENCE_ENGAGED_S * 1000
+    lastInputAt = Date.now()
+    // voltou depois de parado: reavalia já (o relógio de 15 s cobre o caminho inverso)
+    if (stale) presenceChanged()
+  })
+  win.on('show', presenceChanged)
+  win.on('hide', presenceChanged)
+  win.on('minimize', presenceChanged)
+  win.on('restore', presenceChanged)
+  win.on('focus', presenceChanged)
+  win.on('blur', presenceChanged)
+  win.on('closed', () => {
+    if (mainWin === win) mainWin = null
+    presenceChanged()
+  })
+}
+
+/** A conversa da janela está à vista de alguém: visível, não minimizada e com interação recente. */
+function windowVisible(): boolean {
+  const w = mainWin
+  return (
+    !!w &&
+    !w.isDestroyed() &&
+    w.isVisible() &&
+    !w.isMinimized() &&
+    Date.now() - lastInputAt < PRESENCE_ENGAGED_S * 1000
+  )
 }
 
 const platformName = (): string =>
@@ -339,6 +405,7 @@ export async function initSync(): Promise<void> {
     openExternal: (url) => void shell.openExternal(url),
     envUrl: process.env['CLEARCHAT_SYNC_URL'] || null,
     presence,
+    windowVisible,
     // ambiente deste computador para os controles remotos (1.28.0, §8.6 "Ambiente do host")
     hostEnv: createHostEnvSources({
       deviceName: () => engine?.deviceName ?? 'computador',
@@ -634,6 +701,8 @@ export function syncHandlers(): Record<string, Handler> {
         : SYNC_OFF,
     // ---- chats só ao vivo (§23) ----
     [IPC.sync.liveChats]: () => engine?.liveViewer.views() ?? [],
+    // presença (§24.5): avisos das pendências de outros aparelhos
+    [IPC.sync.attention]: () => engine?.presence.noticeViews() ?? [],
     [IPC.sync.liveOpen]: (chatId: string) => need().liveViewer.open(String(chatId)),
     [IPC.sync.liveAttach]: (
       chatId: string,

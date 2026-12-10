@@ -17,13 +17,15 @@ import { initMcp, shutdownMcp } from './mcp'
 import { chatgptAccessToken, configureChatgptAuth } from './chatgpt/auth'
 import { chatgptDebugLog } from './chatgpt/debugLog'
 import { setChatgptObserver, setChatgptTokenSource } from './agent/llm'
+import { setSideInfoWarmer } from './agent/request'
+import { ensureModelList } from './providers'
 import { noteChatgptQuota } from './engines/quota'
 import { startJanitor } from './janitor'
 import { shutdownSttWorker } from './voice/sttWorkerHost'
 import { shutdownTtsWorker } from './voice/ttsWorkerHost'
 import { registerEventWindow } from './events'
 import { installContextMenu, setupSpellcheck } from './contextMenu'
-import { initSync, shutdownSync, syncEngine } from './sync'
+import { initSync, setSyncWindow, shutdownSync, syncEngine } from './sync'
 import { initRunner, shutdownRunner } from './agent/runner'
 import { initScheduler, shutdownScheduler } from './schedule/service'
 import { emit } from './events'
@@ -59,6 +61,8 @@ import {
 
 const APP_NAME = 'ClearChat'
 const APP_ID = 'com.clearchat.app'
+/** Espera máxima pela lista de modelos antes de uma chamada lateral (a busca segue depois). */
+const SIDE_LIST_WAIT_MS = 5000
 
 // Nome explícito: define userData (~/.config/ClearChat) e o WM_CLASS da janela no Linux
 // (o app_id no Wayland vem de "desktopName" no package.json → clearchat.desktop).
@@ -136,6 +140,8 @@ function createWindow(): BrowserWindow {
   })
 
   registerEventWindow(win)
+  // presença (sync §24): o chat aberto só conta como "à vista" com a janela visível e não minimizada
+  setSyncWindow(win)
   // botão direito: menu nativo (edição/seleção/links/imagens + ações da mensagem) — SPEC → "Menu de contexto"
   installContextMenu(win, { appActions: true })
   win.once('ready-to-show', () => win.show())
@@ -321,6 +327,8 @@ app.whenReady().then(() => {
   setChatgptTokenSource(chatgptAccessToken)
   // cota da assinatura ChatGPT (cabeçalhos/limite dos turnos → chip) e o log de depuração
   setChatgptObserver({ quota: noteChatgptQuota, log: chatgptDebugLog })
+  // juiz/resumidor/título: a lista de modelos do provedor antes da 1ª chamada (plano de raciocínio)
+  setSideInfoWarmer((p, signal) => ensureModelList(p, SIDE_LIST_WAIT_MS, signal))
   initRunner()
   // agendamentos: os que sobraram de um fechamento abrupto viram cancelados (aviso no chat)
   initScheduler()

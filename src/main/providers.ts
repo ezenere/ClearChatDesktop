@@ -210,6 +210,59 @@ export function invalidateModels(providerId: string): void {
   cache.delete(providerId)
 }
 
+/** Busca da lista para as chamadas laterais: a que está em andamento e a última falha, por provedor. */
+const listWaits = new Map<string, Promise<void>>()
+const listFailedAt = new Map<string, number>()
+/** Depois de uma falha, não busca de novo por este tempo (cada chamada lateral esperaria à toa). */
+const LIST_RETRY_MS = 60_000
+
+/**
+ * Lista do provedor em cache antes de uma chamada lateral (juiz, resumidor, título): o plano de
+ * raciocínio (@shared/sideReasoning) lê o item do /models (`cachedModelInfo`), e a lista só existia
+ * depois que algo pedia os modelos daquele provedor (seletor aberto, chat nele). Com o app recém-
+ * -aberto e o chat em outro provedor, o juiz no OpenRouter saía sem `reasoning` e com max_tokens
+ * 300; o Sonnet 5.5, que pensa sozinho, gastava tudo pensando → "O juiz respondeu vazio".
+ * Já em cache (qualquer idade) → na hora. Senão busca e espera até `timeoutMs` (ou o `signal`); a
+ * busca segue depois do prazo e serve às próximas. Falha → segue sem a lista e não tenta de novo
+ * por LIST_RETRY_MS. Só provedores HTTP de chat (OpenRouter, OpenAI-compatible, Anthropic).
+ * Devolve se a lista está em cache. Nunca lança.
+ */
+export async function ensureModelList(
+  provider: Provider,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<boolean> {
+  if (cache.has(provider.id)) return true
+  const kind = providerKind(provider)
+  if (kind !== 'openrouter' && kind !== 'openai' && kind !== 'anthropic') return false
+  const failed = listFailedAt.get(provider.id)
+  if (failed !== undefined && Date.now() - failed < LIST_RETRY_MS) return false
+  if (signal?.aborted) return false
+  let wait = listWaits.get(provider.id)
+  if (!wait) {
+    wait = listModels(provider)
+      .then(
+        () => void listFailedAt.delete(provider.id),
+        () => void listFailedAt.set(provider.id, Date.now())
+      )
+      .finally(() => listWaits.delete(provider.id))
+    listWaits.set(provider.id, wait)
+  }
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let onAbort: (() => void) | undefined
+  await Promise.race([
+    wait,
+    new Promise<void>((done) => {
+      timer = setTimeout(done, timeoutMs)
+      onAbort = done
+      signal?.addEventListener('abort', onAbort, { once: true })
+    })
+  ])
+  clearTimeout(timer)
+  if (onAbort) signal?.removeEventListener('abort', onAbort)
+  return cache.has(provider.id)
+}
+
 /** Quando a lista em cache do provedor foi buscada (ms; null = sem lista) — `models.list` (§8.6). */
 export function modelsFetchedAt(providerId: string): number | null {
   return cache.get(providerId)?.at ?? null
