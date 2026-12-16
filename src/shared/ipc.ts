@@ -429,6 +429,8 @@ export interface SmartApproveTestInput {
   >
   tool: ToolName
   args: unknown
+  /** Sessão do OpenRouter (a mesma do chat aberto, quando o teste vem dele). */
+  sessionId?: string
   /** Histórico de exemplo para {{recent_context}} / {{last_user_message}}. */
   history?: StoredMessage[]
   /** Contexto capturado do chat (o "Testar" usa o do chat aberto). */

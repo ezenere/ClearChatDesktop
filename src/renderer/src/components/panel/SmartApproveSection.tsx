@@ -163,6 +163,9 @@ export function SmartApproveSection({
   // chamada seria montado com o ambiente daqui — os dois somem (o juiz roda no host)
   const remote = !!useRemoteChat(chatId)
   const show = (p: SmartApprovePart): boolean => (!part || part === p) && !(remote && p === 'test')
+  const sessionId = useStore((s) =>
+    chatId ? (s.chats.find((c) => c.id === chatId)?.mainSessionId ?? undefined) : undefined
+  )
   const sa = normalizeSmartApprove(cfg.smartApprove)
   const set = (p: Partial<SmartApproveConfig>): void => patch({ smartApprove: { ...sa, ...p } })
   const hasModel = !!sa.providerId && !!sa.model
@@ -210,6 +213,7 @@ export function SmartApproveSection({
           },
           tool: testTool,
           args: parsedArgs,
+          sessionId,
           history: SMART_APPROVE_SAMPLE.history,
           ...(cfg.capturedContext?.main?.text ? { captured: cfg.capturedContext.main.text } : {})
         })

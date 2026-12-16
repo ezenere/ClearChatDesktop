@@ -36,6 +36,8 @@ export function buildAutoTitleRequest(input: {
   text: string
   attachments?: string[]
   memory?: string | null
+  /** Sessão do OpenRouter (a mesma do chat que originou o título). */
+  sessionId?: string
 }): BuiltRequest {
   const { settings: s, provider } = input
   const messages = buildAutoTitleMessages(s.prompt, {
@@ -52,7 +54,8 @@ export function buildAutoTitleRequest(input: {
     maxTokens: s.maxTokens,
     thinkingTokens: s.thinkingTokens,
     defaultThinkingTokens: SIDE_THINKING.title,
-    chatConfig: input.chatConfig
+    chatConfig: input.chatConfig,
+    sessionId: input.sessionId
   })
 }
 
@@ -74,6 +77,8 @@ export interface AutoTitleDeps {
 
 export interface AutoTitleJob {
   chatId: string
+  /** Sessão do OpenRouter (a mesma do chat que originou o título). */
+  sessionId?: string
   /** Texto digitado da 1ª mensagem e nomes dos anexos/skills. */
   text: string
   attachments?: string[]
@@ -131,7 +136,8 @@ export async function runAutoTitle(
       chatConfig: chat.config,
       text: job.text,
       attachments: job.attachments,
-      memory
+      memory,
+      sessionId: job.sessionId
     })
   } catch (e) {
     return fail((e as Error).message || String(e))

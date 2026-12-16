@@ -271,7 +271,8 @@ export class ContextCaptureService {
   private async callModel(
     chat: Chat,
     messages: SideMessage[],
-    signal: AbortSignal
+    signal: AbortSignal,
+    sessionId?: string
   ): Promise<
     | { ok: true; content: string; usage?: Usage; providerId: string; model: string; ms: number }
     | { ok: false; error: string; providerId: string; model: string; ms: number }
@@ -297,7 +298,8 @@ export class ContextCaptureService {
       temperature: 0,
       thinkingTokens: cfg.thinkingTokens,
       defaultThinkingTokens: SIDE_THINKING.capture,
-      chatConfig: chat.config
+      chatConfig: chat.config,
+      sessionId
     })
     const timeout = new AbortController()
     const timer = setTimeout(
@@ -362,7 +364,8 @@ export class ContextCaptureService {
         this.prompts(chat),
         cfg.maxTokens ?? CONTEXT_CAPTURE_LIMITS.defaultMaxTokens
       ),
-      signal
+      signal,
+      s.id
     )
     if (!r || signal.aborted) return // cancelado: nada muda (nem o cursor)
     const now = this.now()
@@ -434,7 +437,8 @@ export class ContextCaptureService {
         effectiveCapture(chat.config.smartApprove, this.d.defaults()).maxTokens ??
           CONTEXT_CAPTURE_LIMITS.defaultMaxTokens
       ),
-      signal
+      signal,
+      child.id
     )
     if (!r || signal.aborted) return
     const now = this.now()

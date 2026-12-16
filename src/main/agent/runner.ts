@@ -832,6 +832,7 @@ function appendUser(
   if (provisional !== null && isTypedFirstMessage(meta))
     scheduleAutoTitle({
       chatId: session.chatId,
+      sessionId: session.id,
       text,
       attachments: names,
       expectTitle: provisional,
@@ -2862,6 +2863,7 @@ async function executeTool(
           provider: sa.providerId ? providersRepo.get(sa.providerId) : null,
           chatConfig: chat.config,
           maxTokens: effectiveJudgeMaxTokens(sa, getApprovalSettings().smart),
+          sessionId: session.id,
           ctx: {
             tool: name,
             args,
@@ -5346,7 +5348,8 @@ export async function smartApproveTest(input: SmartApproveTestInput): Promise<Sm
     chatConfig: input.config,
     maxTokens: effectiveJudgeMaxTokens(sa, getApprovalSettings().smart),
     ctx,
-    signal: new AbortController().signal
+    signal: new AbortController().signal,
+    sessionId: input.sessionId
   })
 }
 

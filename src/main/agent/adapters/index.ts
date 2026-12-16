@@ -8,6 +8,8 @@ import { anthropicHeaders, messagesUrl } from './anthropic'
 import { buildHeaders, chatCompletionsUrl } from './openai'
 import { responsesUrl } from './responses'
 
+export { openRouterSessionId } from './openai'
+
 export interface ProviderAdapter {
   kind: ProviderKind
   /** URL do endpoint de chat (streaming). */

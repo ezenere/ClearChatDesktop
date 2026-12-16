@@ -52,7 +52,7 @@ import { expandAttachments, hoistToolMedia } from '../attachments'
 import { attachmentCopyDir, withAttachmentPaths } from '../attachmentCopies'
 import { paramSupport, type ParamSupport } from '@shared/modelParams'
 import { cachedModelInfo } from '../providers'
-import { adapterFor, buildHeaders, chatCompletionsUrl } from './adapters'
+import { adapterFor, buildHeaders, chatCompletionsUrl, openRouterSessionId } from './adapters'
 import {
   buildAnthropicBody,
   dropAudioParts,
@@ -1205,7 +1205,8 @@ export function buildRequest(
         extra,
         flavor: openRouter ? 'openrouter' : 'anthropic',
         replayNative: true,
-        maxOutputTokens: modelInfoFor(provider.id, session.model)?.maxOutputTokens
+        maxOutputTokens: modelInfoFor(provider.id, session.model)?.maxOutputTokens,
+        sessionId: openRouter ? openRouterSessionId(session.id) : undefined
       }),
       kind,
       api: 'messages',
@@ -1256,7 +1257,11 @@ export function buildRequest(
     if (openRouter) body.reasoning = { effort }
     else body.reasoning_effort = effort
   }
-  if (openRouter) body.usage = { include: true }
+  if (openRouter) {
+    body.usage = { include: true }
+    const sid = openRouterSessionId(session.id)
+    if (sid) body.session_id = sid
+  }
 
   // assinatura ChatGPT: o mesmo corpo convertido para a Responses API (rota do plano)
   if (kind === 'chatgpt')

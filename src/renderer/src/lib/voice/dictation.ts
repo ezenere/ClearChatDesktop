@@ -142,6 +142,30 @@ export function dictationPreview(
   return { before: value.slice(0, s), lead, spoken: text, trail, after: value.slice(e) }
 }
 
+/**
+ * Rolagem do campo durante o ditado (DictationDraft): o FIM do que está sendo ditado sempre à vista.
+ * `top`/`bottom` = topo e base do trecho ditado dentro do campo; `scrollTop`/`view` = rolagem atual
+ * e altura visível. Devolve o `scrollTop` novo, ou null para não mexer.
+ * - o fim passou da base → desce até ele;
+ * - o começo está acima → sobe até ele SÓ se o trecho inteiro cabe no campo. Ditado mais alto que o
+ *   campo nunca cabe: subir para o começo deixava o fim de fora, e o render seguinte (a fala cresce)
+ *   descia de novo — o campo pulava do início para o fim a cada parcial (2026-12-11).
+ * Estável: aplicar o resultado e chamar de novo com os mesmos números devolve null.
+ */
+export function dictationScrollTarget(o: {
+  top: number
+  bottom: number
+  scrollTop: number
+  view: number
+  /** Folga das bordas (px). */
+  pad?: number
+}): number | null {
+  const pad = o.pad ?? 4
+  if (o.bottom > o.scrollTop + o.view) return Math.max(0, o.bottom - o.view + pad)
+  if (o.top < o.scrollTop && o.bottom - o.top + 2 * pad <= o.view) return Math.max(0, o.top - pad)
+  return null
+}
+
 /** Como um fluxo de ditado terminou (`UseDictationOptions.onSettled`). */
 export type DictationSettle =
   /** Transcrição final pronta (`onFinal` recebeu o texto). */

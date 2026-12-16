@@ -8,7 +8,11 @@
 // textarea).
 import { forwardRef, useLayoutEffect, useRef } from 'react'
 import { cn } from '../../lib/format'
-import { dictationPreview, type DictationAnchor } from '../../lib/voice/dictation'
+import {
+  dictationPreview,
+  dictationScrollTarget,
+  type DictationAnchor
+} from '../../lib/voice/dictation'
 import type { DictationState } from '../../lib/voice/useDictation'
 
 /** Altura máxima = a da textarea do composer (14 linhas de 24 px + padding 14/4). */
@@ -44,15 +48,19 @@ export const DictationDraft = forwardRef<
       ? 'gpu'
       : 'placeholder'
 
-  // o fim do que está sendo ditado sempre à vista (rascunho longo rola por dentro)
+  // o fim do que está sendo ditado sempre à vista (rascunho longo rola por dentro); ditado mais alto
+  // que o campo fica no fim — nunca volta ao começo (ver dictationScrollTarget)
   useLayoutEffect(() => {
     const el = box.current
     const sp = spoken.current
     if (!el || !sp) return
-    const top = sp.offsetTop
-    const bottom = top + sp.offsetHeight
-    if (bottom > el.scrollTop + el.clientHeight) el.scrollTop = bottom - el.clientHeight + 4
-    else if (top < el.scrollTop) el.scrollTop = Math.max(0, top - 4)
+    const next = dictationScrollTarget({
+      top: sp.offsetTop,
+      bottom: sp.offsetTop + sp.offsetHeight,
+      scrollTop: el.scrollTop,
+      view: el.clientHeight
+    })
+    if (next != null) el.scrollTop = next
   })
 
   return (

@@ -37,6 +37,8 @@ export interface JudgeInput {
   maxTokens?: number
   /** Signal da sessão (Parar/⚡). */
   signal: AbortSignal
+  /** Sessão do OpenRouter (a mesma do chat que originou a chamada lateral). */
+  sessionId?: string
 }
 
 /**
@@ -59,6 +61,8 @@ export function buildSideRequest(input: {
   thinkingTokens?: number | null
   defaultThinkingTokens: number
   chatConfig?: Pick<ChatConfig, 'appSignature' | 'appSignatureCustom'>
+  /** Sessão do OpenRouter (a mesma do chat que originou a chamada lateral). */
+  sessionId?: string
 }): BuiltRequest {
   const { provider, model, messages } = input
   const signature = resolveAppSignatureHeaders(
@@ -90,7 +94,9 @@ export function buildSideRequest(input: {
         params: plan.send,
         extra: plan.reasoning.thinking ? { thinking: plan.reasoning.thinking } : null
       })
-    : sideChatBody(kind, model, wire, plan.send)
+    : sideChatBody(kind, model, wire, plan.send, {
+        sessionId: kind === 'openrouter' ? input.sessionId : undefined
+      })
   const req: BuiltRequest = {
     url: adapter.chatUrl(provider.baseUrl),
     headers: adapter.headers(provider, signature),
@@ -115,7 +121,8 @@ export function buildJudgeRequest(input: Omit<JudgeInput, 'signal'>): BuiltReque
     temperature: SMART_APPROVE_DEFAULTS.temperature,
     thinkingTokens: sa.thinkingTokens,
     defaultThinkingTokens: SIDE_THINKING.judge,
-    chatConfig: input.chatConfig
+    chatConfig: input.chatConfig,
+    sessionId: input.sessionId
   })
 }
 

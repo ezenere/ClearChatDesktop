@@ -22,3 +22,15 @@ export function buildHeaders(
 export function chatCompletionsUrl(baseUrl: string): string {
   return `${baseUrl.replace(/\/+$/, '')}/chat/completions`
 }
+
+/**
+ * Sessão do OpenRouter (SYNC: nada; roteamento + telemetria): `session_id` agrupa as chamadas do
+ * mesmo chat nas Sessões do dashboard e fixa a rota no provedor que tem o cache quente desde a
+ * primeira chamada. Sem ele, o OpenRouter deriva a sessão do hash das primeiras mensagens — muda
+ * quando o prefixo muda (compactação, tools novas) e a rota pode cair num provedor frio.
+ * Id estável = o `session.id` do app (UUID local, não sensível; ≤ 256 chars).
+ */
+export function openRouterSessionId(sessionId: string | undefined): string | undefined {
+  const s = sessionId?.trim()
+  return s && s.length <= 256 ? s : undefined
+}

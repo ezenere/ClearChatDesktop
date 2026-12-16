@@ -118,6 +118,7 @@ export function generateTitleNow(chatId: string): Promise<Chat> {
     const out = await runAutoTitle(
       {
         chatId,
+        sessionId: chat.mainSessionId || undefined,
         ...titleSource(first),
         expectTitle: chat.title,
         messageId: first.id,

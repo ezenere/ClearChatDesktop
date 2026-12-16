@@ -330,6 +330,8 @@ export function buildAnthropicBody(input: {
   replayNative?: boolean
   /** Máximo de saída do modelo (`max_tokens` do /models da Anthropic), se conhecido. */
   maxOutputTokens?: number
+  /** Sessão do OpenRouter (só flavor 'openrouter'): rota fixa + Sessões do dashboard. */
+  sessionId?: string
 }): Record<string, unknown> {
   const conv = toAnthropicMessages(input.messages, { replayNative: input.replayNative })
   const { system, messages } = input.cacheEnabled
@@ -339,6 +341,7 @@ export function buildAnthropicBody(input: {
   const ok = (v: unknown): v is number => typeof v === 'number' && !Number.isNaN(v)
   const openRouter = input.flavor === 'openrouter'
   const body: Record<string, unknown> = { model: input.model }
+  if (openRouter && input.sessionId) body.session_id = input.sessionId
   if (ok(params.max_tokens)) body.max_tokens = params.max_tokens
   else if (!openRouter)
     body.max_tokens = anthropicDefaultMaxTokens(input.model, input.maxOutputTokens)

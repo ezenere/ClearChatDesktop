@@ -192,9 +192,12 @@ export function sideChatBody(
   kind: ParamRulesInput['kind'],
   model: string,
   messages: SideWireMessage[],
-  send: ParamSupport['send']
+  send: ParamSupport['send'],
+  /** Sessão do OpenRouter (a mesma do chat que originou a chamada lateral). */
+  opts?: { sessionId?: string }
 ): Record<string, unknown> {
   const body: Record<string, unknown> = { model, messages }
+  if (kind === 'openrouter' && opts?.sessionId) body.session_id = opts.sessionId
   if (send.temperature != null) body.temperature = send.temperature
   if (send.max_tokens != null) body.max_tokens = send.max_tokens
   const e = send.reasoning_effort

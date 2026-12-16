@@ -7,6 +7,7 @@ import assert from 'node:assert/strict'
 import {
   captureErrorText,
   dictationPreview,
+  dictationScrollTarget,
   insertDictationText,
   isMissingDeviceError,
   mergeDictationDraft,
@@ -399,4 +400,61 @@ test('captureErrorText: permissão, microfone ausente/ocupado e passagem', () =>
     'Captura de áudio indisponível neste contexto.'
   )
   assert.equal(captureErrorText('Erro desconhecido'), 'Erro desconhecido')
+})
+
+// Campo do ditado (DictationDraft): o fim do ditado sempre à vista. A regra antiga subia para o
+// começo do trecho sempre que ele estivesse acima — com o ditado mais alto que o campo (14 linhas),
+// cada parcial alternava fim → começo → fim (o campo "piscava").
+test('rolagem do ditado: o fim fica à vista e não pula para o começo quando o ditado é mais alto que o campo', () => {
+  const VIEW = 354 // 14 linhas de 24 px + padding (MAX_HEIGHT do DictationDraft)
+  const LINE = 24
+  // o ditado começa no topo do campo (sem texto digitado antes) e cresce 1 linha por parcial
+  const frame = (lines: number): { top: number; bottom: number } => ({
+    top: 8,
+    bottom: 8 + lines * LINE
+  })
+  const old = (o: {
+    top: number
+    bottom: number
+    scrollTop: number
+    view: number
+  }): number | null =>
+    o.bottom > o.scrollTop + o.view
+      ? o.bottom - o.view + 4
+      : o.top < o.scrollTop
+        ? Math.max(0, o.top - 4)
+        : null
+  const run = (rule: typeof old): number[] => {
+    let scrollTop = 0
+    const seen: number[] = []
+    for (let lines = 1; lines <= 30; lines++) {
+      // o layout effect roda a cada render; dois renders por parcial (o efeito pode rodar de novo)
+      for (let r = 0; r < 2; r++) {
+        const next = rule({ ...frame(lines), scrollTop, view: VIEW })
+        if (next != null) scrollTop = next
+        seen.push(scrollTop)
+      }
+    }
+    return seen
+  }
+  // a regra antiga volta ao topo depois de ter descido (o pulo)
+  const before = run(old)
+  assert.ok(
+    before.some((s, i) => i > 0 && s < before[i - 1]),
+    'a regra antiga sobe de volta (reproduz o bug)'
+  )
+  // a nova só desce, e o fim fica sempre dentro do campo
+  const after = run((o) => dictationScrollTarget(o))
+  after.forEach((s, i) => {
+    if (i > 0) assert.ok(s >= after[i - 1], `não sobe (render ${i + 1}: ${after[i - 1]} → ${s})`)
+    const { bottom } = frame(Math.floor(i / 2) + 1)
+    assert.ok(bottom <= s + VIEW, `o fim à vista (render ${i + 1})`)
+  })
+  // estável: aplicado o resultado, a mesma medida não mexe de novo
+  const t = dictationScrollTarget({ top: 8, bottom: 800, scrollTop: 0, view: VIEW })!
+  assert.equal(dictationScrollTarget({ top: 8, bottom: 800, scrollTop: t, view: VIEW }), null)
+  // trecho que cabe e está acima (texto digitado depois, rolado para baixo): sobe até ele
+  assert.equal(dictationScrollTarget({ top: 100, bottom: 148, scrollTop: 300, view: VIEW }), 96)
+  // trecho que não cabe e o fim já está à vista: não mexe
+  assert.equal(dictationScrollTarget({ top: 8, bottom: 500, scrollTop: 300, view: VIEW }), null)
 })
