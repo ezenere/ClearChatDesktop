@@ -28,9 +28,20 @@ export function chatCompletionsUrl(baseUrl: string): string {
  * mesmo chat nas Sessões do dashboard e fixa a rota no provedor que tem o cache quente desde a
  * primeira chamada. Sem ele, o OpenRouter deriva a sessão do hash das primeiras mensagens — muda
  * quando o prefixo muda (compactação, tools novas) e a rota pode cair num provedor frio.
- * Id estável = o `session.id` do app (UUID local, não sensível; ≤ 256 chars).
+ *
+ * A chave de rota é SÓ a sessão (não inclui o modelo): chamadas de modelos diferentes com o mesmo
+ * `session_id` ficam presas ao mesmo provedor. Por isso o id é `<session>:<model>:<type>` — cada
+ * modelo (e cada tipo de chamada) tem sua rota, e o dashboard agrupa por prefixo de chat.
+ * `type`: 'chat' (turno normal), 'judge', 'title', 'capture'.
  */
-export function openRouterSessionId(sessionId: string | undefined): string | undefined {
+export function openRouterSessionId(
+  sessionId: string | undefined,
+  model?: string,
+  type: 'chat' | 'judge' | 'title' | 'capture' = 'chat'
+): string | undefined {
   const s = sessionId?.trim()
-  return s && s.length <= 256 ? s : undefined
+  if (!s) return undefined
+  const m = model?.trim() || 'unknown'
+  const id = `${s}:${m}:${type}`
+  return id.length <= 256 ? id : undefined
 }
