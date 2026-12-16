@@ -299,8 +299,7 @@ export class ContextCaptureService {
       thinkingTokens: cfg.thinkingTokens,
       defaultThinkingTokens: SIDE_THINKING.capture,
       chatConfig: chat.config,
-      sessionId,
-      sessionType: 'capture'
+      sessionId
     })
     const timeout = new AbortController()
     const timer = setTimeout(

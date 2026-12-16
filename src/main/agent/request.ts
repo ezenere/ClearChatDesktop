@@ -1206,7 +1206,7 @@ export function buildRequest(
         flavor: openRouter ? 'openrouter' : 'anthropic',
         replayNative: true,
         maxOutputTokens: modelInfoFor(provider.id, session.model)?.maxOutputTokens,
-        sessionId: openRouter ? openRouterSessionId(session.id, session.model) : undefined
+        sessionId: openRouter ? openRouterSessionId(session.id) : undefined
       }),
       kind,
       api: 'messages',
@@ -1259,7 +1259,7 @@ export function buildRequest(
   }
   if (openRouter) {
     body.usage = { include: true }
-    const sid = openRouterSessionId(session.id, session.model)
+    const sid = openRouterSessionId(session.id)
     if (sid) body.session_id = sid
   }
 

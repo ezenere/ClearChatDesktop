@@ -23,7 +23,7 @@ import type {
 import { newAccumulator, streamChat } from './llm'
 import { maskRequest, modelInfoFor, warmSideModelInfo, type BuiltRequest } from './request'
 import { asChatgptRequest } from './adapters/responses'
-import { adapterFor, openRouterSessionId } from './adapters'
+import { adapterFor } from './adapters'
 import { buildAnthropicBody } from './adapters/anthropic'
 
 export interface JudgeInput {
@@ -63,8 +63,6 @@ export function buildSideRequest(input: {
   chatConfig?: Pick<ChatConfig, 'appSignature' | 'appSignatureCustom'>
   /** Sessão do OpenRouter (a mesma do chat que originou a chamada lateral). */
   sessionId?: string
-  /** Tipo da chamada lateral (sufixo do session_id do OpenRouter). */
-  sessionType?: 'judge' | 'title' | 'capture'
 }): BuiltRequest {
   const { provider, model, messages } = input
   const signature = resolveAppSignatureHeaders(
@@ -97,10 +95,7 @@ export function buildSideRequest(input: {
         extra: plan.reasoning.thinking ? { thinking: plan.reasoning.thinking } : null
       })
     : sideChatBody(kind, model, wire, plan.send, {
-        sessionId:
-          kind === 'openrouter'
-            ? openRouterSessionId(input.sessionId, model, input.sessionType ?? 'chat')
-            : undefined
+        sessionId: kind === 'openrouter' ? input.sessionId : undefined
       })
   const req: BuiltRequest = {
     url: adapter.chatUrl(provider.baseUrl),
@@ -127,8 +122,7 @@ export function buildJudgeRequest(input: Omit<JudgeInput, 'signal'>): BuiltReque
     thinkingTokens: sa.thinkingTokens,
     defaultThinkingTokens: SIDE_THINKING.judge,
     chatConfig: input.chatConfig,
-    sessionId: input.sessionId,
-    sessionType: 'judge'
+    sessionId: input.sessionId
   })
 }
 
