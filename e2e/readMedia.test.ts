@@ -24,6 +24,7 @@ import {
   imageSize,
   MEDIA_LIMITS,
   mediaDecision,
+  parseZoom,
   pdfPageCount,
   setImageProcessor,
   sniffMedia,
@@ -226,6 +227,66 @@ test('limites: imagem grande é reduzida pelo processador injetado; sem processa
   const f = await readFile({ path: 'grande.png' }, ctx(m))
   assert.match(f.content, /não foi possível reduzi-la/)
   setImageProcessor(null)
+})
+
+test('zoom: region/scale em pixels do original, escala automática, limites e erros', async () => {
+  const m = media('anthropic', ['text', 'image', 'file'])
+  const calls: any[] = []
+  setImageProcessor((_d, _m, o) => {
+    calls.push(o)
+    const w = Math.floor(o.crop!.width * o.scale!)
+    const h = Math.floor(o.crop!.height * o.scale!)
+    return { data: png(w, h), mime: 'image/png', width: w, height: h }
+  })
+  const read = (a: Record<string, unknown>, file = 'grande.png'): Promise<any> =>
+    readFile({ path: file, ...a }, ctx(m))
+  try {
+    // trecho pequeno: ampliado sozinho até 4×
+    const a = await read({ region: { x: 100, y: 200, width: 300, height: 150 } })
+    assert.equal(a.status, 'ok')
+    assert.deepEqual(calls[0].crop, { x: 100, y: 200, width: 300, height: 150 })
+    assert.equal(calls[0].scale, 4)
+    assert.match(
+      a.content,
+      /trecho x=100, y=200, 300×150 do original de 4\.000×3\.000, mostrado em 1\.200×600 \(escala 4×\)/
+    )
+    // a referência guardada é a do recorte, não a da foto inteira
+    const whole = await read({ scale: 0.5 })
+    assert.match(
+      whole.content,
+      /original de 4\.000×3\.000, mostrado em 2\.000×1\.500 \(escala 0,5×\)/
+    )
+    assert.notEqual((a.parts as any[])[1].image_url.url, (whole.parts as any[])[1].image_url.url)
+    // passa da borda → cortado; escala pedida limitada a 2.000 px (e o texto diz)
+    const b = await read({ region: '{"x":3500,"y":0,"width":900,"height":100}', scale: 10 })
+    assert.deepEqual(calls.at(-1).crop, { x: 3500, y: 0, width: 500, height: 100 })
+    assert.equal(calls.at(-1).scale, 4)
+    assert.match(b.content, /limitado a 2\.000 px de lado/)
+    // fora da imagem, formato errado, arquivo que não é imagem
+    assert.match(
+      (await read({ region: { x: 4000, y: 0, width: 1, height: 1 } })).content,
+      /fora da imagem/
+    )
+    assert.match(
+      (await read({ region: { x: 0, y: 0, width: 1, height: 1 } }, 'doc.pdf')).content,
+      /só valem para imagens/
+    )
+    assert.match((await read({ scale: 2 }, 'icone.svg')).content, /só valem para imagens/)
+    for (const bad of [
+      { region: { x: 0, y: 0 } },
+      { region: 'x' },
+      { region: [1] },
+      { scale: 0 },
+      { scale: 11 }
+    ])
+      assert.throws(() => parseZoom(bad), /inválido|deve ficar/)
+    assert.equal(parseZoom({}), null)
+    // formato que a plataforma não decodifica
+    setImageProcessor(() => null)
+    assert.match((await read({ scale: 2 })).content, /funcionam com PNG e JPEG/)
+  } finally {
+    setImageProcessor(null)
+  }
 })
 
 // ---------------- request / persistência ----------------

@@ -10,12 +10,12 @@
 //   glob do seu jeito e mutilaria o comando. O diretório final volta por arquivo (CLEAR_PWD_FILE):
 //   o fd 3 do Linux não chega a um processo MSYS.
 // - PowerShell: -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass (npm/npx no PowerShell
-//   são .ps1, bloqueados pela política padrão) -OutputFormat Text. O comando do usuário vai em base64
-//   dentro de um script ASCII; o script vai por -EncodedCommand (UTF-16LE em base64: nada de aspas)
-//   no PowerShell 7, ou num .ps1 temporário com -File quando passa de PS_ENCODED_MAX e SEMPRE no
-//   5.1: com -EncodedCommand, stderr redirecionado e sem console interativo, o 5.1 escreve os erros
-//   em CLIXML (`#< CLIXML <Objs…>`) e ignora -OutputFormat (corrigido só no 6.2 — PowerShell PR
-//   #8115; ConsoleHost.ErrorFormat).
+//   são .ps1, bloqueados pela política padrão) -OutputFormat Text -File <embrulho>. O comando vai num
+//   .ps1 temporário PRÓPRIO (UTF-8 com BOM — sem ele o 5.1 leria ANSI) que o embrulho chama: os erros
+//   saem com a linha e o trecho do comando, e um `exit` dele só encerra o arquivo dele — o embrulho
+//   ainda descarrega a saída formatada antes de sair (psScript). Nunca -EncodedCommand: no 5.1, com
+//   stderr redirecionado, os erros sairiam em CLIXML (`#< CLIXML <Objs…>`), ignorando -OutputFormat
+//   (corrigido só no 6.2 — PowerShell PR #8115; ConsoleHost.ErrorFormat).
 // - Encerrar: `taskkill /PID <pid> /T /F` pelo caminho absoluto — a árvore inteira (o bash.exe do
 //   Git é um lançador que roda o usr\bin\bash.exe) e forçado (processo de console não tem término
 //   gracioso). Vale para SIGTERM e SIGKILL.
@@ -187,42 +187,54 @@ export function gitBashScript(command: string, pwd: boolean): string {
 }
 
 /**
- * Script do PowerShell (só ASCII: o comando do usuário vai em base64 de UTF-8 e vira um ScriptBlock
- * — nada de aspas para escapar, e um erro de sintaxe dele vira um erro comum, com exit code 1).
- * - Saída em UTF-8 ([Console]::OutputEncoding, $OutputEncoding); sem barras de progresso
- *   ($ProgressPreference — não há terminal, e no 5.1 elas deixam o Invoke-WebRequest lento).
- * - Diretório: $env:CLEAR_START_DIR (primeiro plano: se falhar, o raiz). O comando roda num
- *   try/finally que grava o diretório final em $env:CLEAR_PWD_FILE (primeiro plano).
- * - Exit code: o do último programa nativo, se não for 0; 1 se o comando terminou com erro do
- *   PowerShell; senão 0. No 5.1 o stderr de um programa nativo vira erro "NativeCommandError" (com o
- *   programa tendo dado certo): isso sozinho não conta como erro do PowerShell. `exit N` no comando
- *   sai com N (o finally roda antes).
+ * Embrulho do PowerShell (só ASCII, igual para todo comando): roda o arquivo do comando
+ * ($env:CLEAR_CMD_FILE) e sai com o exit code dele.
+ * - Saída em UTF-8 ([Console]::OutputEncoding, $OutputEncoding), sem barras de progresso
+ *   ($ProgressPreference — não há terminal, e no 5.1 elas deixam o Invoke-WebRequest lento) e sem
+ *   cores ANSI ($PSStyle, no 7). No 5.1, `>`, Set-Content, Get-Content… usam UTF-8 por padrão, como
+ *   no 7 (lá o `utf8` grava com BOM; o padrão dele seria UTF-16 no `>` e ANSI no resto).
+ * - `| Out-Default`: o PowerShell segura os primeiros objetos (~300 ms) para calcular as colunas da
+ *   tabela; um `exit` com eles pendentes PERDIA a saída inteira, com exit code 0 (2026-12-29:
+ *   `Get-Location; 'texto'` voltava vazio). Fechar o pipeline antes de sair descarrega tudo.
+ * - Erro que interrompe: capturado dentro do pipeline (o que já saiu é descarregado) e escrito como
+ *   o PowerShell o formata — mensagem, linha e trecho — mais a pilha, se passou por funções. Nunca
+ *   Write-Error: ele trocava a posição pela do embrulho e a categoria por [Write-Error].
+ * - Diretório: $env:CLEAR_START_DIR (primeiro plano: se falhar, o raiz); no fim, o diretório final vai
+ *   para $env:CLEAR_PWD_FILE (primeiro plano).
+ * - Exit code: o do último programa nativo (ou do `exit N` do comando), se não for 0; 1 se um erro do
+ *   PowerShell interrompeu o comando; senão 0. No 5.1 o stderr de um programa nativo vira erro
+ *   "NativeCommandError" (com o programa tendo dado certo): isso sozinho não conta como erro.
  */
-export function psScript(command: string, pwd: boolean): string {
-  const code = Buffer.from(command, 'utf8').toString('base64')
+export function psScript(pwd: boolean): string {
   const fail = '[Console]::Error.WriteLine($_.Exception.Message); exit 1'
   return [
     "$ErrorActionPreference = 'Continue'",
     "$ProgressPreference = 'SilentlyContinue'",
     'try { [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false) } catch { }',
     '$OutputEncoding = [Text.UTF8Encoding]::new($false)',
+    "if ($PSStyle) { $PSStyle.OutputRendering = 'PlainText' }",
+    'if ($PSVersionTable.PSVersion.Major -lt 6) {',
+    "  foreach ($__clearchatCmd in 'Out-File', 'Set-Content', 'Add-Content', 'Get-Content', 'Export-Csv') { $PSDefaultParameterValues[$__clearchatCmd + ':Encoding'] = 'utf8' }",
+    '}',
     pwd
       ? `try { Set-Location -LiteralPath $env:CLEAR_START_DIR -ErrorAction Stop } catch { try { Set-Location -LiteralPath $env:CLEAR_ROOT_DIR -ErrorAction Stop } catch { ${fail} } }`
       : `try { Set-Location -LiteralPath $env:CLEAR_START_DIR -ErrorAction Stop } catch { ${fail} }`,
     '$__clearchatOk = $true',
+    '$__clearchatFail = $null',
     '$__clearchatErrors = $Error.Count',
     'try {',
-    `  & ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${code}'))))`,
-    '  $__clearchatOk = $?',
-    '} catch {',
-    '  $__clearchatOk = $false',
-    '  Write-Error -ErrorRecord $_ -ErrorAction Continue',
+    '  & { try { & $env:CLEAR_CMD_FILE; $script:__clearchatOk = $? } catch { $script:__clearchatFail = $_ } } | Out-Default',
     '} finally {',
     pwd
       ? '  try { [IO.File]::WriteAllText($env:CLEAR_PWD_FILE, (Get-Location).ProviderPath) } catch { }'
       : '',
     '}',
-    'if (-not $__clearchatOk -and -not $LASTEXITCODE) {',
+    'if ($__clearchatFail) {',
+    '  [Console]::Error.WriteLine(($__clearchatFail | Out-String -Width 1000).Trim())',
+    '  $__clearchatStack = @("$($__clearchatFail.ScriptStackTrace)" -split \'\\r?\\n\' | Where-Object { $_ -and -not $_.Contains($PSCommandPath) })',
+    "  if ($__clearchatStack.Count -gt 1) { [Console]::Error.WriteLine('Pilha:' + [Environment]::NewLine + ($__clearchatStack -join [Environment]::NewLine)) }",
+    '  $__clearchatOk = $false',
+    '} elseif (-not $__clearchatOk -and -not $LASTEXITCODE) {',
     '  $__clearchatNew = [Math]::Min($Error.Count - $__clearchatErrors, $Error.Count)',
     '  if ($__clearchatNew -gt 0 -and -not @($Error[0..($__clearchatNew - 1)] | Where-Object { "$($_.FullyQualifiedErrorId)" -notlike \'NativeCommandError*\' })) { $__clearchatOk = $true }',
     '}',
@@ -232,13 +244,6 @@ export function psScript(command: string, pwd: boolean): string {
     ''
   ].join('\r\n')
 }
-
-/** -EncodedCommand: base64 do script em UTF-16LE. */
-export const psEncode = (script: string): string =>
-  Buffer.from(script, 'utf16le').toString('base64')
-
-/** Teto do -EncodedCommand (a linha de comando do Windows tem 32 767 caracteres). */
-export const PS_ENCODED_MAX = 30_000
 
 const PS_ARGS = [
   '-NoLogo',
@@ -278,23 +283,21 @@ export function windowsRunPlan(
   const base = `${o.tmpDir.replace(/[\\/]+$/, '')}${sep}ClearChat shell ${o.id}`
   const pwdFile = o.pwd ? `${base}.pwd` : undefined
   if (shell.name === 'pwsh') {
-    const script = psScript(command, o.pwd)
-    const env: NodeJS.ProcessEnv = { ...o.env, ...(pwdFile ? { CLEAR_PWD_FILE: pwdFile } : {}) }
-    const encoded = psEncode(script)
-    if (shell.flavor !== 'windows-powershell' && encoded.length <= PS_ENCODED_MAX)
-      return {
-        command: shell.path,
-        args: [...PS_ARGS, '-EncodedCommand', encoded],
-        env,
-        files: [],
-        pwdFile
-      }
+    // o nome do arquivo do comando aparece nos erros dele ("No C:\\…\\ClearChat shell <id>.ps1:3")
     const file = `${base}.ps1`
+    const runner = `${base} run.ps1`
     return {
       command: shell.path,
-      args: [...PS_ARGS, '-File', file],
-      env,
-      files: [{ path: file, content: script }],
+      args: [...PS_ARGS, '-File', runner],
+      env: {
+        ...o.env,
+        CLEAR_CMD_FILE: file,
+        ...(pwdFile ? { CLEAR_PWD_FILE: pwdFile } : {})
+      },
+      files: [
+        { path: file, content: `\uFEFF${command}\r\n` },
+        { path: runner, content: psScript(o.pwd) }
+      ],
       pwdFile
     }
   }

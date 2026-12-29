@@ -64,6 +64,7 @@ import { CLAUDE_CODE_PREFIX, CLAUDE_TOOL_PREFIX } from '../engines/claudeCode'
 import { withReaderCalls } from '../engines/readerCalls'
 import { AGY_PROMPT_WRAP, AGY_TOOL_PREFIX } from '../engines/antigravity'
 import { chatProcessLogGlob, chatToolOutputDir } from '../tools/toolOutputs'
+import { windowsContext } from '../tools/winContext'
 import type {
   ApiMessage,
   Chat,
@@ -345,6 +346,8 @@ export interface EnvInfo {
   shell: string
   /** bubblewrap instalado (o sandbox do shell só vale se existir). */
   bwrap?: boolean
+  /** Linhas a mais sobre a máquina (Windows: formato regional, programas, Office — winContext.ts). */
+  extra?: string[]
 }
 
 /** Info do ambiente para o bloco <environment> — sem data/hora (estável para cache). */
@@ -360,7 +363,8 @@ export function defaultEnvInfo(): EnvInfo {
   return {
     os: `${name} ${os.release()} (${process.arch})`,
     shell: shellLabel(),
-    bwrap: bwrapAvailable()
+    bwrap: bwrapAvailable(),
+    ...(process.platform === 'win32' ? { extra: windowsContext() } : {})
   }
 }
 
@@ -376,6 +380,7 @@ export function environmentBlock(
     `root: ${cfg.cwd}`,
     `os: ${env.os}`,
     `shell: ${env.shell}`,
+    ...(env.extra ?? []),
     'Diretório raiz (workspace) desta sessão: root acima. Caminhos relativos nas ferramentas resolvem a partir dele e o shell começa nele (o diretório do shell persiste entre chamadas).'
   ]
   if (cfg.confineToRoot)

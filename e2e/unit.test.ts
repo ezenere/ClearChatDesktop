@@ -681,6 +681,23 @@ test('bash: corta saída enorme (início + fim) e persiste o cd entre chamadas',
   // `exit` no meio ainda registra o diretório (trap EXIT) e o código
   const r3 = await bash({ command: 'cd .. && exit 3' }, ctl({ shell }))
   assert.match(r3.content, /\[exit code: 3\]/)
+  // vazio de verdade (0 bytes) × só espaços; caractere UTF-8 partido entre dois blocos do pipe
+  assert.match(
+    (await bash({ command: 'true' }, ctl({ shell }))).content,
+    /^\(sem saída: 0 bytes em [\d,]+ s\)\n/
+  )
+  assert.match(
+    (await bash({ command: "printf ' \\n'" }, ctl({ shell }))).content,
+    /^\(sem saída visível: 2 bytes, só espaços ou linhas em branco, em /
+  )
+  const split = await bash(
+    { command: "printf 'a\\303'; sleep 0.2; printf '\\247\\303\\243o'" },
+    ctl({ shell })
+  )
+  assert.match(split.content, /^ação\n\[exit code: 0\]/)
+  // o shell saiu com um filho ainda escrevendo: o resultado avisa
+  const late = await bash({ command: '(sleep 1; echo tarde) & exit 0' }, ctl({ shell }))
+  assert.match(late.content, /processo filho dele continua com a saída aberta/)
   assert.equal(shell.dir, join(ROOT, 'proj'))
   // confinado: terminar fora da raiz volta para a raiz e avisa
   const r4 = await bash({ command: 'cd /' }, ctl({ shell }))

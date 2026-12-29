@@ -11,11 +11,12 @@
 //   que vai para o segundo plano não muda o diretório da sessão.
 // - Confinação: se o shell terminar fora do raiz, a próxima chamada volta ao raiz (e o resultado avisa).
 // - Sandbox opcional (bubblewrap): raiz gravável, resto do FS somente leitura, /tmp privado, rede ok.
-// - Windows (shellWindows.ts): Git Bash ou PowerShell, script em arquivo temporário (ou
-//   -EncodedCommand), diretório final por arquivo em vez do fd 3, taskkill /T /F em vez do process
-//   group; os arquivos temporários são apagados quando o processo fecha (mesmo se virou segundo plano).
+// - Windows (shellWindows.ts): Git Bash ou PowerShell, script em arquivo temporário, diretório final
+//   por arquivo em vez do fd 3, taskkill /T /F em vez do process group; os arquivos temporários são
+//   apagados quando o processo fecha (mesmo se virou segundo plano).
 import { spawn, spawnSync } from 'child_process'
 import { existsSync, realpathSync, statSync } from 'fs'
+import { StringDecoder } from 'string_decoder'
 import { LIMITS } from '@shared/limits'
 import { withFileReader, type FileReader } from '@shared/tools'
 import { shellLaunch, type ShellLaunch } from './shellEnv'
@@ -173,6 +174,14 @@ export function shellArgv(
 export const backgroundNotice = (id: string, timeoutMs: number): string =>
   `[passou de ${fmtJobDuration(timeoutMs)}: continua em segundo plano como ${id} — shell_logs id=${id} para acompanhar, shell_stop id=${id} para encerrar; você será avisado quando terminar]`
 
+/** Sem texto no resultado: diz se não veio nada mesmo (0 bytes) ou só espaços/linhas em branco. */
+export function emptyOutput(bytes: number, ms: number): string {
+  const took = `${(Math.max(0, ms) / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })} s`
+  return bytes
+    ? `(sem saída visível: ${fmtNum(bytes)} byte${bytes > 1 ? 's' : ''}, só espaços ou linhas em branco, em ${took})`
+    : `(sem saída: 0 bytes em ${took})`
+}
+
 export function shell(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
   const command = requireString(args, 'command')
   const timeoutMs = Math.min(
@@ -261,13 +270,17 @@ function runShell(
     let dropped = 0
     let droppedLines = 0
     let pwdOut = ''
+    /** Bytes recebidos (stdout + stderr): "(sem saída)" diz se veio algo mesmo. */
+    let bytes = 0
+    // um caractere UTF-8 pode chegar partido entre dois blocos do pipe
+    const decoders = { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') }
     let timedOut = false
     let aborted = false
     let settled = false
     let killTimer: NodeJS.Timeout | null = null
 
-    const onData = (d: Buffer): void => {
-      let s = d.toString('utf8')
+    const onText = (text: string): void => {
+      let s = text
       if (head.length < HEAD_KEEP) {
         const take = HEAD_KEEP - head.length
         head += s.slice(0, take)
@@ -285,8 +298,16 @@ function runShell(
       if (ctx.onOutput)
         ctx.onOutput(tail.length ? (head + tail).slice(-20_000) : head.slice(-20_000))
     }
-    child.stdout?.on('data', onData)
-    child.stderr?.on('data', onData)
+    const onOut = (d: Buffer): void => {
+      bytes += d.length
+      onText(decoders.out.write(d))
+    }
+    const onErr = (d: Buffer): void => {
+      bytes += d.length
+      onText(decoders.err.write(d))
+    }
+    child.stdout?.on('data', onOut)
+    child.stderr?.on('data', onErr)
     const fd3 = child.stdio[3] as NodeJS.ReadableStream | null | undefined
     fd3?.on('data', (d: Buffer) => {
       pwdOut += d.toString('utf8')
@@ -311,12 +332,16 @@ function runShell(
         ? `${head}\n[… ${fmtNum(dropped)} caracteres / ${fmtNum(droppedLines)} linhas descartados no meio …]\n${tail}`
         : head + tail
       // os ouvintes passam para o registro na MESMA volta do event loop (nada se perde)
-      child.stdout?.off('data', onData)
-      child.stderr?.off('data', onData)
-      const job = adoptShellJob(child, { command, cwd: start, startedAt, output, name }, ctx)
+      child.stdout?.off('data', onOut)
+      child.stderr?.off('data', onErr)
+      const job = adoptShellJob(
+        child,
+        { command, cwd: start, startedAt, output, name, decoders },
+        ctx
+      )
       if (!job) {
-        child.stdout?.on('data', onData)
-        child.stderr?.on('data', onData)
+        child.stdout?.on('data', onOut)
+        child.stderr?.on('data', onErr)
         return
       }
       settled = true
@@ -341,7 +366,12 @@ function runShell(
     }
     ctx.signal.addEventListener('abort', onAbort, { once: true })
 
-    const finish = (code: number | null, sig: NodeJS.Signals | null, err?: Error): void => {
+    const finish = (
+      code: number | null,
+      sig: NodeJS.Signals | null,
+      err?: Error,
+      pipeOpen = false
+    ): void => {
       if (settled) return
       settled = true
       clearTimeout(timer)
@@ -374,6 +404,12 @@ function runShell(
       }
       if (ctx.shell) ctx.shell.dir = endDir
 
+      // byte solto no fim (caractere incompleto) ainda preso no decodificador
+      onText(decoders.out.end() + decoders.err.end())
+      if (pipeOpen)
+        notes.push(
+          '[o comando terminou, mas um processo filho dele continua com a saída aberta: o que ele imprimir daqui em diante não aparece aqui]'
+        )
       const full = (head + tail).replace(/\s+$/, '')
       // versão inline de reserva (cortada no teto); a completa vai em `spill` (arquivo se grande)
       const body = truncateHeadTail(
@@ -388,7 +424,7 @@ function runShell(
         : `[exit code: ${code ?? (sig ? `sinal ${sig}` : '?')}]`
       const where = endDir !== root ? `\n[cwd: ${endDir}]` : ''
       const foot = `${status}${where}${notes.length ? '\n' + notes.join('\n') : ''}`
-      const content = `${body ? body + '\n' : '(sem saída)\n'}${foot}`
+      const content = `${body || emptyOutput(bytes, Date.now() - startedAt)}\n${foot}`
       const meta = { shellCwd: endDir }
       const r = timedOut ? fail(content, meta) : ok(content, meta)
       // saída grande → arquivo (runToolImpl): trecho do início e do fim + status sempre inline
@@ -401,8 +437,9 @@ function runShell(
     child.on('error', (e) => finish(null, null, e))
     child.on('close', (code, sig) => finish(code, sig))
     // Processos em background podem manter stdout aberto: após 'exit', espera um pouco e encerra.
+    // O setImmediate deixa o event loop ler o que já estava no pipe (app ocupado por mais de 300 ms).
     child.on('exit', (code, sig) => {
-      setTimeout(() => finish(code, sig), 300)
+      setTimeout(() => setImmediate(() => finish(code, sig, undefined, true)), 300)
     })
     // Windows: arquivos temporários saem quando o processo fecha — depois do finish (que lê o
     // diretório final), também se ele virou segundo plano (adoptShellJob)

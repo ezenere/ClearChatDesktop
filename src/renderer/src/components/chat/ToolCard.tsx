@@ -285,7 +285,10 @@ function summary(name: string, args: Record<string, unknown> | null): string {
           : l
             ? `  · linhas ${o}–${o + l - 1}`
             : `  · a partir da linha ${o}`
-      return pick('path') + range
+      const z = args.region as { x?: number; y?: number; width?: number; height?: number } | null
+      const zoom =
+        z && typeof z === 'object' ? `  · trecho ${z.x},${z.y} · ${z.width}×${z.height}` : ''
+      return pick('path') + range + zoom
     }
     case 'present_file':
       return Array.isArray(args.files)

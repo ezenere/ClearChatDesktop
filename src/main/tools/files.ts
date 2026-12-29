@@ -23,7 +23,7 @@ import {
   type ToolContext,
   type ToolResult
 } from './util'
-import { MEDIA_LIMITS, readMediaFile, sniffMedia } from './media'
+import { MEDIA_LIMITS, parseZoom, readMediaFile, sniffMedia } from './media'
 
 export async function listDir(
   args: Record<string, unknown>,
@@ -180,6 +180,7 @@ async function readFileImpl(
   const offArg = optNumber(args, 'offset')
   const limArg = optNumber(args, 'limit')
   const explicit = offArg !== undefined || limArg !== undefined
+  const zoom = parseZoom(args)
   const head = await readHead(path, 8000)
   // Imagem/PDF: devolve ao modelo se ele lê o tipo (ver media.ts); SVG é XML → cai no texto.
   const media = sniffMedia(head)
@@ -194,7 +195,8 @@ async function readFileImpl(
       mime: media.mime,
       shown,
       media: ctx.media,
-      ignoredArgs: explicit
+      ignoredArgs: explicit,
+      zoom
     })
     if (r.status === 'error' || !r.parts) return fail(r.text)
     return { content: r.text, status: 'ok', parts: r.parts }
@@ -204,6 +206,8 @@ async function readFileImpl(
       `Erro: "${shown}" é um arquivo binário (${binaryKind(head)}, ${fmtSize(st.size)}). read_file lê arquivos de texto e, se o modelo aceitar, imagens (png/jpg/webp/gif) e PDF.`
     )
   }
+  if (zoom)
+    return fail(`Erro: region/scale só valem para imagens — "${shown}" é um arquivo de texto.`)
   const start = Math.max(1, Math.floor(offArg ?? 1))
   const limit = Math.max(1, Math.floor(limArg ?? LIMITS.readDefaultLines))
   let lines: string[]

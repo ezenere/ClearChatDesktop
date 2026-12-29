@@ -46,9 +46,9 @@ const GIT_BASH_TIPS =
 const BASH3_TIPS =
   'bash 3.2 antigo: sem arrays associativos (declare -A), mapfile/readarray, ${var,,}/${var^^} nem `|&`.'
 const PWSH_TIPS =
-  'use sintaxe PowerShell, não bash: $env:VAR para variáveis de ambiente, Get-ChildItem, Select-String no lugar de grep, & "C:\\caminho com espaço\\app.exe" para rodar um programa pelo caminho; `&&`/`||` funcionam (PowerShell 7).'
+  'use sintaxe PowerShell, não bash: $env:VAR para variáveis de ambiente, Get-ChildItem, Select-String no lugar de grep, & "C:\\caminho com espaço\\app.exe" para rodar um programa pelo caminho; `&&`/`||` funcionam (PowerShell 7); o exit code é o do último programa nativo executado, mesmo se os comandos do PowerShell depois dele deram certo (falha esperada: termine com `exit 0`).'
 const WINPS_TIPS =
-  'use sintaxe PowerShell, não bash: $env:VAR para variáveis de ambiente, Get-ChildItem, Select-String no lugar de grep, & "C:\\caminho com espaço\\app.exe" para rodar um programa pelo caminho; sem `&&`/`||` (use `;` e `if ($?) { ... }`); `>` grava em UTF-16 e `-Encoding utf8` grava com BOM.'
+  'use sintaxe PowerShell, não bash: $env:VAR para variáveis de ambiente, Get-ChildItem, Select-String no lugar de grep, & "C:\\caminho com espaço\\app.exe" para rodar um programa pelo caminho; sem `&&`/`||` (use `;` e `if ($?) { ... }`); aqui `>`, Out-File, Set-Content, Add-Content e Export-Csv gravam em UTF-8 com BOM e Get-Content lê UTF-8 (arquivo ANSI antigo: `-Encoding Default`); sem BOM: [IO.File]::WriteAllText com caminho absoluto; o exit code é o do último programa nativo executado, mesmo se os comandos do PowerShell depois dele deram certo (falha esperada: termine com `exit 0`).'
 
 /** Uma linha de dicas de sintaxe (vazia quando não há nada especial). */
 export function shellSyntaxTips(info: ShellInfoLite): string {

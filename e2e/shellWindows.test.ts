@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // Testes unitários (sem Electron, rodam no Linux): tool `shell` no Windows — escolha do shell (Git
 // Bash → PowerShell 7 → Windows PowerShell 5.1; nunca WSL), argv/script do Git Bash e do PowerShell
-// (-EncodedCommand decodificável; -File no 5.1 e acima do teto), diretório final por arquivo
+// (arquivo do comando + embrulho, também num pwsh de verdade se houver), diretório final por arquivo
 // (C:/… → C:\…), taskkill/groupAlive, descrição e rótulo de cada tipo, Linux/macOS inalterados e
 // as regras da Read nativa do Claude Code com caminho do Windows.
 // Rodar: node --import ./e2e/ts-hooks.mjs --test e2e/shellWindows.test.ts
@@ -20,9 +20,7 @@ import {
   parsePwshVersion,
   pickWindowsShell,
   prepareWindowsRun,
-  psEncode,
   psScript,
-  PS_ENCODED_MAX,
   readWindowsPwd,
   sameWindowsPath,
   shellVersionArgs,
@@ -39,6 +37,8 @@ import {
   shellLaunch
 } from '../src/main/tools/shellEnv.ts'
 import { killGroup, shell } from '../src/main/tools/bash.ts'
+import { findProgram, windowsContextLines, type WinProbe } from '../src/main/tools/winContext.ts'
+import { environmentBlock } from '../src/main/agent/request.ts'
 import { groupAlive } from '../src/main/tools/processes.ts'
 import { shellDescriptionPrefix, shellInfoLabel } from '../src/shared/shellInfo.ts'
 import { shellToolDefinition, TOOL_DEFINITIONS } from '../src/shared/tools.ts'
@@ -318,87 +318,117 @@ test('Git Bash: o script roda num bash de verdade — cd persiste por arquivo, f
   run.cleanup() // idempotente
 })
 
-test('PowerShell 7: -EncodedCommand decodificável de volta ao script; comando em base64; pwd e exit code', () => {
-  const p = windowsRunPlan(PWSH, NASTY, { pwd: true, env: baseEnv, tmpDir: TEMP, id: 'abc' })
-  assert.equal(p.command, PWSH7)
-  assert.deepEqual(p.args.slice(0, 7), [
-    '-NoLogo',
-    '-NoProfile',
-    '-NonInteractive',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-OutputFormat',
-    'Text'
-  ])
-  assert.equal(p.args[7], '-EncodedCommand')
-  assert.equal(p.args.length, 9)
-  assert.deepEqual(p.files, [], 'sem arquivo temporário')
-  const script = Buffer.from(p.args[8], 'base64').toString('utf16le')
-  assert.equal(script, psScript(NASTY, true))
-  assert.match(script, /^[\x20-\x7e\r\n]*$/, 'script só ASCII')
-  const b64 = /FromBase64String\('([A-Za-z0-9+/=]+)'\)/.exec(script)![1]
-  assert.equal(Buffer.from(b64, 'base64').toString('utf8'), NASTY)
-  assert.equal(p.pwdFile, `${TEMP}\\ClearChat shell abc.pwd`)
-  assert.equal(p.env.CLEAR_PWD_FILE, p.pwdFile, 'PowerShell: caminho do Windows')
-  assert.equal(p.env.CLEAR_START_DIR, START)
-  assert.equal(p.env.MSYS2_PATH_TYPE, undefined)
-  // embrulho: UTF-8, diretório com fallback no raiz, try/finally com o pwd, exit code coerente
-  for (const re of [
-    /\[Console\]::OutputEncoding = \[Text\.UTF8Encoding\]::new\(\$false\)/,
-    /\$OutputEncoding = /,
-    /Set-Location -LiteralPath \$env:CLEAR_START_DIR -ErrorAction Stop \} catch \{ try \{ Set-Location -LiteralPath \$env:CLEAR_ROOT_DIR/,
-    /\} finally \{\r\n {2}try \{ \[IO\.File\]::WriteAllText\(\$env:CLEAR_PWD_FILE, \(Get-Location\)\.ProviderPath\)/,
-    /NativeCommandError\*/,
-    /if \(\$LASTEXITCODE\) \{ exit \$LASTEXITCODE \}\r\nif \(-not \$__clearchatOk\) \{ exit 1 \}\r\nexit 0/
-  ])
-    assert.match(script, re)
+test('PowerShell (7 e 5.1): comando num .ps1 próprio com BOM + embrulho com -File; nada no comando muda', () => {
+  for (const sh of [PWSH, WINPS]) {
+    const p = windowsRunPlan(sh, NASTY, { pwd: true, env: baseEnv, tmpDir: TEMP, id: 'abc' })
+    assert.equal(p.command, sh.path)
+    assert.deepEqual(p.args, [
+      '-NoLogo',
+      '-NoProfile',
+      '-NonInteractive',
+      '-ExecutionPolicy',
+      'Bypass',
+      '-OutputFormat',
+      'Text',
+      '-File',
+      `${TEMP}\\ClearChat shell abc run.ps1`
+    ])
+    assert.deepEqual(p.files, [
+      // BOM: sem ele o 5.1 leria o arquivo em ANSI
+      { path: `${TEMP}\\ClearChat shell abc.ps1`, content: `\uFEFF${NASTY}\r\n` },
+      { path: `${TEMP}\\ClearChat shell abc run.ps1`, content: psScript(true) }
+    ])
+    assert.equal(p.env.CLEAR_CMD_FILE, p.files[0].path)
+    assert.equal(p.pwdFile, `${TEMP}\\ClearChat shell abc.pwd`)
+    assert.equal(p.env.CLEAR_PWD_FILE, p.pwdFile, 'PowerShell: caminho do Windows')
+    assert.equal(p.env.CLEAR_START_DIR, START)
+    assert.equal(p.env.MSYS2_PATH_TYPE, undefined)
+  }
+  const script = psScript(true)
+  assert.match(script, /^[\x20-\x7e\r\n]*$/, 'embrulho só ASCII')
+  assert.doesNotMatch(script, /Write-Error/, 'reemitir o erro perdia a linha')
   // segundo plano: sem fallback no raiz e sem gravar o pwd
-  const bg = psScript('npm run dev', false)
-  assert.doesNotMatch(bg, /CLEAR_ROOT_DIR|WriteAllText|CLEAR_PWD_FILE/)
-  assert.match(
-    bg,
-    /Set-Location -LiteralPath \$env:CLEAR_START_DIR -ErrorAction Stop \} catch \{ \[Console\]::Error\.WriteLine\(\$_\.Exception\.Message\); exit 1 \}/
-  )
-  assert.equal(psEncode('a'), Buffer.from('a', 'utf16le').toString('base64'))
-})
-
-test('PowerShell: acima do teto (7) e sempre no 5.1 → .ps1 temporário com -File', () => {
-  const big = `Write-Output '${'x'.repeat(12_000)}'`
-  assert.ok(psEncode(psScript(big, true)).length > PS_ENCODED_MAX)
-  const p = windowsRunPlan(PWSH, big, { pwd: true, env: baseEnv, tmpDir: TEMP, id: 'big' })
-  assert.deepEqual(p.args.slice(-2), ['-File', `${TEMP}\\ClearChat shell big.ps1`])
-  assert.ok(!p.args.includes('-EncodedCommand'))
-  assert.deepEqual(p.files, [
-    { path: `${TEMP}\\ClearChat shell big.ps1`, content: psScript(big, true) }
-  ])
-  // 5.1: -File mesmo com comando curto (com -EncodedCommand ele escreveria os erros em CLIXML)
-  const w = windowsRunPlan(WINPS, 'Get-ChildItem', {
+  const bg = windowsRunPlan(WINPS, 'npm run dev', {
     pwd: false,
     env: baseEnv,
     tmpDir: TEMP,
     id: 'w'
   })
-  assert.equal(w.command, PS51)
-  assert.deepEqual(w.args, [
-    '-NoLogo',
-    '-NoProfile',
-    '-NonInteractive',
-    '-ExecutionPolicy',
-    'Bypass',
-    '-OutputFormat',
-    'Text',
-    '-File',
-    `${TEMP}\\ClearChat shell w.ps1`
-  ])
-  assert.equal(w.pwdFile, undefined)
+  assert.equal(bg.pwdFile, undefined)
+  assert.doesNotMatch(bg.files[1].content, /CLEAR_ROOT_DIR|WriteAllText|CLEAR_PWD_FILE/)
+  assert.match(
+    bg.files[1].content,
+    /Set-Location -LiteralPath \$env:CLEAR_START_DIR -ErrorAction Stop \} catch \{ \[Console\]::Error\.WriteLine\(\$_\.Exception\.Message\); exit 1 \}/
+  )
   // arquivos reais (pasta POSIX nos testes): criados e apagados
   const run = prepareWindowsRun(WINPS, 'Get-ChildItem', { pwd: true, env: baseEnv }, TMP)
-  const ps1 = run.args.at(-1)!
-  assert.equal(readFileSync(ps1, 'utf8'), psScript('Get-ChildItem', true))
+  const cmd = run.env.CLEAR_CMD_FILE!
+  assert.equal(readFileSync(cmd, 'utf8'), '\uFEFFGet-ChildItem\r\n')
+  assert.equal(readFileSync(run.args.at(-1)!, 'utf8'), psScript(true))
   writeFileSync(run.pwdFile!, 'C:\\x') // o que o PowerShell gravaria
   run.cleanup()
-  assert.ok(!existsSync(ps1) && !existsSync(run.pwdFile!))
+  for (const f of [cmd, run.args.at(-1)!, run.pwdFile!]) assert.ok(!existsSync(f))
 })
+
+// PowerShell de verdade (o 7 roda no Linux/macOS): `pwsh` do PATH ou CLEARCHAT_TEST_PWSH=<caminho>.
+const REAL_PWSH = process.env.CLEARCHAT_TEST_PWSH || 'pwsh'
+const hasPwsh = spawnSync(REAL_PWSH, ['-NoProfile', '-Command', 'exit 0']).status === 0
+
+test(
+  'PowerShell de verdade: saída formatada não se perde, erro com linha e trecho, exit code',
+  { skip: !hasPwsh && 'sem pwsh' },
+  () => {
+    const root = join(TMP, 'ps')
+    mkdirSync(root, { recursive: true })
+    const run = (
+      command: string
+    ): { out: string; err: string; code: number | null; pwd: string } => {
+      const env = { ...process.env, CLEAR_START_DIR: root, CLEAR_ROOT_DIR: root }
+      const r = prepareWindowsRun(
+        { path: REAL_PWSH, name: 'pwsh' },
+        command,
+        { pwd: true, env },
+        TMP
+      )
+      const p = spawnSync(r.command, r.args, { env: r.env, encoding: 'utf8' })
+      const pwd = readFileSync(r.pwdFile!, 'utf8')
+      r.cleanup()
+      return { out: p.stdout, err: p.stderr, code: p.status, pwd }
+    }
+    // objetos sem formato predefinido + fim do script (2026-12-29: voltava vazio com exit code 0)
+    for (const tail of ['', '\nexit 0', '; Start-Sleep -Milliseconds 600']) {
+      const r = run(`[pscustomobject]@{ aa = 11; bb = 22 }${tail}`)
+      assert.match(r.out, /aa bb[\s\S]*11 22/, `saída com "${tail}"`)
+      assert.equal(r.code, 0)
+    }
+    assert.match(run("Get-Location; 'texto depois'").out, /Path[\s\S]*texto depois/)
+    const three = run('[pscustomobject]@{ aa = 11 }\nexit 3')
+    assert.match(three.out, /11/)
+    assert.equal(three.code, 3)
+    // erro que interrompe: a linha e o trecho do comando, e o que já tinha saído
+    const e = run("'antes ação'\n$b = 2\n[int]'abc'\n'nunca'")
+    assert.equal(e.code, 1)
+    assert.match(e.out, /antes ação/)
+    assert.doesNotMatch(e.out, /nunca/)
+    assert.match(e.err, /ClearChat shell [0-9a-f]+\.ps1:3/)
+    assert.ok(e.err.includes("[int]'abc'"))
+    assert.doesNotMatch(e.err, /Write-Error|Pilha:/)
+    // dentro de funções: a pilha, sem as linhas do embrulho
+    const f = run("function f {\n  [int]'abc'\n}\nf")
+    assert.match(f.err, /Pilha:\r?\n.*f, .*line 2\r?\n.*line 4\s*$/)
+    assert.doesNotMatch(f.err, / run\.ps1/)
+    // sintaxe, erro que não interrompe, cd
+    const s = run("'linha 1'\nif (1 {")
+    assert.equal(s.code, 1)
+    assert.match(s.err, /\.ps1:2/)
+    const c = run("Get-Item ./nao-existe\n'depois'")
+    assert.equal(c.code, 0)
+    assert.match(c.out, /depois/)
+    assert.match(c.err, /\.ps1:1/)
+    assert.ok(!c.err.includes('\u001b['), 'sem cores ANSI')
+    assert.equal(run('Set-Location /').pwd, '/')
+  }
+)
 
 test('diretório final: C:/… e /c/… → C:\\…; mesmo caminho do raiz não gera [cwd]', () => {
   assert.equal(
@@ -507,7 +537,7 @@ test('descrição da tool shell: Git Bash, PowerShell 7 e Windows PowerShell 5.1
     /^Executa um comando no shell do usuário: Windows PowerShell 5\.1 \(Windows\) — use sintaxe PowerShell/
   )
   assert.ok(ps51.includes('sem `&&`/`||` (use `;` e `if ($?) { ... }`)'))
-  assert.ok(ps51.includes('`-Encoding utf8` grava com BOM'))
+  assert.ok(ps51.includes('gravam em UTF-8 com BOM e Get-Content lê UTF-8'))
   for (const d of [ps7, ps51]) {
     // nada só-Unix no resto; o que vale no PowerShell
     assert.doesNotMatch(d, /stdbuf|nohup|shell de login\/interativo|nvm/)
@@ -595,6 +625,52 @@ test('Windows sem nenhum shell: a tool devolve o erro explicando o que instalar 
     Object.defineProperty(process, 'platform', desc)
     _setShell(null)
   }
+})
+
+// ---------------- contexto do Windows no <environment> ----------------
+
+test('contexto do Windows: formato regional, atalho falso do Python, Office; leitura que falha some', () => {
+  // saídas reais de um Windows 11 pt-BR (2026-12-29)
+  const intl =
+    '\r\nHKEY_CURRENT_USER\\Control Panel\\International\r\n    LocaleName    REG_SZ    pt-BR\r\n    s1159    REG_SZ    \r\n    sDecimal    REG_SZ    ,\r\n    sList    REG_SZ    ;\r\n    sShortDate    REG_SZ    dd/MM/yyyy\r\n    sThousand    REG_SZ    .\r\n\r\nHKEY_CURRENT_USER\\Control Panel\\International\\Geo\r\n'
+  const K = 'HKEY_LOCAL_MACHINE\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\App Paths\\'
+  const apps = `${K}excel.exe\r\n${K}OUTLOOK.EXE\r\n${K}Winword.exe\r\n`
+  const APPS = 'C:\\Users\\Eduardo\\AppData\\Local\\Microsoft\\WindowsApps'
+  const store = 'C:\\Program Files\\WindowsApps\\Microsoft.DesktopAppInstaller_1.30\\'
+  const probe = (over: Partial<WinProbe> = {}): WinProbe => ({
+    env: WIN_ENV,
+    reg: (k) => (k.startsWith('HKCU') ? intl : apps),
+    exists: () => false, // o stat dos atalhos de WindowsApps dá EACCES
+    link: (p) => (p === `${APPS}\\python.exe` ? `${store}AppInstallerPythonRedirector.exe` : null),
+    ...over
+  })
+  assert.deepEqual(windowsContextLines(probe()), [
+    'formato regional: pt-BR (data dd/MM/yyyy, decimal ",", milhar ".", lista ";")',
+    'programas no PATH: nenhum destes; ausentes: python (só o atalho da Microsoft Store, não roda), py, node, git, pwsh',
+    'office: Excel, Word, Outlook'
+  ])
+  // Python de verdade instalado pela Store: também é atalho, mas com outro destino
+  assert.equal(findProgram('python', probe({ link: () => 'C:\\x\\python3.12.exe' })), 'ok')
+  // um Python real antes do atalho no PATH ganha
+  const real = probe({
+    env: { ...WIN_ENV, Path: `C:\\Py;${WIN_ENV.Path}` },
+    exists: has('C:\\Py\\python.exe')
+  })
+  assert.equal(findProgram('python', real), 'ok')
+  // registro ilegível: só o que se sabe; sem Office
+  assert.equal(windowsContextLines(probe({ reg: () => '' })).length, 1)
+  assert.equal(
+    windowsContextLines(probe({ reg: () => `${K}7zFM.exe\r\n` })).at(-1),
+    'office: não instalado'
+  )
+  // no bloco, logo depois do shell; sem `extra` (Linux/macOS) nada muda
+  const cfg = { cwd: 'C:\\w', confineToRoot: false, sandboxBash: false }
+  const env = { os: 'Windows', shell: 'PowerShell' }
+  assert.match(
+    environmentBlock(cfg, { ...env, extra: ['office: Excel'] }),
+    /shell: PowerShell\noffice: Excel\nDiretório raiz/
+  )
+  assert.match(environmentBlock(cfg, env), /shell: PowerShell\nDiretório raiz/)
 })
 
 // ---------------- Claude Code: regras da Read ----------------

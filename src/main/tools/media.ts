@@ -14,7 +14,7 @@ import { attachmentUrl, KIND_LABEL, modalitySupport } from '@shared/attachments'
 import type { ProviderKind } from '@shared/providerKinds'
 import type { AttachmentMeta, ContentPart, ModelInfo } from '@shared/types'
 import { saveStoreFile } from '../attachments'
-import { fmtNum, fmtSize } from './util'
+import { fmtNum, fmtSize, optNumber, ToolError } from './util'
 
 /**
  * Limites (fontes):
@@ -46,14 +46,29 @@ export interface ProcessedImage {
   height: number
 }
 
+/** Trecho de uma imagem, em pixels do ORIGINAL (canto superior esquerdo + tamanho). */
+export interface ImageRegion {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/** Zoom do read_file: `region` (ausente = a imagem inteira) e `scale` (ausente = automática). */
+export interface ImageZoom {
+  region?: ImageRegion
+  scale?: number
+}
+
 /**
- * Reduz a imagem para caber em `maxSide` (lado maior) e `maxBytes`. null = não conseguiu
- * (formato que a plataforma não decodifica etc.).
+ * Reduz a imagem para caber em `maxSide` (lado maior) e `maxBytes`. Com `crop`, recorta antes; com
+ * `scale`, amplia/reduz (sempre dentro dos limites). null = não conseguiu (formato que a plataforma
+ * não decodifica etc.).
  */
 export type ImageProcessor = (
   data: Uint8Array,
   mime: string,
-  opts: { maxSide: number; maxBytes: number }
+  opts: { maxSide: number; maxBytes: number; crop?: ImageRegion; scale?: number }
 ) => ProcessedImage | null | Promise<ProcessedImage | null>
 
 let processor: ImageProcessor | null = null
@@ -198,12 +213,120 @@ const MIME_LABEL: Record<string, string> = {
   'image/webp': 'imagem WebP',
   'application/pdf': 'documento PDF'
 }
+/** Sem `scale`, um trecho pequeno é ampliado até este lado maior (o nativo dos modelos com visão)… */
+const ZOOM_AUTO_SIDE = 1568
+/** …e no máximo este tanto (acima disso só borra). */
+const ZOOM_AUTO_MAX = 4
+const ZOOM_MAX = 10
+
+/** Argumentos `region`/`scale` do read_file; null = sem zoom. Aceita `region` como texto JSON. */
+export function parseZoom(args: Record<string, unknown>): ImageZoom | null {
+  let r = args.region
+  if (typeof r === 'string' && r.trim())
+    try {
+      r = JSON.parse(r)
+    } catch {
+      throw new ToolError(
+        'Argumento "region" inválido: use {"x", "y", "width", "height"} em pixels da imagem original.'
+      )
+    }
+  const scale = optNumber(args, 'scale')
+  if (scale !== undefined && !(scale > 0 && scale <= ZOOM_MAX))
+    throw new ToolError(
+      `Argumento "scale" deve ficar entre 0 e ${ZOOM_MAX} (1 = tamanho original).`
+    )
+  if (r === undefined || r === null || r === '') return scale === undefined ? null : { scale }
+  const o = (typeof r === 'object' && !Array.isArray(r) ? r : {}) as Record<string, unknown>
+  const [x, y, width, height] = ['x', 'y', 'width', 'height'].map((k) => optNumber(o, k))
+  if (
+    x === undefined ||
+    y === undefined ||
+    width === undefined ||
+    height === undefined ||
+    x < 0 ||
+    y < 0 ||
+    width < 1 ||
+    height < 1
+  )
+    throw new ToolError(
+      'Argumento "region" inválido: use {"x", "y", "width", "height"} em pixels da imagem original (x e y ≥ 0; width e height ≥ 1).'
+    )
+  return {
+    region: {
+      x: Math.floor(x),
+      y: Math.floor(y),
+      width: Math.ceil(width),
+      height: Math.ceil(height)
+    },
+    ...(scale === undefined ? {} : { scale })
+  }
+}
+
 const EXT: Record<string, string> = {
   'image/png': 'png',
   'image/jpeg': 'jpg',
   'image/gif': 'gif',
   'image/webp': 'webp',
   'application/pdf': 'pdf'
+}
+
+/** Recorta/amplia uma imagem pelo processador injetado, dentro dos limites de envio. */
+async function zoomImage(
+  data: Uint8Array,
+  mime: string,
+  zoom: ImageZoom,
+  what: string
+): Promise<{ data: Uint8Array; mime: string; desc: string } | { error: string }> {
+  const size = imageSize(data)
+  if (!size) return { error: `Erro: ${what} — não foi possível ler as dimensões dela.` }
+  const dims = `${fmtNum(size.width)}×${fmtNum(size.height)}`
+  const r = zoom.region ?? { x: 0, y: 0, ...size }
+  if (r.x >= size.width || r.y >= size.height)
+    return {
+      error: `Erro: region começa fora da imagem (x=${r.x}, y=${r.y}; a imagem tem ${dims}). Use pixels da imagem original.`
+    }
+  // o que passa da borda é cortado
+  const crop: ImageRegion = {
+    x: r.x,
+    y: r.y,
+    width: Math.min(r.width, size.width - r.x),
+    height: Math.min(r.height, size.height - r.y)
+  }
+  const side = Math.max(crop.width, crop.height)
+  const wanted = zoom.scale ?? Math.min(ZOOM_AUTO_MAX, Math.max(1, ZOOM_AUTO_SIDE / side))
+  const scale = Math.min(wanted, MEDIA_LIMITS.imageMaxSide / side)
+  const proc = processor
+  const out = proc
+    ? await Promise.resolve()
+        .then(() =>
+          proc(data, mime, {
+            maxSide: MEDIA_LIMITS.imageMaxSide,
+            maxBytes: MEDIA_LIMITS.imageMaxBytes,
+            crop,
+            scale
+          })
+        )
+        .catch(() => null)
+    : null
+  if (
+    !out ||
+    out.data.byteLength > MEDIA_LIMITS.imageMaxBytes ||
+    Math.max(out.width, out.height) > MEDIA_LIMITS.imageMaxSide
+  )
+    return {
+      error: `Erro: ${what}, ${dims} — não foi possível recortá-la ou ampliá-la aqui (region/scale funcionam com PNG e JPEG). Leia sem region/scale ou converta para PNG.`
+    }
+  const factor = (out.width / crop.width).toLocaleString('pt-BR', { maximumFractionDigits: 2 })
+  const limited =
+    scale < wanted ? `, limitado a ${fmtNum(MEDIA_LIMITS.imageMaxSide)} px de lado` : ''
+  const part = zoom.region
+    ? `trecho x=${crop.x}, y=${crop.y}, ${fmtNum(crop.width)}×${fmtNum(crop.height)} do original de ${dims}`
+    : `original de ${dims}`
+  return {
+    data: out.data,
+    mime: out.mime,
+    desc: `${part}, mostrado em ${fmtNum(out.width)}×${fmtNum(out.height)} (escala ${factor}×${limited})`
+  }
 }
 
 /**
@@ -220,6 +343,8 @@ export async function readMediaFile(input: {
   media: MediaContext | undefined
   /** offset/limit passados (não se aplicam a binários). */
   ignoredArgs?: boolean
+  /** Recorte/ampliação pedidos (só imagens); null = quem chama aceita, mas não pediu (read_file). */
+  zoom?: ImageZoom | null
 }): Promise<MediaReadResult> {
   const { kind, shown } = input
   let data = input.data
@@ -238,7 +363,15 @@ export async function readMediaFile(input: {
 
   const notes: string[] = []
   let desc: string
-  if (kind === 'image') {
+  if (input.zoom && kind !== 'image')
+    return { status: 'error', text: `Erro: region/scale só valem para imagens — ${what}.` }
+  if (input.zoom) {
+    const z = await zoomImage(data, mime, input.zoom, what)
+    if ('error' in z) return { status: 'error', text: z.error }
+    data = z.data
+    mime = z.mime
+    desc = `[imagem: ${shown}, ${fmtSize(input.data.byteLength)} — ${z.desc}]`
+  } else if (kind === 'image') {
     const orig = imageSize(data)
     const dims = orig ? `${fmtNum(orig.width)}×${fmtNum(orig.height)}` : 'dimensões desconhecidas'
     const big =
@@ -274,7 +407,7 @@ export async function readMediaFile(input: {
       mime = out.mime
       finalDims = `${fmtNum(out.width)}×${fmtNum(out.height)}`
       notes.push(
-        `reduzida de ${dims} (${fmtSize(input.data.byteLength)}) para ${finalDims} (${fmtSize(data.byteLength)}, ${mime === 'image/jpeg' ? 'JPEG' : 'PNG'})`
+        `reduzida de ${dims} (${fmtSize(input.data.byteLength)}) para ${finalDims} (${fmtSize(data.byteLength)}, ${mime === 'image/jpeg' ? 'JPEG' : 'PNG'})${input.zoom === null ? `; para ver um detalhe, leia de novo com region (em pixels de ${dims})` : ''}`
       )
     }
     desc = `[imagem: ${shown}, ${fmtSize(input.data.byteLength)}, ${big ? finalDims : dims}${notes.length ? ` — ${notes.join('; ')}` : ''}]`

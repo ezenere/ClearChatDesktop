@@ -644,6 +644,8 @@ function registerJob(
     fd: number | null
     logFile: string
     id: string
+    /** Comando adotado: os decodificadores em uso (podem ter um caractere UTF-8 pela metade). */
+    decoders?: Proc['decoders']
   }
 ): Proc {
   const { chatId } = init
@@ -670,7 +672,7 @@ function registerJob(
     first: 1,
     chars: 0,
     partial: { out: '', err: '' },
-    decoders: { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') },
+    decoders: init.decoders ?? { out: new StringDecoder('utf8'), err: new StringDecoder('utf8') },
     fd: init.fd,
     closed: false,
     waiters: new Set(),
@@ -957,7 +959,14 @@ export async function startShellJob(
  */
 export function adoptShellJob(
   child: ChildProcess,
-  init: { command: string; cwd: string; startedAt: number; output: string; name?: string },
+  init: {
+    command: string
+    cwd: string
+    startedAt: number
+    output: string
+    name?: string
+    decoders?: Proc['decoders']
+  },
   ctx: Pick<ToolContext, 'chatId' | 'sessionId'>
 ): { id: string } | null {
   const chatId = ctx.chatId
@@ -972,7 +981,8 @@ export function adoptShellJob(
     startedAt: init.startedAt,
     fd,
     logFile,
-    id
+    id,
+    decoders: init.decoders
   })
   if (init.output) onChunk(p, 'out', init.output)
   track(p)

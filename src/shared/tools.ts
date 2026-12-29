@@ -325,14 +325,32 @@ export const TOOL_DEFINITIONS: Record<ToolName, ToolDefinition> = {
   ),
   read_file: def(
     'read_file',
-    `Lê um arquivo de texto — e, se o modelo desta sessão aceitar, imagens (png/jpg/webp/gif) e PDF, que voltam como imagem/documento para você ver (ideal para conferir screenshots que você gerou; imagens grandes são reduzidas). Texto: retorna as linhas numeradas no formato "N\\tconteúdo" e sempre informa o total de linhas. Sem offset/limit devolve o arquivo inteiro se for pequeno; se for grande (mais de ${n(L.readDefaultLines)} linhas ou ~${n(L.readFullMaxChars)} caracteres, limitado também pelo teto de saída do chat), só o início + o total de linhas e como continuar. Com offset/limit lê a faixa pedida (a saída total é limitada; o cabeçalho diz de onde continuar). Linhas com mais de ${n(L.readMaxLineChars)} caracteres são cortadas. Para arquivos grandes, localize o trecho com search_files e leia só a faixa necessária. Também lê as saídas grandes de ferramentas que foram salvas em arquivo (o caminho vem no resultado da ferramenta), os logs dos comandos do shell em segundo plano e as cópias dos anexos do usuário (o caminho vem na mensagem, em "[cópia do anexo …]").`,
+    `Lê um arquivo de texto — e, se o modelo desta sessão aceitar, imagens (png/jpg/webp/gif) e PDF, que voltam como imagem/documento para você ver (ideal para conferir screenshots que você gerou; imagens grandes são reduzidas — para ver um detalhe, leia de novo com region, que recorta e amplia PNG/JPEG sem criar arquivos). Texto: retorna as linhas numeradas no formato "N\\tconteúdo" e sempre informa o total de linhas. Sem offset/limit devolve o arquivo inteiro se for pequeno; se for grande (mais de ${n(L.readDefaultLines)} linhas ou ~${n(L.readFullMaxChars)} caracteres, limitado também pelo teto de saída do chat), só o início + o total de linhas e como continuar. Com offset/limit lê a faixa pedida (a saída total é limitada; o cabeçalho diz de onde continuar). Linhas com mais de ${n(L.readMaxLineChars)} caracteres são cortadas. Para arquivos grandes, localize o trecho com search_files e leia só a faixa necessária. Também lê as saídas grandes de ferramentas que foram salvas em arquivo (o caminho vem no resultado da ferramenta), os logs dos comandos do shell em segundo plano e as cópias dos anexos do usuário (o caminho vem na mensagem, em "[cópia do anexo …]").`,
     {
       path: {
         type: 'string',
         description: 'Caminho do arquivo (relativo ao diretório raiz ou absoluto).'
       },
       offset: { type: 'number', description: 'Linha inicial (1 = primeira linha).' },
-      limit: { type: 'number', description: 'Número máximo de linhas a ler.' }
+      limit: { type: 'number', description: 'Número máximo de linhas a ler.' },
+      region: {
+        type: 'object',
+        description:
+          'Só imagens: trecho a mostrar, em pixels da imagem ORIGINAL (o resultado de uma leitura traz as dimensões dela).',
+        properties: {
+          x: { type: 'number', description: 'Borda esquerda do trecho.' },
+          y: { type: 'number', description: 'Borda de cima do trecho.' },
+          width: { type: 'number', description: 'Largura do trecho.' },
+          height: { type: 'number', description: 'Altura do trecho.' }
+        },
+        required: ['x', 'y', 'width', 'height'],
+        additionalProperties: false
+      },
+      scale: {
+        type: 'number',
+        description:
+          'Só imagens: ampliação (2 = dobro; máx. 10). Padrão com region: amplia trechos pequenos sozinho, até 4×. O resultado nunca passa de 2.000 px de lado.'
+      }
     },
     ['path']
   ),
