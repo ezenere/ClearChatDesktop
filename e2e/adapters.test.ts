@@ -16,6 +16,7 @@ import { cachedModelInfo } from '../src/main/providers.ts'
 import { newAccumulator, streamChat, readableError } from '../src/main/agent/llm.ts'
 import {
   anthropicDefaultMaxTokens,
+  anthropicToolId,
   applyAnthropicEvent,
   buildAnthropicBody,
   mapAnthropicModel,
@@ -233,6 +234,49 @@ test('anthropic: tool_calls → tool_use, tools consecutivas agrupadas num user,
   ])
   assert.deepEqual(messages[3].content, [{ type: 'text', text: 'fim' }])
   assert.ok(!JSON.stringify(messages).includes('pensando'))
+})
+
+test('anthropic: ids de tool call de outro modelo (Kimi: `shell:0`) → formato aceito, pareados e sem colisão', () => {
+  const ids = [['toolu_01ABC'], ['shell:0', 'shell_0'], ['shell:0_2'], ['functions.shell:1']]
+  const call = (id: string): any => ({
+    id,
+    type: 'function',
+    function: { name: 'shell', arguments: '{}' }
+  })
+  const msgs: ApiMessage[] = [
+    { role: 'user', content: 'oi' },
+    ...ids.flatMap((g): ApiMessage[] => [
+      { role: 'assistant', content: null, tool_calls: g.map(call) },
+      ...g.map((id): ApiMessage => ({ role: 'tool', tool_call_id: id, content: `r ${id}` }))
+    ]),
+    { role: 'user', content: 'e agora?' }
+  ]
+  const before = JSON.stringify(msgs)
+  const body = (o: Partial<Parameters<typeof buildAnthropicBody>[0]> = {}): any =>
+    buildAnthropicBody({ model: 'claude-opus-5-5', messages: msgs, ...o })
+  const idsOf = (b: any, type: string, key: string): string[] =>
+    b.messages.flatMap((m: any) =>
+      m.content.filter((x: any) => x.type === type).map((x: any) => x[key])
+    )
+  const b = body()
+  const uses = idsOf(b, 'tool_use', 'id')
+  assert.equal(uses.length, 5)
+  for (const id of uses) assert.match(id, /^[a-zA-Z0-9_-]+$/)
+  assert.equal(new Set(uses).size, 5, 'shell:0 e shell_0 continuam diferentes')
+  assert.deepEqual(idsOf(b, 'tool_result', 'tool_use_id'), uses, 'cada resultado com o seu uso')
+  // os válidos não mudam (cache e blocos do próprio Claude)
+  assert.equal(uses[0], 'toolu_01ABC')
+  assert.equal(uses[2], 'shell_0')
+  // depende só do id: a mesma chamada tem o mesmo id em toda request
+  assert.equal(anthropicToolId('shell:0'), uses[1])
+  assert.deepEqual(body(), b)
+  assert.equal(JSON.stringify(msgs), before, 'o histórico não muda')
+  // OpenRouter: Claude → convertidos; outro modelo → os ids dele, como vieram
+  const or = body({ flavor: 'openrouter', model: 'anthropic/claude-opus-5.5' })
+  assert.deepEqual(idsOf(or, 'tool_use', 'id'), uses)
+  const kimi = body({ flavor: 'openrouter', model: 'moonshotai/kimi-k3.1-pro' })
+  assert.deepEqual(idsOf(kimi, 'tool_use', 'id'), ids.flat())
+  assert.deepEqual(idsOf(kimi, 'tool_result', 'tool_use_id'), ids.flat())
 })
 
 test('anthropic: cache_control nativo (system + última mensagem + último user)', () => {

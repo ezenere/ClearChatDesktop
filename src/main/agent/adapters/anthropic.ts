@@ -3,7 +3,8 @@
 // O histórico continua persistido no formato OpenAI; a conversão acontece só na cópia enviada.
 // Também monta a Messages API do OpenRouter (`flavor: 'openrouter'`, busca nativa de tools —
 // protocolo 1.12.0, @shared/toolSearch): mesmo formato de blocos, de SSE e de cache.
-import { anthropicCapsReasoning } from '@shared/modelParams'
+import { shortHash } from '@shared/mcp'
+import { anthropicCapsReasoning, parseClaudeId } from '@shared/modelParams'
 import { ANTHROPIC_VERSION } from '@shared/providerKinds'
 import type { ApiMessage, ChatParams, ContentPart, ModelInfo, Provider, Usage } from '@shared/types'
 import type { ToolDefinition } from '@shared/tools'
@@ -171,18 +172,42 @@ function parseInput(args: string): Record<string, unknown> {
 export const EMPTY_USER_PLACEHOLDER = '[mensagem vazia]'
 
 /**
+ * Id de tool call como a API da Anthropic aceita (`^[a-zA-Z0-9_-]+$`). Outros modelos usam formatos
+ * próprios (o Kimi manda `shell:0`), e uma conversa que troca para o Claude levava 400 em toda
+ * request. Id válido passa intacto; o inválido troca os caracteres e ganha um sufixo do id original
+ * (`shell:0` não vira o mesmo que um `shell_0` da conversa). Depende só do id: o tool_use e o
+ * tool_result continuam pareados e o prefixo do cache não muda entre requests.
+ */
+export function anthropicToolId(id: string): string {
+  if (/^[a-zA-Z0-9_-]+$/.test(id)) return id
+  return `${id.replace(/[^a-zA-Z0-9_-]/g, '_')}_${shortHash(id)}`
+}
+
+/** Bloco com o id da tool call (`id` do uso, `tool_use_id` do resultado) no formato aceito. */
+function withSafeToolId(b: AnthropicBlock): AnthropicBlock {
+  const o = b as unknown as Record<string, unknown>
+  const key = 'tool_use_id' in o ? 'tool_use_id' : 'id'
+  const id = o[key]
+  if (typeof id !== 'string') return b
+  const safe = anthropicToolId(id)
+  return safe === id ? b : ({ ...o, [key]: safe } as unknown as AnthropicBlock)
+}
+
+/**
  * Converte o histórico (formato OpenAI, já sanitizado e com anexos expandidos) para o formato
  * nativo: system → blocos top-level; tool_calls → tool_use; mensagens `tool` → blocos tool_result
  * num `user`; mensagens consecutivas do mesmo role mescladas (a API exige alternância); blocos de
  * texto vazios removidos; reasoning ignorado (sem assinatura não dá para reenviar).
  * `replayNative`: um assistente com `native` (já conferido e filtrado por quem monta a request —
  * @shared/toolSearch → prepareNativeReplay) vai com esses blocos, na ordem, no lugar da conversão.
+ * `rawToolIds`: ids das tool calls como estão no histórico (quem responde não é um Claude); sem ele,
+ * os que a Anthropic recusa são convertidos (anthropicToolId).
  * `userIdx` = índices das mensagens nativas que contêm conteúdo de uma mensagem `user` real
  * (para o breakpoint de cache "última user").
  */
 export function toAnthropicMessages(
   messages: ApiMessage[],
-  opts: { replayNative?: boolean } = {}
+  opts: { replayNative?: boolean; rawToolIds?: boolean } = {}
 ): {
   system: AnthropicBlock[]
   messages: AnthropicMessage[]
@@ -250,6 +275,7 @@ export function toAnthropicMessages(
     out.unshift({ role: 'user', content: [{ type: 'text', text: '[início da conversa]' }] })
     userFlag.unshift(false)
   }
+  if (!opts.rawToolIds) for (const m of out) m.content = m.content.map(withSafeToolId)
   const userIdx = userFlag.flatMap((f, i) => (f ? [i] : []))
   return { system, messages: out, userIdx }
 }
@@ -333,13 +359,17 @@ export function buildAnthropicBody(input: {
   /** Sessão do OpenRouter (só flavor 'openrouter'): rota fixa + Sessões do dashboard. */
   sessionId?: string
 }): Record<string, unknown> {
-  const conv = toAnthropicMessages(input.messages, { replayNative: input.replayNative })
+  const openRouter = input.flavor === 'openrouter'
+  const conv = toAnthropicMessages(input.messages, {
+    replayNative: input.replayNative,
+    // OpenRouter com outro modelo (Kimi…): os ids dele voltam como vieram
+    rawToolIds: openRouter && !parseClaudeId(input.model)
+  })
   const { system, messages } = input.cacheEnabled
     ? applyAnthropicCache(conv.system, conv.messages, conv.userIdx)
     : conv
   const params = input.params ?? {}
   const ok = (v: unknown): v is number => typeof v === 'number' && !Number.isNaN(v)
-  const openRouter = input.flavor === 'openrouter'
   const body: Record<string, unknown> = { model: input.model }
   if (openRouter && input.sessionId) body.session_id = input.sessionId
   if (ok(params.max_tokens)) body.max_tokens = params.max_tokens
