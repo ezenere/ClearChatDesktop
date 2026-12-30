@@ -25,11 +25,13 @@ import { chatsRepo, messagesRepo, sessionsRepo } from '../repo'
 import * as runner from '../agent/runner'
 import { drainQueue } from '../agent/queue'
 import { answerQuestion } from '../agent/questions'
-import { listProcesses } from '../tools/processes'
+import { listProcesses, waitShellJob } from '../tools/processes'
 import * as memory from '../memory'
 import * as skills from '../skills'
 import { clearSkillsCache } from '../skills/discovery'
 import { SyncEngine, type SecretStore } from './engine'
+import { rootTooWide } from './mcpAccess'
+import { isEnvironment } from '@shared/mcpEnvironment'
 import { cmdPurpose, NoHostError, remoteSendMeta, type RunnerAdapter } from './host'
 import { setInterChatSync } from '../agent/interChatSync'
 import { createInterChatSync } from './interChat'
@@ -256,6 +258,8 @@ function runnerAdapter(): RunnerAdapter {
  * e avisa a tela.
  */
 export function applyLocalChatUpdate(id: string, patch: ChatUpdateInput): Chat {
+  const before = patch?.config ? chatsRepo.get(id) : null
+  if (before && isEnvironment(before)) assertEnvironmentRoot({ ...before.config, ...patch.config })
   const { chat, modelChanged } = chatsRepo.update(id, patch)
   if (patch?.config?.cwd) {
     engine?.setChatRow(id, { cwd_confirmed: 1 })
@@ -266,7 +270,16 @@ export function applyLocalChatUpdate(id: string, patch: ChatUpdateInput): Chat {
     if (s) emit({ type: 'session-updated', session: s })
   }
   emit({ type: 'chat-updated', chat })
+  if (isEnvironment(chat)) engine?.mcp.refresh()
   return chat
+}
+
+/** Pasta de um ambiente MCP: a pessoal inteira só se ele puder sair da pasta sem perguntar. */
+export function assertEnvironmentRoot(cfg: Partial<ChatConfig>): void {
+  if (cfg.confineToRoot !== false && rootTooWide(cfg.cwd ?? ''))
+    throw new Error(
+      'Escolha uma pasta dentro da sua pasta pessoal. Para abrir tudo, desligue “Perguntar antes de sair da pasta”.'
+    )
 }
 
 // ---------------- presença (avisos push, §22.5) ----------------
@@ -407,6 +420,15 @@ export async function initSync(): Promise<void> {
     presence,
     windowVisible,
     // ambiente deste computador para os controles remotos (1.28.0, §8.6 "Ambiente do host")
+    // ambientes MCP (1.30.0, §25): as chamadas passam pelas aprovações do runner
+    mcp: {
+      runTool: runner.runExternalTool,
+      awaitsApproval: runner.externalAwaitsApproval,
+      environment: runner.externalEnvironment,
+      environments: runner.externalEnvironments,
+      jobs: listProcesses,
+      waitJob: waitShellJob
+    },
     hostEnv: createHostEnvSources({
       deviceName: () => engine?.deviceName ?? 'computador',
       applyRoot: (chatId, cwd) => void applyLocalChatUpdate(chatId, { config: { cwd } })
@@ -630,6 +652,10 @@ export function syncHandlers(): Record<string, Handler> {
     [IPC.sync.revokeDevice]: (id: string) => need().revokeDevice(id),
     [IPC.sync.syncNow]: () => need().syncNow(),
     [IPC.sync.setPushNotify]: (on: boolean) => need().setPushNotify(!!on),
+    [IPC.sync.setMcpAccess]: (on: boolean) => need().setMcpAccess(on === true),
+    [IPC.sync.mcpKey]: () => need().mcpKey(),
+    [IPC.sync.newMcpKey]: () => need().newMcpKey(),
+    [IPC.sync.deleteMcpKey]: () => need().deleteMcpKey(),
     [IPC.sync.openSignup]: () => need().openSignup(),
     [IPC.sync.openSetup]: () => need().openSetup(),
     [IPC.sync.chatStates]: () => need().chatInfos(),

@@ -1,4 +1,5 @@
 import { hasOverrides, isOwn } from '@shared/chatInherit'
+import { isEnvironment, itemsIn } from '@shared/mcpEnvironment'
 import {
   AlertTriangle,
   ArrowLeft,
@@ -32,6 +33,7 @@ import { isBusy, useStore } from '../../store'
 import { api } from '../../lib/api'
 import { anchorTracker } from '../../lib/useAnchor'
 import { TaskInfo } from '../apiDocs'
+import { EmptyEnvironment, EnvironmentHeader } from '../environment/EnvironmentView'
 import { TopBar } from '../TopBar'
 import { Button, IconButton } from '../ui/controls'
 import { Popover } from '../ui/layers'
@@ -43,6 +45,7 @@ import { useAttachmentSupport } from './attachmentSupport'
 import { ContextMeter } from './ContextMeter'
 import { GenerateTitleButton } from './GenerateTitleButton'
 import { MessageList } from './MessageList'
+import { PendingBar } from './PendingBar'
 import { ProcessesBadge } from './ProcessesBadge'
 import { SchedulesBadge } from './SchedulesBadge'
 import { SessionSwitcher, StatusDot } from './SessionSwitcher'
@@ -105,7 +108,7 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
   // "Sempre permitir" chama atenção quando foge do "perguntar": nos itens de terminal/web (padrão
   // perguntar) ou num item cujo global pergunta. Arquivos/chats/subagentes no padrão "Sempre" (como
   // sempre rodaram) não contam.
-  const modes = APPROVAL_ITEMS.map((i) => {
+  const modes = itemsIn(chat.config, APPROVAL_ITEMS).map((i) => {
     const mode = effectiveMode(chat.config, global, i)
     return {
       item: i,
@@ -190,7 +193,7 @@ function AutoApproveBadge({ chat }: { chat: Chat }): React.JSX.Element | null {
       >
         <div data-testid="auto-approve-popover" className="flex flex-col py-1.5">
           <div className="px-3 pt-1 pb-1.5 text-[13px] font-medium text-subtle">
-            Aprovações deste chat
+            {isEnvironment(chat) ? 'Aprovações deste ambiente' : 'Aprovações deste chat'}
           </div>
           {modes.map(({ item, mode, own, persona, risky }, idx) => (
             <div
@@ -343,7 +346,7 @@ function ChatTitle({ chat }: { chat: Chat }): React.JSX.Element {
           {chat.title || 'Novo chat'}
         </button>
       </Tip>
-      <GenerateTitleButton chat={chat} />
+      {!isEnvironment(chat) && <GenerateTitleButton chat={chat} />}
     </span>
   )
 }
@@ -359,6 +362,19 @@ export function ChatHeader({
   const setPanel = useStore((s) => s.setPanel)
   const openSession = useStore((s) => s.openSession)
   const isSub = !!session && session.depth > 0
+  if (isEnvironment(chat))
+    return (
+      <EnvironmentHeader
+        chat={chat}
+        title={<ChatTitle key={chat.id} chat={chat} />}
+        badges={
+          <>
+            <ProcessesBadge chatId={chat.id} />
+            <AutoApproveBadge chat={chat} />
+          </>
+        }
+      />
+    )
   return (
     <TopBar
       right={
@@ -481,34 +497,35 @@ export function ChatView({
   const isSub = session.depth > 0
   const hasFiles = (e: React.DragEvent): boolean => [...e.dataTransfer.types].includes('Files')
   // Arrastar arquivos para qualquer ponto do chat (só na sessão principal) → anexos do composer.
-  const dropProps = isSub
-    ? {}
-    : {
-        onDragEnter: (e: React.DragEvent) => {
-          if (!hasFiles(e)) return
-          e.preventDefault()
-          depth.current++
-          setDragging(true)
-        },
-        onDragOver: (e: React.DragEvent) => {
-          if (!hasFiles(e)) return
-          e.preventDefault()
-          e.dataTransfer.dropEffect = 'copy'
-        },
-        onDragLeave: (e: React.DragEvent) => {
-          if (!hasFiles(e)) return
-          depth.current = Math.max(0, depth.current - 1)
-          if (!depth.current) setDragging(false)
-        },
-        onDrop: (e: React.DragEvent) => {
-          if (!hasFiles(e)) return
-          e.preventDefault()
-          depth.current = 0
-          setDragging(false)
-          const files = [...e.dataTransfer.files]
-          if (files.length) void addFiles(session.id, files)
+  const dropProps =
+    isSub || isEnvironment(chat)
+      ? {}
+      : {
+          onDragEnter: (e: React.DragEvent) => {
+            if (!hasFiles(e)) return
+            e.preventDefault()
+            depth.current++
+            setDragging(true)
+          },
+          onDragOver: (e: React.DragEvent) => {
+            if (!hasFiles(e)) return
+            e.preventDefault()
+            e.dataTransfer.dropEffect = 'copy'
+          },
+          onDragLeave: (e: React.DragEvent) => {
+            if (!hasFiles(e)) return
+            depth.current = Math.max(0, depth.current - 1)
+            if (!depth.current) setDragging(false)
+          },
+          onDrop: (e: React.DragEvent) => {
+            if (!hasFiles(e)) return
+            e.preventDefault()
+            depth.current = 0
+            setDragging(false)
+            const files = [...e.dataTransfer.files]
+            if (files.length) void addFiles(session.id, files)
+          }
         }
-      }
   return (
     <div
       className={cn('relative flex min-h-0 min-w-0 flex-1 flex-col')}
@@ -547,6 +564,7 @@ export function ChatView({
  */
 function ChatStage({ chat, session }: { chat: Chat; session: Session }): React.JSX.Element {
   const isSub = session.depth > 0
+  const environment = isEnvironment(chat)
   const area = useRef<HTMLDivElement>(null)
   const stack = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -582,8 +600,8 @@ function ChatStage({ chat, session }: { chat: Chat; session: Session }): React.J
       <MessageList
         chatId={chat.id}
         session={session}
-        readOnly={isSub}
-        empty={!isSub && <EmptyChat chat={chat} />}
+        readOnly={isSub || environment}
+        empty={environment ? <EmptyEnvironment chat={chat} /> : !isSub && <EmptyChat chat={chat} />}
       />
       <div
         ref={stack}
@@ -597,7 +615,18 @@ function ChatStage({ chat, session }: { chat: Chat; session: Session }): React.J
           data-testid="composer-fade"
           className="composer-fade absolute inset-x-0 -top-10 bottom-0"
         />
-        <Composer session={session} autoFocus />
+        {environment ? (
+          // ninguém conversa aqui: só os pedidos de aprovação fora da tela
+          <div className="relative px-8 pb-3 @max-[560px]:px-3">
+            <div className="mx-auto w-full max-w-[1920px]">
+              <div className="pointer-events-auto mx-auto w-[90%] @max-[560px]:w-full">
+                <PendingBar session={session} blocked={false} />
+              </div>
+            </div>
+          </div>
+        ) : (
+          <Composer session={session} autoFocus />
+        )}
       </div>
     </div>
   )

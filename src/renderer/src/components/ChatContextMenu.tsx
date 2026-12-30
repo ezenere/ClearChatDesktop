@@ -4,6 +4,7 @@
 // (`confirmDelete`): apagar um chat tem uma forma só.
 import { Pencil, Settings2, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState, type RefObject } from 'react'
+import { isEnvironment } from '@shared/mcpEnvironment'
 import type { Chat } from '@shared/types'
 import { cn } from '../lib/format'
 import { useStore } from '../store'
@@ -86,7 +87,9 @@ function Menu({
     >
       {confirm ? (
         <>
-          <p className="px-2.5 pt-1.5 pb-1.5 text-[13px] text-muted">Apagar este chat?</p>
+          <p className="px-2.5 pt-1.5 pb-1.5 text-[13px] text-muted">
+            {isEnvironment(chat) ? 'Apagar este ambiente?' : 'Apagar este chat?'}
+          </p>
           <Item
             label="Apagar"
             danger

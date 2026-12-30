@@ -21,6 +21,7 @@ import type {
   DivergenceDetails,
   LiveChatView,
   NewChatStorage,
+  McpKeyInfo,
   SyncDevice,
   SyncServerInfo,
   SyncServerKind,
@@ -250,6 +251,10 @@ export const IPC = {
     revokeDevice: 'sync:revokeDevice',
     syncNow: 'sync:syncNow',
     setPushNotify: 'sync:setPushNotify',
+    setMcpAccess: 'sync:setMcpAccess',
+    mcpKey: 'sync:mcpKey',
+    newMcpKey: 'sync:newMcpKey',
+    deleteMcpKey: 'sync:deleteMcpKey',
     openSignup: 'sync:openSignup',
     openSetup: 'sync:openSetup',
     chatStates: 'sync:chatStates',
@@ -1615,6 +1620,12 @@ export interface ClearApi {
     syncNow(): Promise<SyncStatus>
     /** "Avisar no celular quando eu estiver ausente ou quando o pedido vier do celular" (local). */
     setPushNotify(on: boolean): Promise<SyncStatus>
+    /** Acesso de um assistente externo aos ambientes MCP deste computador (§25). */
+    setMcpAccess(on: boolean): Promise<SyncStatus>
+    mcpKey(): Promise<McpKeyInfo>
+    /** Gera a chave (mostrada só aqui); a anterior deixa de valer. */
+    newMcpKey(): Promise<McpKeyInfo>
+    deleteMcpKey(): Promise<void>
     openSignup(): Promise<void>
     openSetup(): Promise<void>
     chatStates(): Promise<ChatHostInfo[]>

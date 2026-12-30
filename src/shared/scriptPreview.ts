@@ -18,6 +18,9 @@ export const SCRIPT_PREVIEW = {
   /** Juiz: até 10 linhas / 800 chars. */
   judgeLines: 10,
   judgeChars: 800,
+  /** Ambiente MCP (card e juiz): o script inteiro, até este tamanho; maior → pergunta a você. */
+  fullLines: 1500,
+  fullChars: 48_000,
   /** Leitura máxima do arquivo (main). */
   readBytes: 64 * 1024
 } as const
@@ -212,16 +215,19 @@ export function scriptJudgeText(
   pad: string
 ): string {
   const p = `${pad}    `
+  const path = (script.path ?? '').replace(/\s+/g, ' ')
   const tag = (s: string): string => `${p}${s}`
   switch (script.status) {
     case 'ok':
     case 'inline': {
       const src = script.content ?? ''
-      const h = scriptHead(src, SCRIPT_PREVIEW.judgeLines, SCRIPT_PREVIEW.judgeChars)
+      const h = script.full
+        ? scriptHead(src, SCRIPT_PREVIEW.fullLines, SCRIPT_PREVIEW.fullChars)
+        : scriptHead(src, SCRIPT_PREVIEW.judgeLines, SCRIPT_PREVIEW.judgeChars)
       const title =
         script.status === 'inline'
           ? `inline ${script.interpreter} code:`
-          : `script file ${script.path} (${script.lines ?? h.lines} lines${script.partial ? '+' : ''}), first lines:`
+          : `script file ${path} (${script.lines ?? h.lines} lines${script.partial ? '+' : ''}), ${script.full && !script.truncated ? 'whole file' : 'first lines'}:`
       const body = h.head
         .split('\n')
         .map((l) => `${p}| ${l}`)
@@ -229,12 +235,12 @@ export function scriptJudgeText(
       return `\n${tag(title)}\n${body}${h.truncated || script.truncated ? `\n${p}| …` : ''}`
     }
     case 'missing':
-      return `\n${tag(`script file ${script.path}: not found`)}`
+      return `\n${tag(`script file ${path}: not found`)}`
     case 'binary':
-      return `\n${tag(`script file ${script.path}: binary`)}`
+      return `\n${tag(`script file ${path}: binary`)}`
     case 'remote':
-      return `\n${tag(`script file ${script.path}: on the remote side (not read)`)}`
+      return `\n${tag(`script file ${path}: on the remote side (not read)`)}`
     default:
-      return `\n${tag(`script file ${script.path}: could not be read`)}`
+      return `\n${tag(`script file ${path}: could not be read`)}`
   }
 }

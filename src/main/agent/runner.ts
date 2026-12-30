@@ -1,8 +1,9 @@
 // Loop do agente por sessão: build → stream → persistir assistant → tools → [fila] → repetir.
 // Ver SPEC.md → "Runner / fila / interrupção".
+import { existsSync } from 'fs'
 import { createHash, randomUUID } from 'crypto'
 import { homedir } from 'os'
-import { dirname } from 'path'
+import { dirname, join } from 'path'
 import type {
   ApiMessage,
   ApprovalCheck,
@@ -60,6 +61,7 @@ import { clampToolOutput, LIMITS, TOOL_SPILL_SETTING } from '@shared/limits'
 import { applyVoiceCallChat } from '@shared/voice'
 import { spokenPrefix } from '@shared/voiceTurn'
 import { END_CALL_RESULT, type VoiceMessageMeta } from '@shared/voiceCallMarks'
+import type { CallToolResult } from '@modelcontextprotocol/server'
 import {
   interChatHeader,
   interChatRateError,
@@ -273,11 +275,21 @@ import {
 import { getApproval, listApprovals, requestApproval, resolveApproval } from './approvals'
 import { addOverride, runJudge, takeOverride } from './smartApprove'
 import { ContextCaptureService } from './contextCapture'
-import { isInsideRoot, normalizePath, protectedRule, type SafetyCtx } from '@shared/approvalSafety'
+import {
+  isInsideRoot,
+  normalizePath,
+  protectedRule,
+  secretRule,
+  type SafetyCtx
+} from '@shared/approvalSafety'
+import { hiddenScript, isEnvironment, onlyReads } from '@shared/mcpEnvironment'
+import { analyzeShell } from '@shared/shellParse'
+import { markSeen, sameFiles, unseenFiles, wasSeen, type UnseenFile } from '../mcpReview'
 import { capturedTextFor, effectiveAcceptEdits, effectiveEnvironment } from '@shared/contextCapture'
 import { isTypedUserMessage } from '@shared/smartApproveContext'
+import { isReadableToolOutput } from '../tools/toolOutputs'
 import { realpathDeep, resolvePath } from '../tools/util'
-import { fillScriptPreviews } from '../scriptPreview'
+import { fillScriptPreviews, sameScripts } from '../scriptPreview'
 import { bwrapAvailable } from '../tools/bash'
 import {
   drainQueue,
@@ -848,6 +860,7 @@ function startLoop(
   parentSignal?: AbortSignal,
   init: { compact?: CompactRequest; compactOnly?: boolean } = {}
 ): RunState {
+  assertAgent(session)
   const st: RunState = {
     sessionId: session.id,
     chatId: session.chatId,
@@ -2294,10 +2307,31 @@ async function listsGate(
   /** Modo efetivo do item (registro); ausente = smart com juiz → 'smart', senão 'lists'. */
   mode?: ApprovalMode,
   /** Regras fixas (leitura sempre liberada, caminhos protegidos). */
-  safety: SafetyCtx = {}
-): Promise<{ outcome?: Omit<ToolOutcome, 'durationMs'>; record: ApprovalRecord }> {
+  safety: SafetyCtx = {},
+  /** Ambiente MCP: por que o card aparece mesmo com tudo na whitelist. */
+  mustAsk?: string,
+  /** Ambiente MCP: gravados pelo assistente e ainda não vistos (o card os lista). */
+  files: string[] = []
+): Promise<{
+  outcome?: Omit<ToolOutcome, 'durationMs'>
+  record: ApprovalRecord
+  /** O que o card mostrou (com os scripts). */
+  seen?: ApprovalCheck
+}> {
   for (let round = 0; ; round++) {
     const ev = evaluateLists(item, args, getApprovalSettings().lists, safety)
+    if (mustAsk && !ev.blocked) {
+      ev.allAllowed = false
+      ev.check = {
+        ...ev.check,
+        items: ev.check.items.map((it) => ({
+          ...it,
+          entry: undefined,
+          verdict: 'ask' as const,
+          reason: it.reason ?? mustAsk
+        }))
+      }
+    }
     const allowed = ev.check.items
       .filter((i) => i.verdict === 'allow' && i.entry)
       .map((i) => ({ text: i.text, entry: i.entry! }))
@@ -2322,6 +2356,7 @@ async function listsGate(
     }
     if (ev.allAllowed) return { record }
     setStatus(sessionId, 'awaiting_approval')
+    const check = runDir ? await fillScriptPreviews(ev.check, runDir, !!safety.external) : ev.check
     const outcome = await requestApproval(
       {
         chatId,
@@ -2329,7 +2364,7 @@ async function listsGate(
         toolCallId,
         toolName: name,
         args,
-        check: runDir ? await fillScriptPreviews(ev.check, runDir) : ev.check,
+        check: files.length ? { ...check, files } : check,
         ...(smart ? { smartApprove: smart } : {})
       },
       signal
@@ -2371,7 +2406,7 @@ async function listsGate(
         outcome: { content: userDeniedText(text), status: 'denied' }
       }
     }
-    return { record: { ...record, ...(userAllowed.length ? { userAllowed } : {}) } }
+    return { record: { ...record, ...(userAllowed.length ? { userAllowed } : {}) }, seen: check }
   }
 }
 
@@ -2452,7 +2487,8 @@ function safetyCtxFor(chat: Chat, session: Session, name: ToolName): SafetyCtx {
     root,
     cwd: name === 'shell' ? runDirFor(chat, session) : root,
     appData: [dirname(getDbPath())],
-    ...(wt ? { appDataExempt: [wt] } : {})
+    ...(wt ? { appDataExempt: [wt] } : {}),
+    ...(isEnvironment(chat) ? { external: true } : {})
   }
 }
 
@@ -2463,19 +2499,39 @@ function safetyCtxFor(chat: Chat, session: Session, name: ToolName): SafetyCtx {
 async function fileGateInfo(
   chat: Chat,
   args: Record<string, unknown>,
-  safety: SafetyCtx
-): Promise<{ protectedPath?: string; inside: boolean }> {
+  safety: SafetyCtx,
+  /** Leitura num ambiente MCP: conta o que parece guardar segredos. */
+  opts: { read?: boolean } = {}
+): Promise<{ protectedPath?: string; inside: boolean; real?: string }> {
   const raw = typeof args.path === 'string' ? args.path.trim() : ''
   if (!raw) return { inside: false }
   const abs = resolvePath(chat.config.cwd, raw)
   const real = await realpathDeep(abs).catch(() => abs)
   const rootReal = await realpathDeep(chat.config.cwd).catch(() => chat.config.cwd)
+  const check = opts.read ? secretRule : protectedRule
+  // Windows: as regras comparam com "/"
+  const norm = (p: string): string =>
+    normalizePath(process.platform === 'win32' ? p.replaceAll('\\', '/') : p, safety)
   const rule =
-    protectedRule(normalizePath(abs, safety), safety) ??
-    protectedRule(normalizePath(real, safety), safety)
+    check(norm(abs), safety) ??
+    check(norm(real), safety) ??
+    // o interior de um repositório com outro nome (`--separate-git-dir`, bare) também manda executar
+    (safety.external && !opts.read && inGitDir(real)
+      ? { label: 'interior de um repositório git (pode mandar executar código)' }
+      : null)
   return {
     ...(rule ? { protectedPath: `${raw} (${rule.label})` } : {}),
-    inside: isInsideRoot(rootReal, real)
+    inside: isInsideRoot(rootReal, real),
+    real
+  }
+}
+
+/** Alguma pasta acima de `p` é um diretório git, pelo conteúdo? */
+function inGitDir(p: string): boolean {
+  for (let d = dirname(p); ; d = dirname(d)) {
+    const has = (n: string): boolean => existsSync(join(d, n))
+    if (has('HEAD') && ((has('objects') && has('refs')) || has('commondir'))) return true
+    if (dirname(d) === d) return false
   }
 }
 
@@ -2580,6 +2636,7 @@ function judgeExtrasFor(
     check?: ApprovalCheck
     judgeIdx?: number[]
     lists?: ReturnType<typeof getApprovalSettings>['lists']
+    external?: JudgeExtras['external']
   }
 ): JudgeExtras {
   const parents: { title: string; task: string | null; history: StoredMessage[] }[] = []
@@ -2690,6 +2747,10 @@ async function executeTool(
   // Tools que não são itens (leitura, shell_stop…) rodam direto; ask_user nunca pede confirmação.
   // O `shell` em segundo plano (background/wait_for) é o item Processos (toolItemFor).
   const settings = getApprovalSettings()
+  const environment = isEnvironment(chat)
+  /** Ambiente MCP: o que o juiz ou você viram do comando (reconferido antes de rodar). */
+  let seen: ApprovalCheck | undefined
+  let mustAsk: string | undefined
   let route =
     name === 'ask_user'
       ? { kind: 'run' as const }
@@ -2767,6 +2828,35 @@ async function executeTool(
       approval = { item, mode, acceptEdits: true }
     }
   }
+  // ambiente MCP (1.30.0): ler um arquivo de segredos o mandaria para fora → pergunta (a busca nunca
+  // os mostra: `hideSecrets`); sair da pasta também, a menos que você tenha liberado nas definições
+  let outside = false
+  let outsideFile: string | undefined
+  if (
+    environment &&
+    !smartOverride &&
+    ENVIRONMENT_PATH_TOOLS.has(name) &&
+    typeof args.path === 'string' &&
+    args.path.trim()
+  ) {
+    const read = name !== 'write_file' && name !== 'edit_file'
+    const f = await fileGateInfo(chat, args, safetyCtxFor(chat, session, name), { read })
+    // a saída longa de uma chamada dele fica nos dados do app, mas é dele
+    const own =
+      (name === 'read_file' || name === 'search_files') &&
+      (await isReadableToolOutput(chat.id, resolvePath(chat.config.cwd, args.path)))
+    if (!own) {
+      outside = !f.inside
+      if (outside && chat.config.confineToRoot !== false) {
+        outsideFile = f.real ?? args.path
+        route = { kind: 'user' }
+      }
+      if (name === 'read_file' && f.protectedPath) {
+        protectedFile = f.protectedPath
+        route = { kind: 'user' }
+      }
+    }
+  }
   // subagent_changes `apply` (1.25.0): grava na árvore ORIGINAL → passa pela aprovação de uma edição
   // de arquivos (item "Editar arquivo"): caminho protegido SEMPRE pergunta; "Aceitar edições dentro
   // da raiz" libera; o card/juiz recebem a lista de arquivos que seriam mexidos
@@ -2813,12 +2903,32 @@ async function executeTool(
   // só os itens que sobraram (os liberados vão como contexto). Juiz pede/falha → card das listas
   // com o motivo (itens com listas) ou pergunta simples.
   let smartCheck: ApprovalCheck | undefined
+  // ambiente MCP: o que o assistente gravou e ninguém viu vai junto do comando, para o juiz ou para
+  // você; o que não dá para ver direito pergunta, mesmo na whitelist
+  let unseen: UnseenFile[] = []
+  if (environment && name === 'shell' && isListItem(item) && route.kind !== 'run') {
+    const command = String(args.command ?? '')
+    const cmds = analyzeShell(command).commands
+    const ev = evaluateLists(item, args, settings.lists, safety)
+    const check = await fillScriptPreviews(ev.check, runDirFor(chat, session), true)
+    mustAsk =
+      hiddenScript(command, check, cmds, safety, (sha) => wasSeen(chat.id, sha)) ?? undefined
+    if (!onlyReads(cmds, safety)) {
+      const u = await unseenFiles(chat.id, chat.config.cwd, messagesRepo.path(session.id))
+      unseen = u.files
+      if (u.tooBig) mustAsk ??= 'o assistente gravou mais do que o Smart-Approve consegue ver'
+      else if (unseen.length && ev.allAllowed && route.kind === 'lists')
+        mustAsk ??= 'pode executar arquivos que o assistente gravou e você ainda não viu'
+    }
+    // a pergunta simples (Smart-Approve sem modelo) não mostra os scripts: usa o card das listas
+    if (mustAsk || route.kind === 'user') route = { kind: 'lists' }
+  }
   if (route.kind === 'judge') {
     const sa = normalizeSmartApprove(chat.config.smartApprove)
     let judgeIdx: number[] | undefined
     if (isListItem(item)) {
       const plan = smartListPlan(item, args, settings.lists, {
-        judgeWhitelisted: sa.judgeWhitelisted,
+        judgeWhitelisted: sa.judgeWhitelisted || unseen.length > 0,
         safety
       })
       const allowed = plan.ev.check.items
@@ -2840,7 +2950,7 @@ async function executeTool(
       else if (plan.kind === 'protected') route = { kind: 'lists' }
       else {
         // o juiz vê o começo dos scripts que o comando executa
-        smartCheck = await fillScriptPreviews(plan.ev.check, runDirFor(chat, session))
+        smartCheck = await fillScriptPreviews(plan.ev.check, runDirFor(chat, session), environment)
         judgeIdx = plan.judgeIdx
       }
     }
@@ -2879,7 +2989,16 @@ async function executeTool(
               item,
               check: smartCheck,
               judgeIdx,
-              lists: settings.lists
+              lists: settings.lists,
+              ...(environment
+                ? {
+                    external: {
+                      purpose: chat.config.mcpEnvironment?.purpose ?? '',
+                      anywhere: chat.config.confineToRoot === false,
+                      files: unseen
+                    }
+                  }
+                : {})
             }),
             environment: {
               user: effectiveEnvironment(fresh.config.smartApprove, settings.smart),
@@ -2897,14 +3016,22 @@ async function executeTool(
       }
       dbg('smart-approve', name, smart.decision, smart.fallback ?? '', smart.durationMs, 'ms')
       if (signal.aborted) return done({ content: CANCELLED_TEXT, status: 'cancelled' })
+      // ambiente MCP: negar vira perguntar ("Executar mesmo assim" liberaria uma chamada futura, com
+      // arquivos que o assistente pode ter trocado)
+      if (environment && smart.decision === 'reject')
+        smart = { ...smart, decision: 'ask', wouldReject: true }
       // 'reject' só chega aqui com "O juiz pode negar" (sem ela, runJudge já mapeou para 'ask')
       if (smart.decision === 'reject') {
         return done({ content: smartRejectText(smart.model, smart.reason), status: 'denied' })
       }
       if (smart.decision === 'approve') {
         route = { kind: 'run' }
+        seen = smartCheck
         if (approval && smart.judged?.length) approval.judgeAllowed = smart.judged
       } else if (smartCheck && smartCheck.items.some((i) => i.verdict !== 'allow')) {
+        route = { kind: 'lists' }
+      } else if (environment && smartCheck) {
+        mustAsk = 'o Smart-Approve pediu a sua decisão'
         route = { kind: 'lists' }
       } else {
         // sem item pendente nas listas (tudo na whitelist + "consultar também"): pergunta simples
@@ -2926,9 +3053,12 @@ async function executeTool(
       mode === 'smart' ? smart : undefined,
       runDirFor(chat, session),
       mode ?? undefined,
-      safety
+      safety,
+      mustAsk,
+      unseen.map((f) => f.path)
     )
     approval = r.record
+    seen = r.seen
     if (r.outcome) return done(r.outcome)
   } else if (route.kind === 'user') {
     setStatus(session.id, 'awaiting_approval')
@@ -2943,7 +3073,8 @@ async function executeTool(
         ...('smartMissing' in route && route.smartMissing && !protectedFile
           ? { smartMissing: true }
           : {}),
-        ...(protectedFile ? { protectedPath: protectedFile } : {})
+        ...(protectedFile ? { protectedPath: protectedFile } : {}),
+        ...(outsideFile ? { outsidePath: outsideFile } : {})
       },
       signal
     )
@@ -2967,6 +3098,15 @@ async function executeTool(
     approval = { item, mode: 'always' }
   }
   if (signal.aborted) return done({ content: CANCELLED_TEXT, status: 'cancelled' })
+  if (environment && seen) {
+    if (!(await sameScripts(seen, runDirFor(chat, session))) || !(await sameFiles(unseen)))
+      return done({
+        content:
+          'Não executado: um arquivo (ou o diretório do shell) mudou depois da aprovação. Peça de novo para aprovar a versão atual.',
+        status: 'denied'
+      })
+    markSeen(chat.id, unseen, seen)
+  }
 
   emit({ type: 'tool-running', sessionId: session.id, toolCallId, running: true })
   let latest = ''
@@ -3037,6 +3177,7 @@ async function executeTool(
       await localToolContext(chat, session, name, toolCallId, signal, {
         // turno de chamada de voz: list_dir/read_file toleram erro de caixa do STT no caminho
         ...(call ? { voicePaths: true } : {}),
+        outside,
         onOutput: (partial) => {
           latest = partial
           out.call()
@@ -3075,9 +3216,16 @@ async function localToolContext(
   name: ToolName,
   toolCallId: string,
   signal: AbortSignal,
-  opts: { voicePaths?: boolean; shell?: ShellState; onOutput?: (partial: string) => void } = {}
+  opts: {
+    voicePaths?: boolean
+    shell?: ShellState
+    onOutput?: (partial: string) => void
+    /** Ambiente MCP: caminho fora da pasta, liberado (por você agora ou nas definições). */
+    outside?: boolean
+  } = {}
 ): Promise<ToolContext> {
   const root = chat.config.cwd
+  const environment = isEnvironment(chat)
   const provider = name === 'list_models' ? providerFor(chat, session) : null
   const sessionProvider =
     name === 'read_file' || name === 'skill_read' ? providerFor(chat, session) : null
@@ -3093,13 +3241,14 @@ async function localToolContext(
   const allProviders = name === 'list_models' ? modelSources(chat, session) : []
   return {
     cwd: root,
-    confine: chat.config.confineToRoot !== false,
+    confine: chat.config.confineToRoot !== false && !opts.outside,
+    ...(environment ? { hideSecrets: true } : {}),
     ...(opts.voicePaths ? { voicePaths: true } : {}),
     maxOutput: toolOutputLimit(chat, session),
     // saída grande → userData/tool-outputs/<chat>/<toolCallId>.txt (setting global do dispositivo)
     spillChars: settingsRepo.get<number>(TOOL_SPILL_SETTING) ?? undefined,
     // os avisos dos resultados falam da tool de leitura que o modelo tem
-    reader: readerFor(chat, session),
+    reader: environment ? 'read_file' : readerFor(chat, session),
     toolCallId,
     sandbox,
     ...(roBinds?.length ? { roBinds } : {}),
@@ -3130,13 +3279,16 @@ async function localToolContext(
     history: name === 'read_history' ? () => messagesRepo.path(session.id) : undefined,
     historyStore: name === 'read_history' ? historyStore(getDb()) : undefined,
     // read_file: imagens/PDF só se o modelo da sessão os lê (mesma regra dos anexos)
-    media: sessionProvider
-      ? {
-          providerKind: providerKind(sessionProvider),
-          model: async () =>
-            (await listModels(sessionProvider)).find((m) => m.id === session.model) ?? null
-        }
-      : undefined,
+    media: environment
+      ? // quem vê é o assistente externo (PDF não passa pelo MCP)
+        { providerKind: 'anthropic', model: async () => ({ inputModalities: ['text', 'image'] }) }
+      : sessionProvider
+        ? {
+            providerKind: providerKind(sessionProvider),
+            model: async () =>
+              (await listModels(sessionProvider)).find((m) => m.id === session.model) ?? null
+          }
+        : undefined,
     signal,
     ...(opts.onOutput ? { onOutput: opts.onOutput } : {})
   }
@@ -3739,7 +3891,10 @@ function deliverShellDone(e: ShellJobEndEvent): void {
     ...(e.notes?.length ? { notes: e.notes } : {})
   })
   const meta: MessageMeta = { kind: 'shell-done', synthetic: true, shellJob: e.job }
-  if (e.job.endedBy !== 'app-closed') {
+  if (isEnvironment(chat)) {
+    // comando do assistente externo: ele acompanha por shell_logs — nunca acorda um modelo daqui
+    append(session.id, { role: 'user', content: text }, meta)
+  } else if (e.job.endedBy !== 'app-closed') {
     deliverToSession(session, text, meta)
   } else if (runs.has(session.id)) {
     enqueue(session.id, text, [], meta)
@@ -3754,6 +3909,121 @@ function deliverShellDone(e: ShellJobEndEvent): void {
 }
 
 setShellJobEndHandler(deliverShellDone)
+
+// ---------------- ambiente MCP (protocolo 1.30.0, §25; @shared/mcpEnvironment) ----------------
+// As tools que um assistente de fora (ex.: Claude Duet) pede num ambiente: cada chamada entra no
+// histórico dele e passa pelo MESMO `executeTool` (listas, Smart-Approve, cards). Nenhum modelo roda
+// ali, fora o juiz. Quem recebe as chamadas e espera por elas é sync/mcpAccess.ts.
+
+/** Chamadas em andamento por sessão. */
+const externalRuns = new Map<string, Set<AbortController>>()
+
+function assertAgent(session: Pick<Session, 'chatId'>): void {
+  if (isEnvironment(chatsRepo.get(session.chatId)))
+    throw new Error('Este é um ambiente MCP: não há um agente aqui para responder.')
+}
+
+function abortExternal(sessionId: string): void {
+  for (const c of externalRuns.get(sessionId) ?? []) c.abort()
+}
+
+/** Tools com um caminho em `path`. */
+const ENVIRONMENT_PATH_TOOLS = new Set<ToolName>([
+  'read_file',
+  'list_dir',
+  'search_files',
+  'find_files',
+  'write_file',
+  'edit_file'
+])
+
+/** Uma tool pedida pelo assistente. `record: false` = consulta repetida, fora do histórico. */
+export async function runExternalTool(
+  chatId: string,
+  callId: string,
+  name: ToolName,
+  args: Record<string, unknown>,
+  signal: AbortSignal,
+  record = true
+): Promise<CallToolResult> {
+  const chat = chatsRepo.get(chatId)
+  const session = isEnvironment(chat) ? sessionsRepo.get(chat!.mainSessionId) : null
+  if (!session || shuttingDown) return outcomeToMcp('Erro: ambiente não encontrado.', true)
+  const controller = new AbortController()
+  const onAbort = (): void => controller.abort()
+  if (signal.aborted) onAbort()
+  else signal.addEventListener('abort', onAbort, { once: true })
+  const active = externalRuns.get(session.id) ?? new Set<AbortController>()
+  externalRuns.set(session.id, active.add(controller))
+  if (record) setStatus(session.id, 'running')
+  const call: ToolCall = {
+    id: callId,
+    type: 'function',
+    function: { name, arguments: JSON.stringify(args) }
+  }
+  const st: RunState = {
+    sessionId: session.id,
+    chatId,
+    depth: session.depth,
+    controller,
+    stopRequested: false,
+    forced: [],
+    done: Promise.resolve({ kind: 'final', text: '' }),
+    compact: null,
+    compactOnly: false,
+    autoCompactTried: false
+  }
+  // apagado, ou o app fechando (shutdownRunner já fechou o histórico)
+  const alive = (): boolean => !shuttingDown && !!sessionsRepo.get(session.id)
+  try {
+    if (record) append(session.id, { role: 'assistant', content: null, tool_calls: [call] })
+    const out = await executeTool(st, session, call.id, name, args, controller.signal)
+    if (record && alive()) appendToolOutcome(session, call, out)
+    const content = out.parts?.length
+      ? expandAttachments([{ role: 'tool', tool_call_id: call.id, content: out.parts }])[0].content
+      : out.content
+    return outcomeToMcp(content as string | ContentPart[], out.status !== 'ok')
+  } finally {
+    signal.removeEventListener('abort', onAbort)
+    active.delete(controller)
+    if (!active.size) {
+      externalRuns.delete(session.id)
+      if (alive() && sessionsRepo.get(session.id)?.status !== 'idle') setStatus(session.id, 'idle')
+    }
+  }
+}
+
+/** Esta chamada espera a aprovação do usuário? */
+export const externalAwaitsApproval = (callId: string): boolean =>
+  listApprovals().some((a) => a.toolCallId === callId)
+
+/** O ambiente como o acesso por MCP o vê; null = não existe (ou é um chat comum). */
+export function externalEnvironment(chatId: string): ExternalEnvironment | null {
+  const chat = chatsRepo.get(chatId)
+  const env = chat?.config.mcpEnvironment
+  if (!chat || !env) return null
+  return {
+    id: chat.id,
+    title: chat.title || 'Ambiente MCP',
+    root: chat.config.cwd,
+    purpose: env.purpose,
+    paused: !!env.paused,
+    anywhere: chat.config.confineToRoot === false
+  }
+}
+
+export interface ExternalEnvironment {
+  id: string
+  title: string
+  root: string
+  purpose: string
+  paused: boolean
+  /** Pode trabalhar fora da pasta sem perguntar. */
+  anywhere: boolean
+}
+
+export const externalEnvironments = (): ExternalEnvironment[] =>
+  chatsRepo.environmentIds().flatMap((id) => externalEnvironment(id) ?? [])
 
 // ---------------- chats: get_chat_info / list_chats / send_to_chat ----------------
 
@@ -3816,6 +4086,7 @@ function listChatsForAgent(selfId: string): ChatListEntry[] {
   const sync = interChatSync()
   const out: ChatListEntry[] = []
   for (const c of chatsRepo.list()) {
+    if (isEnvironment(c)) continue
     const self = c.id === selfId
     const where = !sync || self ? ({ kind: 'here' } as const) : sync.placement(c.id)
     if (where.kind === 'hidden') continue
@@ -3858,7 +4129,7 @@ type ChatTarget = { chat: Chat } | { live: RemoteLiveChat }
  */
 function resolveChatRef(ref: string): ChatTarget | 'ambiguous' | null {
   const exact = chatsRepo.get(ref)
-  if (exact) return { chat: exact }
+  if (exact) return isEnvironment(exact) ? null : { chat: exact }
   const lives = interChatSync()?.liveChats() ?? []
   const exactLive = lives.find((l) => l.id === ref)
   if (exactLive) return { live: exactLive }
@@ -3867,7 +4138,7 @@ function resolveChatRef(ref: string): ChatTarget | 'ambiguous' | null {
   const m: ChatTarget[] = [
     ...chatsRepo
       .list()
-      .filter((c) => c.id.startsWith(r))
+      .filter((c) => c.id.startsWith(r) && !isEnvironment(c))
       .map((chat) => ({ chat })),
     ...lives.filter((l) => l.id.startsWith(r)).map((live) => ({ live }))
   ]
@@ -3888,6 +4159,7 @@ function deliverToSession(
   attachments: AttachmentInfo[] = [],
   skillParts: ContentPart[] = []
 ): { queuedId?: string; run?: RunState } {
+  assertAgent(session)
   const cur = runs.get(session.id)
   if (cur) {
     const q = enqueue(session.id, text, attachments, meta, skillParts)
@@ -4318,6 +4590,7 @@ async function stopSubtree(session: Session): Promise<void> {
   const set = new Set(ids)
   for (const r of reports.all())
     if (set.has(r.sessionId) && r.sessionId !== session.id && !r.outcome) r.silent = true
+  for (const id of ids) abortExternal(id)
   const sts = ids.map((id) => runs.get(id)).filter((x): x is RunState => !!x)
   for (const st of sts) {
     st.stopRequested = true
@@ -4839,6 +5112,7 @@ export function compact(sessionId: string, opts: CompactOptions = {}): { schedul
   if (!session) throw new Error('Sessão não encontrada.')
   if (session.depth !== 0)
     throw new Error('Subsessões são somente leitura (compactam automaticamente).')
+  assertAgent(session)
   const req: CompactRequest = { reason: 'manual', retry: !!opts.retry }
   const st = runs.get(sessionId)
   if (st) {
@@ -4950,6 +5224,7 @@ export async function stop(sessionId: string, opts: { quiet?: boolean } = {}): P
   const session = sessionsRepo.get(sessionId)
   // subagente: para ele e todos os descendentes (inclusive os em segundo plano)
   if (session && session.depth > 0) return stopSubtree(session)
+  abortExternal(sessionId)
   const st = runs.get(sessionId)
   if (!st) return
   st.stopRequested = true
@@ -5194,6 +5469,7 @@ export async function regenerate(sessionId: string, messageId?: string): Promise
   const session = sessionsRepo.get(sessionId)
   if (!session) throw new Error('Sessão não encontrada.')
   if (session.depth !== 0) throw new Error('Subsessões são somente leitura.')
+  assertAgent(session)
   await stopForBranch(sessionId)
   const path = messagesRepo.path(sessionId)
   if (messageId && !path.some((m) => m.id === messageId))
@@ -5477,7 +5753,7 @@ export async function mainContextWindow(chatId: string): Promise<number | null> 
 }
 
 export function runningSessions(): string[] {
-  return [...runs.keys()]
+  return [...new Set([...runs.keys(), ...externalRuns.keys()])]
 }
 
 export function isRunning(sessionId: string): boolean {
@@ -5488,6 +5764,7 @@ export function isRunning(sessionId: string): boolean {
 export async function stopChat(chatId: string): Promise<void> {
   capture.cancelChat(chatId)
   reports.drop(sessionsRepo.list(chatId).map((s) => s.id)) // chat sendo apagado: sem callbacks
+  for (const s of sessionsRepo.list(chatId)) abortExternal(s.id)
   const sts = [...runs.values()].filter((s) => s.chatId === chatId)
   for (const st of sts) {
     st.stopRequested = true
@@ -5552,7 +5829,7 @@ export function initRunner(): void {
 export function shutdownRunner(): void {
   // processos persistentes do motor Antigravity (um `agy acp` por sessão)
   closeAgyHosts()
-  const ids = [...runs.keys()]
+  const ids = [...runs.keys(), ...externalRuns.keys()]
   // questionários pendentes: resultado "não respondido: o app foi fechado" (com o card respondível
   // como "Não respondido": perguntas resolvidas no meta)
   for (const q of listQuestions()) {
@@ -5604,6 +5881,7 @@ export function shutdownRunner(): void {
     }
   }
   shuttingDown = true
+  for (const id of externalRuns.keys()) abortExternal(id)
   for (const st of runs.values()) {
     st.stopRequested = true
     st.forced = []

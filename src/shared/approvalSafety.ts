@@ -30,6 +30,12 @@ export interface SafetyCtx {
    * (worktree, 1.25.0 — `<userData>/worktrees/<id>`), que é a raiz da sessão dele.
    */
   appDataExempt?: string[]
+  /**
+   * Quem pede é um assistente externo (ambiente MCP, 1.30.0): nenhum comando roda só por parecer de
+   * leitura — um link, ou um repositório git plantado na pasta, lê fora dela ou executa código — e ler
+   * um arquivo de segredos (`secretRule`) sempre pergunta.
+   */
+  external?: boolean
 }
 
 // ---------------- caminhos ----------------
@@ -152,6 +158,15 @@ export const PROTECTED_PATHS: ProtectedRule[] = [
     test: (p) => /(^|\/)\.git\/hooks(\/|$)/.test(p)
   },
   {
+    // só nos ambientes MCP: um `.git` (arquivo), um `.git/commondir` ou um HEAD (repositório "bare")
+    // plantado traz uma config que o próximo `git status` seu executa (core.fsmonitor…)
+    id: 'git-dir',
+    pattern: '**/.git, **/.git/**, **/HEAD (ambientes MCP)',
+    label: 'interior de um repositório git (pode mandar executar código)',
+    test: (p, ctx) =>
+      !!ctx.external && (segs(p).some((s) => /^\.git$/i.test(s)) || /^head$/i.test(base(p)))
+  },
+  {
     id: 'shell-startup',
     pattern:
       '~/.bashrc, ~/.bash_profile, ~/.profile, ~/.zshrc, ~/.zshenv, ~/.zprofile… (qualquer pasta), ~/.config/fish/**, /etc/profile, /etc/profile.d/**, /etc/bash.bashrc, /etc/zshrc, /etc/zsh/**',
@@ -201,6 +216,43 @@ export const PROTECTED_PATHS: ProtectedRule[] = [
 export function protectedRule(p: string, ctx: SafetyCtx = {}): ProtectedRule | null {
   if (!p) return null
   return PROTECTED_PATHS.find((r) => r.test(p, ctx)) ?? null
+}
+
+/** Outros nomes que costumam guardar segredos: só pesam quando quem lê é um assistente externo. */
+const SECRET_DIRS = new Set(['.aws', '.kube', '.docker', '.gnupg', '.ssh', '.envs', 'secrets'])
+const SECRET_NAMES = new RegExp(
+  `^(?:${[
+    '\\.env.*',
+    '.*\\.env',
+    '\\.(?:npmrc|netrc|pgpass|pypirc|htpasswd|git-credentials|dockercfg|vault-token)',
+    '(?:.*[._-])?credentials?(?:\\..+)?',
+    '(?:.*[._-])?secrets?(?:\\.[a-z0-9~]+)*',
+    '(?:.*[._-])?(?:tokens?|passwords?|passwd)(?:\\.(?:txt|json|ya?ml|ini|cfg|conf|toml|csv|properties))?',
+    'auth\\.json',
+    'wp-config\\.php',
+    '\\.(?:my\\.cnf|s3cfg|boto|yarnrc\\.yml|.*_history)',
+    'service[-_]?account.*\\.json',
+    'client_secret.*\\.json',
+    '.*(?:adminsdk|[-_.]key).*\\.json',
+    'kubeconfig',
+    '.*\\.(?:pem|key|p12|pfx|jks|keystore|kdbx|ppk|tfvars|tfstate)(?:[.~].*)?',
+    'id_(?:rsa|dsa|ecdsa|ed25519).*'
+  ].join('|')})$`,
+  'i'
+)
+
+/** Por que um assistente externo não lê `p` sem você aprovar; null = pode ler. */
+export function secretRule(p: string, ctx: SafetyCtx = {}): { label: string } | null {
+  const rule = protectedRule(p, ctx)
+  // `HEAD` fora de um `.git` só importa ao gravar (e é uma palavra comum nos comandos do git)
+  if (rule && !(rule.id === 'git-dir' && !segs(p).includes('.git'))) return rule
+  if (!p) return null
+  return SECRET_NAMES.test(base(p)) ||
+    segs(p)
+      .slice(0, -1)
+      .some((d) => SECRET_DIRS.has(d))
+    ? { label: 'parece guardar segredos' }
+    : null
 }
 
 /** Pastas cujo `rm -r` é sempre crítico (além de `~`, da raiz do chat e dos ancestrais dela). */
@@ -775,12 +827,39 @@ export const READ_ONLY_COMMANDS: Record<string, ReadOnlyRule | true> = {
   shellcheck: true
 }
 
+/** `cmd < arquivo`: nenhum é caminho protegido? (a mesma regra dos argumentos) */
+export const readableWithoutAsking = (files: readonly string[], ctx: SafetyCtx = {}): boolean =>
+  files.every((f) => !protectedRule(normalizePath(f, ctx), ctx))
+
+/** Caminhos citados nos argumentos (inclusive o valor de `--opção=caminho`). */
+function pathArgs(args: readonly string[]): string[] {
+  return args
+    .filter((a) => !a.startsWith('-') || a.includes('/') || a.includes('='))
+    .map((a) => (a.startsWith('-') && a.includes('=') ? a.slice(a.indexOf('=') + 1) : a))
+}
+
+/** Assistente externo: arquivos de segredos citados no sub-comando (sempre pergunta). */
+export function secretHits(
+  c: Pick<ShellCommand, 'tokens' | 'reads'>,
+  ctx: SafetyCtx
+): ProtectedHit[] {
+  if (!ctx.external) return []
+  const hits: ProtectedHit[] = []
+  for (const target of [...pathArgs(c.tokens.slice(1)), ...(c.reads ?? [])]) {
+    const path = normalizePath(target, ctx)
+    const rule = secretRule(path, ctx)
+    // uma palavra solta (`grep secret src`) não é um arquivo
+    if (rule && (/[./]/.test(target) || 'id' in rule)) hits.push({ target, path, why: rule.label })
+  }
+  return hits
+}
+
 /**
  * O sub-comando (tokens) só lê? Não considera o contexto (unsafe, wrappers, ssh) — ver
  * `readOnlyItem` / evaluateCommand. Ler um caminho protegido (cat ~/.ssh/id_rsa, .env) não conta.
  */
 export function isReadOnlyTokens(tokens: string[], ctx: SafetyCtx = {}): boolean {
-  if (!tokens.length) return false
+  if (!tokens.length || ctx.external) return false
   const prog = tokens[0]
   if (!Object.prototype.hasOwnProperty.call(READ_ONLY_COMMANDS, prog)) return false
   const rule = READ_ONLY_COMMANDS[prog]

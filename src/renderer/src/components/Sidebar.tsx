@@ -12,10 +12,12 @@ import {
 import { SyncIndicator } from './sync/ChatHost'
 import { LiveChatsSection } from './sync/LiveChats'
 import { useMemo, useRef, useState } from 'react'
+import { isEnvironment } from '@shared/mcpEnvironment'
 import type { Chat } from '@shared/types'
 import { cn, isMac, relativeTime } from '../lib/format'
 import { isBusy, useStore } from '../store'
 import { ChatContextMenu } from './ChatContextMenu'
+import { EnvironmentList } from './environment/EnvironmentList'
 import { SIDEBAR_WIDTH } from '../lib/panelLayout'
 import { Logo } from './Logo'
 import { Chip } from './ui/Chip'
@@ -26,7 +28,9 @@ import { UpdateNotice } from './UpdateNotice'
 export function Sidebar(): React.JSX.Element {
   const allChats = useStore((s) => s.chats)
   // chats ao vivo de outros dispositivos ficam na seção deles, por host (só memória, §23)
-  const chats = useMemo(() => allChats.filter((c) => !c.liveViewer), [allChats])
+  const mine = useMemo(() => allChats.filter((c) => !c.liveViewer), [allChats])
+  const chats = useMemo(() => mine.filter((c) => !isEnvironment(c)), [mine])
+  const environments = useMemo(() => mine.filter(isEnvironment), [mine])
   const view = useStore((s) => s.view)
   const goNew = useStore((s) => s.goNew)
   const setSettingsOpen = useStore((s) => s.setSettingsOpen)
@@ -54,6 +58,17 @@ export function Sidebar(): React.JSX.Element {
     for (const f of Object.values(subFailures)) if (!f.seen) get(f.chatId).failures.push(f.title)
     return out
   }, [approvals, subFailures])
+
+  const item = (c: Chat): React.JSX.Element => (
+    <ChatItem
+      key={c.id}
+      chat={c}
+      active={view.kind === 'chat' && view.chatId === c.id}
+      status={status[c.id]}
+      approvals={marks[c.id]?.approvals ?? 0}
+      failures={marks[c.id]?.failures}
+    />
+  )
 
   return (
     <aside style={{ width: SIDEBAR_WIDTH }} className="flex shrink-0 flex-col">
@@ -87,6 +102,8 @@ export function Sidebar(): React.JSX.Element {
           </Tip>
         </div>
 
+        <EnvironmentList environments={environments}>{environments.map(item)}</EnvironmentList>
+
         <div className="px-5 pt-2 pb-1.5 text-[13px] text-subtle">Chats</div>
         <nav className="scroll-fade-top min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
           {chats.length === 0 && (
@@ -94,16 +111,7 @@ export function Sidebar(): React.JSX.Element {
               Nenhum chat ainda. Suas conversas aparecem aqui.
             </p>
           )}
-          {chats.map((c) => (
-            <ChatItem
-              key={c.id}
-              chat={c}
-              active={view.kind === 'chat' && view.chatId === c.id}
-              status={status[c.id]}
-              approvals={marks[c.id]?.approvals ?? 0}
-              failures={marks[c.id]?.failures}
-            />
-          ))}
+          {chats.map(item)}
           <LiveChatsSection />
         </nav>
 

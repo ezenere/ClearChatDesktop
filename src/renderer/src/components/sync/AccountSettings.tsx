@@ -3,6 +3,7 @@
 // subpáginas com resumo: Dispositivos, Notificações no celular e Segurança (senha de criptografia,
 // chave de recuperação). Ver docs/SYNC_PROTOCOL.md.
 import {
+  Bot,
   Check,
   CircleAlert,
   CircleCheck,
@@ -32,7 +33,8 @@ import { Chip } from '../ui/Chip'
 import { HelpTip, Tip } from '../ui/Tooltip'
 import { SecretInput } from '../ProviderForm'
 import { AccountFlow } from './AccountFlow'
-import { connectionLabel } from '../../lib/sync'
+import { McpAccessSettings } from './McpAccess'
+import { connectionLabel, mcpSummary } from '../../lib/sync'
 import { settingsTabShape } from '../../lib/settingsNav'
 import { buildPages } from '../ui/pageNodes'
 import { PageLinkRow, PageLinks, PageSection } from '../ui/pages'
@@ -645,6 +647,13 @@ export function AccountPages(): React.JSX.Element {
           : { text: 'desligadas', changed: true },
       help: 'O aviso vai cifrado de ponta a ponta para o app do celular (o servidor não lê o conteúdo). Vale para os chats que este computador executa.',
       render: () => <PushNotify status={ready} />
+    },
+    mcp: ready && {
+      icon: Bot,
+      description: 'Deixar um assistente de fora, como o Claude Duet, trabalhar neste computador',
+      summary: mcpSummary(ready),
+      help: 'O assistente usa o terminal e os arquivos dos chats que você escolher, ou manda mensagens a eles. As ações passam pelas mesmas aprovações do app, e ele nunca aprova nada.',
+      render: () => <McpAccessSettings status={ready} />
     },
     security: ready && {
       icon: KeyRound,

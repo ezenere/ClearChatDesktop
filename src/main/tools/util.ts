@@ -1,3 +1,4 @@
+import { Worker } from 'worker_threads'
 import { promises as fs } from 'fs'
 import { homedir } from 'os'
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'path'
@@ -61,6 +62,8 @@ export interface ToolContext {
    * scripts delas precisam ser alcançáveis mesmo sob o /tmp privado).
    */
   roBinds?: string[]
+  /** Ambiente MCP (assistente externo): search_files não olha arquivos de segredos (.env, chaves…). */
+  hideSecrets?: boolean
   /** list_skills / skill_load / skill_read: skills ATIVAS do chat (o runner resolve). */
   skills?: SkillInfo[]
   /** Chat / sessão chamadores (shell em segundo plano: registro por chat; aviso de término na sessão). */
@@ -151,6 +154,55 @@ export interface ToolResult {
 
 export class ToolError extends Error {}
 
+const MATCH_MS = 2000
+let matcher: Worker | null = null
+let matching: Promise<unknown> = Promise.resolve()
+
+function matchOnce(re: RegExp, lines: readonly string[]): Promise<boolean[]> {
+  const w = (matcher ??= new Worker(
+    "const { parentPort: p } = require('worker_threads'); p.on('message', ({ re, lines }) => p.postMessage(lines.map((l) => re.test(l))))",
+    { eval: true, execArgv: [] }
+  ))
+  w.unref()
+  return new Promise((res, rej) => {
+    const end = (drop: boolean): void => {
+      clearTimeout(timer)
+      // (não removeAllListeners: soltaria a porta e as próximas respostas se perderiam)
+      w.off('message', onHits)
+      w.off('error', onError)
+      if (!drop) return
+      matcher = null
+      void w.terminate()
+    }
+    const onHits = (hits: boolean[]): void => {
+      end(false)
+      res(hits)
+    }
+    const onError = (e: Error): void => {
+      end(true)
+      rej(e)
+    }
+    const timer = setTimeout(
+      () =>
+        onError(new ToolError('Erro: a expressão regular demora demais; use uma mais simples.')),
+      MATCH_MS
+    )
+    w.on('message', onHits)
+    w.on('error', onError)
+    w.postMessage({ re, lines })
+  })
+}
+
+/**
+ * Que linhas casam. Uma regex pode levar tempo exponencial (`^(a+)+$`): roda fora do processo principal
+ * (uma por vez), com limite de tempo → ToolError.
+ */
+export function matchLines(re: RegExp, lines: readonly string[]): Promise<boolean[]> {
+  const run = matching.then(() => matchOnce(re, lines))
+  matching = run.catch(() => undefined)
+  return run
+}
+
 export const ok = (content: string, meta?: ToolResult['meta']): ToolResult =>
   meta ? { content, status: 'ok', meta } : { content, status: 'ok' }
 export const fail = (content: string, meta?: ToolResult['meta']): ToolResult =>
@@ -205,6 +257,7 @@ export function isInside(root: string, p: string): boolean {
  */
 export async function realpathDeep(p: string): Promise<string> {
   let cur = resolve(p)
+  let hops = 0
   const rest: string[] = []
   for (;;) {
     try {
@@ -214,6 +267,14 @@ export async function realpathDeep(p: string): Promise<string> {
       const code = (e as NodeJS.ErrnoException).code
       if (code === 'ELOOP') throw new ToolError(`Erro: laço de links simbólicos em ${cur}.`)
       if (code !== 'ENOENT' && code !== 'ENOTDIR') throw e
+      // link cujo alvo não existe: gravar nele cria o ALVO (que pode ficar fora da raiz)
+      const link = await fs.readlink(cur).catch(() => null)
+      if (link !== null) {
+        if (++hops > 40)
+          throw new ToolError(`Erro: laço de links simbólicos em ${cur}.`, { cause: e })
+        cur = resolve(await realpathDeep(dirname(cur)), link)
+        continue
+      }
       const parent = dirname(cur)
       if (parent === cur) return resolve(p)
       rest.push(basename(cur))
@@ -325,7 +386,7 @@ export async function resolveToolPath(
  * explicando (em vez de "caminho não encontrado").
  */
 export async function resolveReadPath(
-  ctx: Pick<ToolContext, 'cwd' | 'confine' | 'chatId'>,
+  ctx: Pick<ToolContext, 'cwd' | 'confine' | 'chatId' | 'hideSecrets'>,
   p: unknown
 ): Promise<string> {
   const abs = resolvePath(ctx.cwd, p)
@@ -345,7 +406,8 @@ export async function resolveReadPath(
     await assertInsideRoot(ctx.cwd, abs, original)
   } catch (e) {
     if (e instanceof ToolError && (await isReadableToolOutput(ctx.chatId, abs))) return abs
-    if (e instanceof ToolError && isAttachmentCopy(abs)) return abs
+    // (as cópias são de todos os chats: um ambiente MCP não as alcança)
+    if (e instanceof ToolError && !ctx.hideSecrets && isAttachmentCopy(abs)) return abs
     throw e
   }
   return abs

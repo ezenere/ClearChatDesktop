@@ -20,7 +20,9 @@ import { analyzeShell, shellQuote, type ShellCommand } from './shellParse'
 import { detectScript, SCRIPT_PREVIEW, scriptHead } from './scriptPreview'
 import {
   isReadOnlyTokens,
+  readableWithoutAsking,
   protectedHits,
+  secretHits,
   protectedText,
   type ProtectedHit,
   type SafetyCtx
@@ -731,7 +733,7 @@ function readOnlyFlags(cmds: ShellCommand[], list: ApprovalList, ctx: SafetyCtx)
       if (w.role === 'ssh' && !list.allow.some((p) => matchCommandPattern(p, w.match ?? w.tokens)))
         return false
     }
-    return isReadOnlyTokens(c.tokens, ctx)
+    return isReadOnlyTokens(c.tokens, ctx) && readableWithoutAsking(c.reads ?? [], ctx)
   })
 }
 
@@ -790,7 +792,7 @@ export function evaluateCommand(
     ? a.commands
     : [{ tokens: [], text: command.trim() || '(vazio)', unsafe: 'comando vazio' } as ShellCommand]
   const ro = readOnlyFlags(cmds, list, ctx)
-  const hits = cmds.map((c) => protectedHits(c, ctx))
+  const hits = cmds.map((c) => [...protectedHits(c, ctx), ...secretHits(c, ctx)])
   const build = (): ApprovalCheckItem[] => {
     const remote = remoteFlags(cmds)
     return cmds.map((x, i) => subItem(x, list, remote[i], ro[i], hits[i]))

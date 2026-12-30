@@ -968,6 +968,8 @@ export function applyRemote(
       const localCwd = cur ? parse<Plain>(cur.config_json, {}).cwd : undefined
       const cfg: Plain = withoutLegacyVoice({ ...((p.config ?? {}) as Plain) })
       delete cfg.cwd
+      // ambiente MCP (§25.4) nunca vem de fora: um registro não abre um chat a um assistente externo
+      delete cfg.mcpEnvironment
       cfg.cwd =
         typeof localCwd === 'string' && localCwd ? localCwd : (ctx.defaultCwd?.() ?? homedir())
       conn

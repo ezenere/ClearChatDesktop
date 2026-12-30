@@ -261,6 +261,11 @@ const ACCOUNT: Pages = [
     keywords: ['notificações', 'push', 'avisar no celular', 'ausente']
   },
   {
+    id: 'mcp',
+    title: 'Assistente externo (MCP)',
+    keywords: ['mcp', 'claude', 'duet', 'conector', 'assistente externo', 'chave de acesso']
+  },
+  {
     id: 'security',
     title: 'Segurança',
     keywords: [

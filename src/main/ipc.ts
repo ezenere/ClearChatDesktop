@@ -1,5 +1,6 @@
 // Registro dos handlers IPC (ipcMain.handle) — um para cada canal em `IPC` (src/shared/ipc.ts).
 // Handlers recebem os argumentos posicionais na mesma ordem da API do preload.
+import { forgetSeen } from './mcpReview'
 import { scheduler } from './schedule/service'
 import { isChatProvider, isEngineKind, providerKind } from '@shared/providerKinds'
 import { isProviderIdCandidate, newProviderError } from '@shared/providerRules'
@@ -53,6 +54,7 @@ import type {
 } from '@shared/types'
 import {
   applyLocalChatUpdate,
+  assertEnvironmentRoot,
   chatOfMessage,
   chatOfSession,
   gateById,
@@ -936,10 +938,16 @@ export function registerIpc(): void {
     [IPC.chats.get]: (id: string) => chatsRepo.get(id) ?? syncEngine()?.liveViewer.chat(id) ?? null,
     [IPC.chats.create]: (input: ChatCreateInput) => {
       const e = syncEngine()
+      // ambiente MCP (@shared/mcpEnvironment): só neste computador, sempre "só ao vivo"
+      const environment = !!input?.config?.mcpEnvironment
+      if (environment) {
+        if (!e) throw new Error('Entre na sua conta para criar um ambiente MCP.')
+        assertEnvironmentRoot(input.config ?? {})
+      }
       const requested =
         input?.storage === 'live' || input?.storage === 'online' ? input.storage : null
       // §23.1: o modo é gravado em todo chat novo (sem login também); a escolha vira o padrão
-      const storage = e ? e.live.resolveNew(requested) : 'online'
+      const storage = environment ? 'live' : e ? e.live.resolveNew(requested) : 'online'
       if (e && requested && e.live.supported()) e.live.rememberChoice(requested)
       const { chat, session } = chatsRepo.create({ title: input?.title, config: input?.config })
       if (e && storage !== 'online') {
@@ -949,6 +957,7 @@ export function registerIpc(): void {
       emit({ type: 'session-created', session })
       emit({ type: 'chat-updated', chat })
       if (e) emit({ type: 'sync-chat-state', info: e.chatInfo(chat.id) })
+      if (environment) e?.mcp.refresh()
       return chat
     },
     [IPC.chats.update]: async (id: string, patch: ChatUpdateInput): Promise<Chat> => {
@@ -988,6 +997,7 @@ export function registerIpc(): void {
       scheduler().dropChat(id)
       chatsRepo.delete(id)
       removeChatToolOutputs(id)
+      forgetSeen(id)
       // subagentes isolados em worktree (1.25.0): as cópias e os patches do chat saem junto
       await removeChatWorktrees(id)
     },

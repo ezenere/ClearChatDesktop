@@ -25,6 +25,7 @@ import {
   ITEM_TOOL_LABEL,
   type ApprovalItemDecision
 } from '@shared/approvalPolicy'
+import { isEnvironment } from '@shared/mcpEnvironment'
 import type {
   ApprovalCheckItem,
   ApprovalListItem,
@@ -83,7 +84,8 @@ export function ApprovalPrompt({
 }): React.JSX.Element {
   const approve = useStore((s) => s.approve)
   const focusConfig = useStore((s) => s.focusConfig)
-  const who = fromSubagent ? 'o subagente' : 'o agente'
+  const environment = useStore((s) => isEnvironment(s.chats.find((c) => c.id === request.chatId)))
+  const who = environment ? 'o assistente externo' : fromSubagent ? 'o subagente' : 'o agente'
   // conector (MCP): conector · tool, o que o servidor declara e os argumentos formatados
   if (isMcpToolName(request.toolName))
     return <McpApprovalPrompt request={request} fromSubagent={fromSubagent} />
@@ -94,6 +96,7 @@ export function ApprovalPrompt({
         request={request}
         item={request.check.item}
         items={request.check.items}
+        files={request.check.files}
         who={who}
       />
     )
@@ -144,6 +147,18 @@ export function ApprovalPrompt({
           </span>
         </p>
       )}
+      {request.outsidePath && (
+        <p
+          data-testid="approval-outside"
+          className="mt-2 flex items-start gap-1.5 text-[12px] leading-snug text-warning"
+        >
+          <AlertTriangle className="mt-px size-3.5 shrink-0" />
+          <span className="min-w-0 break-all">
+            <strong className="font-medium">fora da pasta do ambiente</strong>:{' '}
+            {request.outsidePath}
+          </span>
+        </p>
+      )}
       {request.smartMissing && (
         <div className="mt-2">
           <SmartMissingNote onConfigure={() => focusConfig('smart-approve')} />
@@ -170,14 +185,17 @@ function ListsPrompt({
   request,
   item,
   items,
+  files = [],
   who
 }: {
   request: ApprovalRequest
   item: ApprovalListItem
   items: ApprovalCheckItem[]
+  files?: string[]
   who: string
 }): React.JSX.Element {
   const approve = useStore((s) => s.approve)
+  const openFile = useStore((s) => s.openFile)
   const [choices, setChoices] = useState<Record<number, Choice>>({})
   const [editing, setEditing] = useState<{ index: number; list: 'allow' | 'deny' } | null>(null)
   const [busy, setBusy] = useState(false)
@@ -376,6 +394,30 @@ function ListsPrompt({
           )
         })}
       </div>
+      {files.length > 0 && (
+        <div data-testid="approval-files" className="mt-2 text-[12px] leading-snug text-subtle">
+          O assistente gravou e ninguém viu ainda (o comando pode executar):
+          <div className="mt-1 flex max-h-32 flex-wrap gap-x-3 gap-y-0.5 overflow-y-auto">
+            {files.map((path) => (
+              <button
+                key={path}
+                type="button"
+                className="font-mono break-all text-accent-strong hover:underline"
+                onClick={() =>
+                  openFile(
+                    request.chatId,
+                    { chatId: request.chatId, source: 'browse', path },
+                    path,
+                    path.split(/[\\/]/).pop() || path
+                  )
+                }
+              >
+                {path}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
         {pending.length > 1 && (
           <Button

@@ -59,6 +59,7 @@ import {
   fail,
   fmtNum,
   isInside,
+  matchLines,
   maxOutputOf,
   ok,
   optBool,
@@ -631,6 +632,24 @@ function waitExit(p: Proc, ms: number): Promise<boolean> {
   })
 }
 
+/** Espera um comando do chat terminar (até `ms`); id desconhecido ou já encerrado → volta na hora. */
+export async function waitShellJob(
+  chatId: string,
+  id: string,
+  ms: number,
+  signal: AbortSignal
+): Promise<void> {
+  const p = registry.get(chatId)?.get(id.trim())
+  if (!p || p.info.status === 'exited' || ms <= 0 || signal.aborted) return
+  let stop = (): void => {}
+  const aborted = new Promise<void>((res) => {
+    stop = () => res()
+    signal.addEventListener('abort', stop, { once: true })
+  })
+  await Promise.race([waitExit(p, ms), aborted])
+  signal.removeEventListener('abort', stop)
+}
+
 /** Abre o log e registra o comando no chat (id pN novo) com os ouvintes de saída e de fim. */
 function registerJob(
   child: ChildProcess,
@@ -1017,6 +1036,9 @@ export async function shellLogs(
   const limit = clampN(optNumber(args, 'limit'), tail)
   const info = snapshot(p)
   const total = info.lines
+  // foto do log: ele anda enquanto a regex roda
+  const lines = [...p.lines]
+  const first = p.first
 
   const head = [
     `[processo ${label(info)} · ${stateText(info)} · ${fmtNum(total)} linhas${listed(p) ? '' : ' · fora da lista (parado/dispensado)'}]`,
@@ -1025,13 +1047,16 @@ export async function shellLogs(
     .filter(Boolean)
     .join('\n')
   const notes: string[] = []
-  if (p.first > 1)
+  if (first > 1)
     notes.push(
-      `[a memória guarda as linhas ${fmtNum(p.first)}–${fmtNum(total)}; as ${fmtNum(p.first - 1)} primeiras só no arquivo de log${info.logFile ? ` (use search_files/${ctx.reader ?? 'read_file'} nele)` : ''}]`
+      `[a memória guarda as linhas ${fmtNum(first)}–${fmtNum(total)}; as ${fmtNum(first - 1)} primeiras só no arquivo de log${info.logFile ? ` (use search_files/${ctx.reader ?? 'read_file'} nele)` : ''}]`
     )
   // sem teto de caracteres além do de linhas: resultado grande vai para arquivo (runToolImpl)
   const budget = L.processLogsMaxLines * (L.processMaxLineChars + 64)
-  const fmt = (i: number): string => `${p.first + i}\t${p.lines[i]}`
+  const fmt = (i: number): string => `${first + i}\t${lines[i]}`
+  const partial = cleanLine(p.partial.out || p.partial.err)
+  // (a última posição é a linha em andamento)
+  const hits = re ? await matchLines(re, [...lines, partial]) : null
   const out: string[] = []
   let used = 0
   let footer = ''
@@ -1039,16 +1064,16 @@ export async function shellLogs(
   if (since !== undefined || offset !== undefined) {
     // leitura para a frente: since_line (exclusivo) ou offset (inclusivo)
     const startNo = since !== undefined ? Math.floor(since) + 1 : Math.max(1, Math.floor(offset!))
-    if (startNo < p.first)
+    if (startNo < first)
       notes.push(
-        `[linhas ${fmtNum(startNo)}–${fmtNum(p.first - 1)} já saíram da memória — veja o arquivo de log]`
+        `[linhas ${fmtNum(startNo)}–${fmtNum(first - 1)} já saíram da memória — veja o arquivo de log]`
       )
-    let i = Math.max(0, startNo - p.first)
+    let i = Math.max(0, startNo - first)
     let lastNo = startNo - 1
     let matched = 0
-    for (; i < p.lines.length && matched < limit; i++) {
-      if (re && !re.test(p.lines[i])) {
-        lastNo = p.first + i
+    for (; i < lines.length && matched < limit; i++) {
+      if (hits && !hits[i]) {
+        lastNo = first + i
         continue
       }
       const s = fmt(i)
@@ -1056,9 +1081,9 @@ export async function shellLogs(
       out.push(s)
       used += s.length + 1
       matched++
-      lastNo = p.first + i
+      lastNo = first + i
     }
-    const more = i < p.lines.length
+    const more = i < lines.length
     if (!out.length && startNo > total)
       footer = `[nenhuma linha nova depois da linha ${fmtNum(startNo - 1)}]`
     else if (!out.length) footer = `[nenhuma linha${re ? ` casando /${pattern}/` : ''} nessa faixa]`
@@ -1066,8 +1091,8 @@ export async function shellLogs(
     else footer += `${footer ? '\n' : ''}[fim do log até agora — próximo: since_line=${total}]`
   } else {
     // tail: últimas N linhas (ou N ocorrências)
-    for (let i = p.lines.length - 1; i >= 0 && out.length < tail; i--) {
-      if (re && !re.test(p.lines[i])) continue
+    for (let i = lines.length - 1; i >= 0 && out.length < tail; i--) {
+      if (hits && !hits[i]) continue
       const s = fmt(i)
       if (used + s.length + 1 > budget) {
         notes.push('[saída cortada no limite de caracteres — peça menos linhas ou use pattern]')
@@ -1079,10 +1104,8 @@ export async function shellLogs(
     if (!out.length) footer = re ? `[nenhuma linha casa /${pattern}/ na memória]` : '(sem saída)'
     else footer = `[próximo: since_line=${total} para ler só o que for novo]`
   }
-  const partial = cleanLine(p.partial.out || p.partial.err)
   const forward = since !== undefined || offset !== undefined
-  if (partial && (!re || re.test(partial)) && !forward)
-    out.push(`…\t${partial}  [linha em andamento]`)
+  if (partial && (!hits || hits.at(-1)) && !forward) out.push(`…\t${partial}  [linha em andamento]`)
   const r = ok([head, ...notes, ...out, footer].filter(Boolean).join('\n'))
   if (out.length) {
     // só as linhas vão para o arquivo; estado e rodapé ficam inline (tail: início + fim)

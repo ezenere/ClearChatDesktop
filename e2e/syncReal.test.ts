@@ -332,3 +332,134 @@ test(
     )
   }
 )
+
+// ---------------- acesso por MCP (§25, 1.30.0) ----------------
+
+test(
+  'servidor real: cliente MCP oficial → <base>/mcp → app (runner de verdade) → resultado',
+  { skip },
+  async () => {
+    const { registerHooks } = await import('node:module')
+    const { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } = await import('node:fs')
+    const { tmpdir } = await import('node:os')
+    const { join } = await import('node:path')
+    const TMP = mkdtempSync(join(tmpdir(), 'clearchat-mcpreal-'))
+    const root = join(TMP, 'home', 'proj')
+    mkdirSync(root, { recursive: true })
+    process.env.HOME = join(TMP, 'home')
+    // fora da pasta do projeto: os dados do app são caminho protegido (ler ali pede aprovação)
+    process.env.CLEARCHAT_TEST_USERDATA = join(TMP, 'data')
+    mkdirSync(join(TMP, 'data'))
+    process.env.CLEARCHAT_SKIP_SHELL_ENV = '1'
+    const STUB =
+      'data:text/javascript,' +
+      encodeURIComponent(
+        `export const app = { getPath: () => process.env.CLEARCHAT_TEST_USERDATA, getVersion: () => '0', isPackaged: false }
+export class BrowserWindow { static getAllWindows() { return [] } }
+export const session = {}, dialog = {}, ipcMain = { handle() {} }, nativeImage = {}
+export default { app, BrowserWindow, session, dialog, ipcMain, nativeImage }`
+      )
+    registerHooks({
+      resolve: (spec, ctx, next) =>
+        spec === 'electron' ? { url: STUB, shortCircuit: true } : next(spec, ctx)
+    })
+    const runner = await import('../src/main/agent/runner')
+    const repo = await import('../src/main/repo')
+    const jobs = await import('../src/main/tools/processes')
+    const db = await import('../src/main/db')
+    const { onAgentEvent, emit } = await import('../src/main/events')
+    const { Client, StreamableHTTPClientTransport } = await import('@modelcontextprotocol/client')
+    jobs.setProcessLogDir(join(TMP, 'logs'))
+    writeFileSync(join(root, 'a.txt'), 'conteúdo com ação\n')
+    const { chat } = repo.chatsRepo.create({
+      title: 'Projeto',
+      config: {
+        cwd: root,
+        mcpEnvironment: { purpose: 'testes' },
+        approvalModes: { commands: 'lists', processes: 'always' }
+      } as any
+    })
+
+    const email = `mcp-${Date.now()}@teste.dev`
+    await signup(email)
+    const secrets = new Map<string, string>()
+    const eng = new SyncEngine({
+      conn: db.getDb(),
+      emit,
+      onAgentEvent,
+      secrets: {
+        get: (k) => secrets.get(k) ?? null,
+        set: (k, v) => (v == null ? secrets.delete(k) : secrets.set(k, v)),
+        available: () => true
+      },
+      appVersion: 'teste',
+      deviceName: 'PC do teste',
+      platform: 'linux',
+      runner: stubRunner([]),
+      mcp: {
+        runTool: runner.runExternalTool as any,
+        awaitsApproval: runner.externalAwaitsApproval,
+        environment: runner.externalEnvironment,
+        environments: runner.externalEnvironments,
+        jobs: jobs.listProcesses,
+        waitJob: jobs.waitShellJob
+      },
+      mcpTiming: { approvalMs: 300, pollMs: 50 },
+      envUrl: URL_!
+    })
+    await login({ eng }, email)
+    await waitFor(() => eng.mcp.available(), 'cap mcp aceita')
+    const { key, url } = await eng.newMcpKey()
+    assert.match(url, /\/mcp$/)
+
+    const connect = async (k: string): Promise<InstanceType<typeof Client>> => {
+      const c = new Client({ name: 'teste', version: '1' })
+      await c.connect(
+        new StreamableHTTPClientTransport(new URL(`${URL_}/mcp`), {
+          requestInit: { headers: { Authorization: `Bearer ${k}` } }
+        })
+      )
+      return c
+    }
+    await assert.rejects(connect('ccm_errada'))
+    const mcp = await connect(key!)
+    const call = async (name: string, args: Record<string, unknown> = {}): Promise<string> =>
+      ((await mcp.callTool({ name, arguments: args })).content as any[])
+        .map((b) => b.text)
+        .join('\n')
+    try {
+      assert.equal((await mcp.listTools()).tools.length, 12)
+      assert.match(await call('list_environments'), /Nenhum computador/, 'desligado por padrão')
+      eng.setMcpAccess(true)
+      const list = await waitFor(async () => {
+        const t = await call('list_environments')
+        return t.includes(chat.id) && t
+      }, 'ambiente na lista')
+      assert.match(list, /computador: PC do teste \(linux\)[\s\S]*nome: Projeto/)
+      const id = { environment_id: chat.id }
+      assert.match(await call('read_file', { ...id, path: 'a.txt' }), /conteúdo com ação/)
+      // precisa de aprovação: volta com o call_id; aprovado, o check_call traz o resultado
+      const ask = await call('shell', { ...id, command: 'touch criado && echo ok' })
+      const call_id = /call_id "(c_[0-9a-f]+)"/.exec(ask)?.[1]
+      assert.ok(call_id && !existsSync(join(root, 'criado')), ask)
+      const wait = call('check_call', { ...id, call_id })
+      runner.approve(runner.pendingApprovals()[0].id, 'allow')
+      assert.match(await wait, /^ok\n\[exit code: 0\]/)
+      // segundo plano, acompanhado pelos logs
+      assert.match(
+        await call('shell', { ...id, command: 'sleep 1.5; echo pronto', background: true }),
+        /como p1/
+      )
+      assert.match(await call('shell_logs', { ...id, id: 'p1', wait_s: 10 }), /pronto/)
+      // chave revogada: a porta fecha
+      await eng.deleteMcpKey()
+      await assert.rejects(call('list_environments'))
+    } finally {
+      await mcp.close().catch(() => {})
+      eng.destroy()
+      jobs.killAllProcesses(50)
+      db.closeDb()
+      rmSync(TMP, { recursive: true, force: true })
+    }
+  }
+)

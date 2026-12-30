@@ -338,12 +338,17 @@ export class LiveHost {
       ? (this.conn.prepare('SELECT name, icon FROM presets WHERE id = ?').get(presetId) as
           { name: string; icon: string } | undefined)
       : undefined
-    const providerId = typeof cfg.providerId === 'string' && cfg.providerId ? cfg.providerId : null
+    // ambiente MCP (§25): nenhum modelo roda nele
+    const providerId =
+      !cfg.mcpEnvironment && typeof cfg.providerId === 'string' && cfg.providerId
+        ? cfg.providerId
+        : null
     const provider = providerId
       ? (this.conn.prepare('SELECT name FROM providers WHERE id = ?').get(providerId) as
           { name: string } | undefined)
       : undefined
-    const model = typeof cfg.model === 'string' && cfg.model ? cfg.model : null
+    const model =
+      !cfg.mcpEnvironment && typeof cfg.model === 'string' && cfg.model ? cfg.model : null
     const st = this.statusOf(chatId)
     let messageCount: number | undefined
     if (r.main_session_id) {

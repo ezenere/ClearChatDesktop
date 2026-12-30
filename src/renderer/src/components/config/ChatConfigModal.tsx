@@ -4,16 +4,18 @@
 // lista e pelos atalhos que levam a uma seção (pílula do modelo, medidor de contexto…: focusConfig).
 // Salva sozinho, como o painel salvava.
 import { useEffect, useRef } from 'react'
+import { isEnvironment } from '@shared/mcpEnvironment'
 import { sessionProviderId } from '@shared/models'
 import type { Chat, ChatConfig } from '@shared/types'
 import { useChatRequirements } from '../../lib/chatCompat'
 import { useChatEnv } from '../../lib/chatEnv'
 import { ChatEnvProvider } from '../ChatEnvProvider'
 import { hostNote } from '../../lib/hostEnv'
-import { revealSection } from '../../lib/configFocus'
+import { useConfigFocusScroll } from '../../lib/configFocus'
 import { CONFIG_TABS, filterConfigNav, type ConfigTab } from '../../lib/configPages'
 import { splitPath } from '../../lib/pageTree'
 import { useStore } from '../../store'
+import { EnvironmentConfig } from '../environment/EnvironmentView'
 import { Note } from '../panel/fields'
 import { ChatInheritProvider } from '../panel/inherit'
 import { SettingsNav } from '../SettingsNav'
@@ -28,6 +30,7 @@ export function ChatConfigModal(): React.JSX.Element {
   const chat = useStore((s) =>
     state ? (s.chats.find((c) => c.id === state.chatId) ?? null) : null
   )
+  const environment = isEnvironment(chat)
   // o chat sumiu (apagado aqui ou em outro dispositivo): fecha
   useEffect(() => {
     if (state && !chat) close()
@@ -36,9 +39,9 @@ export function ChatConfigModal(): React.JSX.Element {
     <Modal
       open={!!state && !!chat}
       onClose={close}
-      title="Configurações do chat"
+      title={environment ? 'Definições do ambiente' : 'Configurações do chat'}
       subtitle={chat?.title || undefined}
-      width={1040}
+      width={environment ? 680 : 1040}
       height="min(800px, 84vh)"
       bare
       testId="chat-config-modal"
@@ -46,7 +49,11 @@ export function ChatConfigModal(): React.JSX.Element {
       {state && chat && (
         // chat que roda em outro dispositivo (1.28.0): abrir as configurações pede o ambiente ao host
         <ChatEnvProvider chatId={chat.id} refresh>
-          <ChatConfigBody key={chat.id} chat={chat} path={state.path} />
+          {environment ? (
+            <EnvironmentConfig key={chat.id} chat={chat} />
+          ) : (
+            <ChatConfigBody key={chat.id} chat={chat} path={state.path} />
+          )}
         </ChatEnvProvider>
       )}
     </Modal>
@@ -170,23 +177,4 @@ function SubsessionNote({ chat }: { chat: Chat }): React.JSX.Element | null {
       </Note>
     </div>
   )
-}
-
-/**
- * focusConfig('contexto'): a página já foi aberta no store; rola até a seção (`data-section`) e
- * destaca. Depois limpa o foco.
- */
-function useConfigFocusScroll(ref: React.RefObject<HTMLDivElement | null>): void {
-  const configFocus = useStore((s) => s.configFocus)
-  const focusConfig = useStore((s) => s.focusConfig)
-  const path = useStore((s) => s.chatConfig?.path.join('/'))
-  useEffect(() => {
-    if (!configFocus) return
-    // espera a página nova pintar (e o reset de rolagem da troca de página)
-    const t = setTimeout(() => {
-      if (ref.current) revealSection(configFocus, ref.current)
-      focusConfig(null)
-    }, 60)
-    return () => clearTimeout(t)
-  }, [configFocus, focusConfig, path, ref])
 }

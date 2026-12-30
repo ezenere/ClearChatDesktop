@@ -2,7 +2,9 @@
 // walker em JS (pula .git, node_modules, binários e links simbólicos). Saídas sempre limitadas.
 import { spawn, spawnSync } from 'child_process'
 import { promises as fs } from 'fs'
+import { homedir } from 'os'
 import { join, relative, sep } from 'path'
+import { secretRule } from '@shared/approvalSafety'
 import { LIMITS } from '@shared/limits'
 import {
   abortError,
@@ -10,6 +12,7 @@ import {
   fail,
   fmtNum,
   isBinary,
+  matchLines,
   ok,
   optBool,
   optNumber,
@@ -80,6 +83,10 @@ export function globToRegExp(glob: string): { re: RegExp; basename: boolean } {
   return { re: new RegExp(`^${re}$`), basename: !g.includes('/') }
 }
 
+/** Ambiente MCP (`ToolContext.hideSecrets`): o arquivo guarda segredos? */
+const isSecret = (abs: string): boolean =>
+  !!secretRule(toPosix(abs), { external: true, home: homedir() })
+
 const toPosix = (p: string): string => (sep === '/' ? p : p.split(sep).join('/'))
 
 async function* walk(dir: string, signal: AbortSignal): AsyncGenerator<string> {
@@ -105,7 +112,8 @@ export function runRg(
   argv: string[],
   cwd: string,
   cap: number,
-  signal: AbortSignal
+  signal: AbortSignal,
+  keep?: (line: string) => boolean
 ): Promise<{ lines: string[]; capped: boolean; code: number | null; stderr: string }> {
   return new Promise((resolve, reject) => {
     const child = spawn('rg', argv, { cwd, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -124,6 +132,7 @@ export function runRg(
       while ((nl = buf.indexOf('\n')) !== -1) {
         const line = buf.slice(0, nl)
         buf = buf.slice(nl + 1)
+        if (keep && !keep(line)) continue
         if (lines.length >= cap) {
           capped = true
           child.kill('SIGKILL')
@@ -142,6 +151,7 @@ export function runRg(
     child.on('close', (code) => {
       signal.removeEventListener('abort', onAbort)
       if (signal.aborted) return reject(abortError())
+      if (buf && keep && !keep(buf)) buf = ''
       if (!capped && buf && lines.length < cap) lines.push(buf)
       else if (!capped && buf) capped = true
       resolve({ lines, capped, code, stderr })
@@ -188,10 +198,15 @@ export async function searchFiles(
   const root = ctx.cwd
   let results: string[] = []
   let capped = false
+  const hide = !!ctx.hideSecrets
+  if (hide && (isSecret(target) || isSecret(await fs.realpath(target))))
+    return fail('Erro: esse caminho guarda segredos; a busca não o mostra.')
 
   if (ripgrepAvailable()) {
     const place = await rgPlace(root, target)
     const argv = [
+      // o nome do arquivo termina em NUL: dá para conferir cada resultado sem adivinhar
+      ...(hide ? ['--null'] : []),
       '--line-number',
       '--no-heading',
       '--with-filename',
@@ -215,11 +230,15 @@ export async function searchFiles(
       '--',
       ...place.args
     ]
-    const r = await runRg(argv, place.cwd, maxResults, ctx.signal)
+    const keep = (l: string): boolean => {
+      const end = l.indexOf('\0')
+      return end > 0 && !isSecret(join(place.cwd, l.slice(0, end)))
+    }
+    const r = await runRg(argv, place.cwd, maxResults, ctx.signal, hide ? keep : undefined)
     if (r.code === 2 && r.lines.length === 0 && !/No files were searched/i.test(r.stderr)) {
       return fail(`Erro no search_files: ${r.stderr.trim().slice(0, 1500) || 'ripgrep falhou'}`)
     }
-    results = r.lines.map((l) => clipLine(place.prefix + l.replace(/^\.\//, '')))
+    results = r.lines.map((l) => clipLine(place.prefix + l.replace('\0', ':').replace(/^\.\//, '')))
     capped = r.capped
   } else {
     let re: RegExp
@@ -233,6 +252,7 @@ export async function searchFiles(
     const files = st.isFile() ? [target] : walk(target, ctx.signal)
     outer: for await (const f of files as AsyncIterable<string>) {
       const rel = toPosix(displayPath(root, f))
+      if (hide && isSecret(f)) continue
       if (g) {
         const subject = g.basename ? (rel.split('/').pop() ?? rel) : toPosix(relative(target, f))
         if (!g.re.test(subject)) continue
@@ -247,8 +267,9 @@ export async function searchFiles(
       }
       if (isBinary(buf)) continue
       const lines = buf.toString('utf8').split('\n')
+      const hits = await matchLines(re, lines)
       for (let i = 0; i < lines.length; i++) {
-        if (re.test(lines[i])) {
+        if (hits[i]) {
           if (results.length >= maxResults) {
             capped = true
             break outer

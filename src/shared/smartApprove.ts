@@ -35,6 +35,7 @@ import {
   environmentBlock,
   isTypedUserMessage,
   recentActivityBlock,
+  externalFilesBlock,
   subagentBlock,
   touchedFilesBlock,
   userGoalText,
@@ -521,10 +522,18 @@ export function rejectRule(sa: SmartApproveConfig): string {
 export function judgeVars(sa: SmartApproveConfig, ctx: JudgeContext): Record<string, string> {
   const l = sa.labels
   const x = ctx.extra ?? buildJudgeExtras({ history: ctx.history, cwd: ctx.cwd })
+  // template próprio sem {{subagent}}: a origem externa (ambiente MCP) não pode ficar de fora
+  const origin =
+    x.external && !(sa.template ?? DEFAULT_SMART_APPROVE_TEMPLATE).includes('{{subagent}}')
+      ? subagentBlock(x)
+      : ''
   return {
     tool: String(ctx.tool),
     args: prettyArgs(ctx.args),
-    commands: ctx.toolInfo ?? commandsBlock(ctx.tool, ctx.args, ctx.check, ctx.judgeIdx),
+    commands:
+      origin +
+      (ctx.toolInfo ?? commandsBlock(ctx.tool, ctx.args, ctx.check, ctx.judgeIdx)) +
+      externalFilesBlock(x),
     cwd: ctx.cwd,
     confine: ctx.confine ? 'yes' : 'no',
     sandbox: ctx.sandbox ? 'yes' : 'no',

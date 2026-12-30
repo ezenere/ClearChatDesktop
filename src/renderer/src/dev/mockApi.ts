@@ -1,5 +1,6 @@
 // SOMENTE DESENVOLVIMENTO: window.api simulado para validar o design sem backend.
 // Carregado apenas quando o renderer é buildado com VITE_CLEAR_MOCK=1 (ver main.tsx).
+import type { McpKeyInfo } from '@shared/sync'
 import {
   scheduleCanceledText,
   scheduleCreatedText,
@@ -2588,12 +2589,107 @@ export function createMockApi(scenario: string): ClearApi {
     )
   }
 
+  let mockMcp = { available: true, enabled: false }
+  // ?scenario=mcp-access: um ambiente MCP com ações do assistente e uma aprovação pendente
+  if (scenario === 'mcp-access') {
+    mockMcp.enabled = true
+    const root = `${HOME}/Projetos/treino`
+    chats.unshift({
+      id: 'cenv',
+      title: 'Treino na placa de vídeo',
+      config: {
+        ...DEFAULT_CHAT_CONFIG(root),
+        mcpEnvironment: {
+          purpose: 'Atualizar o repositório, treinar o modelo e dizer o resultado.'
+        },
+        approvalModes: { commands: 'smart', processes: 'smart' }
+      },
+      mainSessionId: 'senv',
+      createdAt: now - 900_000,
+      updatedAt: now - 20_000
+    })
+    sessions.push({
+      id: 'senv',
+      chatId: 'cenv',
+      parentSessionId: null,
+      parentToolCallId: null,
+      depth: 0,
+      model: '',
+      title: 'Principal',
+      task: null,
+      status: 'awaiting_approval',
+      createdAt: now - 900_000
+    })
+    const act = (id: string, name: string, args: unknown, out: string | null, at: number): void => {
+      messages.push(
+        msg(
+          'senv',
+          {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              { id, type: 'function', function: { name, arguments: JSON.stringify(args) } }
+            ]
+          },
+          {},
+          at
+        )
+      )
+      if (out !== null)
+        messages.push(
+          msg(
+            'senv',
+            { role: 'tool', tool_call_id: id, content: out },
+            { toolStatus: 'ok', durationMs: 640 },
+            at + 700
+          )
+        )
+    }
+    act(
+      'ext_1',
+      'shell',
+      { command: 'git pull' },
+      'Already up to date.\n[exit code: 0]',
+      now - 80_000
+    )
+    act('ext_2', 'read_file', { path: 'train.py' }, '1\timport torch', now - 60_000)
+    act('ext_3', 'write_file', { path: 'config.yaml', content: 'epochs: 3' }, 'ok', now - 40_000)
+    const args = { command: 'python train.py --config config.yaml', background: true }
+    act('ext_4', 'shell', args, null, now - 20_000)
+    approvals.push({
+      id: 'a_env',
+      chatId: 'cenv',
+      sessionId: 'senv',
+      toolCallId: 'ext_4',
+      toolName: 'shell',
+      args,
+      createdAt: now - 20_000,
+      check: {
+        item: 'processes',
+        items: [
+          {
+            text: 'python train.py --config config.yaml',
+            verdict: 'ask',
+            suggestion: 'python train.py *',
+            reason: 'pode executar arquivos que o assistente gravou, que não aparecem aqui'
+          }
+        ]
+      }
+    })
+  }
+  let mockMcpKey: McpKeyInfo = {
+    url: `${OFFICIAL_SYNC_URL}/mcp`,
+    created_at: null,
+    last_used_at: null
+  }
   const syncStatus = (): SyncStatus => ({
-    phase: 'signed-out',
+    // ?scenario=mcp-access → conta pronta (Configurações → Conta → Assistente externo)
+    phase: scenario === 'mcp-access' ? 'ready' : 'signed-out',
     server: { kind: 'official', url: OFFICIAL_SYNC_URL, name: null, envOverride: false },
-    account: null,
-    device: null,
-    connection: 'disabled',
+    account:
+      scenario === 'mcp-access' ? { userId: 'u1', email: 'ana@exemplo.com', name: 'Ana' } : null,
+    device: scenario === 'mcp-access' ? { id: 'd1', name: 'PC da Ana' } : null,
+    connection: scenario === 'mcp-access' ? 'online' : 'disabled',
     lastSyncAt: null,
     pending: 0,
     error: null,
@@ -2606,7 +2702,8 @@ export function createMockApi(scenario: string): ClearApi {
     outdatedHosts:
       scenario === 'branches' ? [{ name: 'Notebook antigo', appVersion: '0.6.1' }] : [],
     push: { available: false, enabled: true },
-    live: { supported: false, newChatStorage: 'live' }
+    live: { supported: false, newChatStorage: 'live' },
+    ...(scenario === 'mcp-access' ? { mcp: mockMcp } : {})
   })
   const noSync = (): Promise<never> =>
     Promise.reject(new Error('Sync indisponível no modo de demonstração.'))
@@ -2670,6 +2767,19 @@ export function createMockApi(scenario: string): ClearApi {
       revokeDevice: noSync,
       syncNow: noSync,
       setPushNotify: noSync,
+      setMcpAccess: (enabled) => {
+        mockMcp = { ...mockMcp, enabled }
+        return delay(syncStatus())
+      },
+      mcpKey: () => delay(mockMcpKey),
+      newMcpKey: () => {
+        mockMcpKey = { ...mockMcpKey, created_at: new Date().toISOString() }
+        return delay({ ...mockMcpKey, key: `ccm_${'demonstracao'.repeat(3)}` })
+      },
+      deleteMcpKey: () => {
+        mockMcpKey = { ...mockMcpKey, created_at: null }
+        return delay(undefined)
+      },
       openSignup: () => delay(undefined),
       openSetup: () => delay(undefined),
       // ?scenario=remote-host: o chat c1 roda no "PC do escritório" (macOS) — controle remoto

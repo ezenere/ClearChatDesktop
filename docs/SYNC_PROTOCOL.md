@@ -1,6 +1,6 @@
 # ClearChat Sync — Protocolo v1 (contrato)
 
-> **Versão do protocolo: 1.29.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-10
+> **Versão do protocolo: 1.30.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-29
 >
 > ⚠️ **AVISO — CONTRATO COMPARTILHADO ENTRE OS REPOSITÓRIOS**
 > Fonte única: `docs/SYNC_PROTOCOL.md` e `docs/test-vectors/` do repositório pai `ezenere/ClearChat`.
@@ -45,6 +45,7 @@ app (`createdAt` etc. dentro dos registros cifrados) em ms Unix, como no app hoj
 22. [Notificações push](#22-notificações-push-desde-170)
 23. [Chats só ao vivo](#23-chats-só-ao-vivo-desde-180)
 24. [Presença dos aparelhos](#24-presença-dos-aparelhos-desde-1290)
+25. [Acesso de um assistente externo (MCP)](#25-acesso-de-um-assistente-externo-mcp-desde-1300)
 
 ---
 
@@ -102,6 +103,7 @@ app (`createdAt` etc. dentro dos registros cifrados) em ms Unix, como no app hoj
 | notificações push (desde 1.7.0): token de push de cada celular, tipo do aviso, tag aleatória, destinos, horário e tamanho; no aviso "host caiu", o chat e o nome do dispositivo; desde 1.8.0, também o id do dispositivo que enviou cada aviso e o do host no "host caiu" | entrega pelo FCM (§22) — o conteúdo vai cifrado |
 | chats só ao vivo (desde 1.8.0), **só em memória** enquanto o host está conectado: ids dos chats ao vivo de cada host, `epoch` ao vivo, revisão e horário de cada anúncio, rodando/ocioso, tamanho dos anúncios, `kind`/tamanho dos comandos `history.*` e `attach.*` (dá para estimar o tamanho do histórico lido e dos anexos enviados/baixados) e dos eventos do stream; numa conversão online → ao vivo, o tombstone do `chat` (como qualquer exclusão) e que o mesmo id passou a ser anunciado | roteamento ao host e lista nos outros dispositivos (§23) — título, mensagens e todo o resto vão cifrados; nada disso é gravado |
 | presença (desde 1.29.0), **só em memória** enquanto a conexão está aberta: se o usuário está usando cada dispositivo, os ids dos chats abertos na tela dele e, nos hosts, os ids dos chats com pendência (aprovação, pergunta, nova tentativa), o tipo e o id de cada pendência | avisos onde o usuário está (§24) |
+| acesso por MCP (desde 1.30.0), **só para quem ligar**: o SHA-256 da chave e o último uso (gravados); **só em memória**, os ids dos ambientes MCP abertos em cada computador e, **em claro**, a ferramenta, os argumentos e o resultado de cada chamada do assistente externo (inclusive nome, pasta e finalidade dos ambientes em `list_environments`) | falar com um assistente que não tem a chave da conta (§25); nada disso vai ao banco nem ao log |
 
 Tudo o mais — conteúdo de mensagens, títulos, configs, chaves de API, nomes de skills, nomes de arquivos,
 memórias — é cifrado. Ids de registros são UUIDs aleatórios gerados pelo app (não revelam nada), exceto
@@ -378,7 +380,7 @@ Todo plaintext é um objeto JSON com `sv` (versão do esquema do tipo, hoje `1`)
 `environment`/`capture`/`capturePrompts`/`thinkingTokens`/`cache` (os dois últimos desde 1.4.1), `ContextCaptureConfig.thinkingTokens`/`cache` (desde 1.4.1),
 `MessageMeta.autoTitle`/`presentFiles`/`reasoningMs`; desde 1.5.0, tipos do app com o áudio (depois do 0.9.0):
 `ChatConfig.voice` (§4.3.6), `MessageMeta.voice`/`voiceCall` e `MessageMeta.kind: 'voice-call'` (§4.3.8),
-`VoiceCallConfig.endCall`/`promptMode`; desde 1.10.0, `ChatConfig.overrides` — herança ao vivo da persona, §4.3.6; desde 1.11.0, `ChatConfig.toolsCompact`/`toolsFull` e as tools `datetime`/`search_tool`, §4.3.6; desde 1.12.0, `ApiMessage.native`, `MessageMeta.toolSearch` e a tool `tool_search` (antes `search_tool`), §4.3.6/§4.3.8; desde 1.13.0, `MessageMeta.openFile`, §4.3.8; desde 1.14.0, `ChatConfig.mcpServers`/`mcpSubagents` — conectores, §4.3.10; desde 1.15.0, as tools de agendamento e `MessageMeta.kind: 'schedule'`/`schedule`, §4.3.6/§4.3.8; desde 1.16.0, a tool `weather`, §4.3.6; desde 1.17.0, o provedor do `nearby_places`, §4.3.6; desde 1.18.0, `SmartApproveConfig.maxTokens`, a coleta do chat/persona campo a campo, as frases próprias `VoiceCallConfig.toolPhrasePool`/`fillerPool` e `MessageMeta.delegate`, §4.3.6/§4.3.8; desde 1.19.0, os tipos de provedor `claude-code`/`antigravity` — motores de assinatura, §4.3.1; desde 1.20.0, `ChatConfig.attachmentPaths` e o `attachments` da tool `delegate_task`, §4.3.6; desde 1.21.0, `MessageMeta.modelName`/`providerName`, `MessageMeta.kind: 'interrupt-notice'`, §4.3.8, e `ChatConfig.autoCompactThreshold`, §4.3.6). Leitores DEVEM ignorar campos
+`VoiceCallConfig.endCall`/`promptMode`; desde 1.10.0, `ChatConfig.overrides` — herança ao vivo da persona, §4.3.6; desde 1.11.0, `ChatConfig.toolsCompact`/`toolsFull` e as tools `datetime`/`search_tool`, §4.3.6; desde 1.12.0, `ApiMessage.native`, `MessageMeta.toolSearch` e a tool `tool_search` (antes `search_tool`), §4.3.6/§4.3.8; desde 1.13.0, `MessageMeta.openFile`, §4.3.8; desde 1.14.0, `ChatConfig.mcpServers`/`mcpSubagents` — conectores, §4.3.10; desde 1.15.0, as tools de agendamento e `MessageMeta.kind: 'schedule'`/`schedule`, §4.3.6/§4.3.8; desde 1.16.0, a tool `weather`, §4.3.6; desde 1.17.0, o provedor do `nearby_places`, §4.3.6; desde 1.30.0, `ChatConfig.mcpEnvironment` — ambientes MCP, §25.4; desde 1.18.0, `SmartApproveConfig.maxTokens`, a coleta do chat/persona campo a campo, as frases próprias `VoiceCallConfig.toolPhrasePool`/`fillerPool` e `MessageMeta.delegate`, §4.3.6/§4.3.8; desde 1.19.0, os tipos de provedor `claude-code`/`antigravity` — motores de assinatura, §4.3.1; desde 1.20.0, `ChatConfig.attachmentPaths` e o `attachments` da tool `delegate_task`, §4.3.6; desde 1.21.0, `MessageMeta.modelName`/`providerName`, `MessageMeta.kind: 'interrupt-notice'`, §4.3.8, e `ChatConfig.autoCompactThreshold`, §4.3.6). Leitores DEVEM ignorar campos
 desconhecidos e DEVEM preservá-los ao regravar (merge por campo); escritores NÃO DEVEM enviar `undefined`.
 
 #### 4.3.1 `provider`
@@ -1577,6 +1579,7 @@ Clientes chamam antes de login (validação do servidor escolhido) e a cada cone
 - `liveChats` (desde 1.8.0): `true` = o servidor entende chats só ao vivo (§23: `live.*`, `history.*`,
   `chat.update`). Ausente (servidor < 1.8.0) ou `false` = sem suporte: os clientes escondem a escolha e
   todo chat novo é online, como antes (§23.2).
+- `mcpAccess` (desde 1.30.0): `true` = o servidor tem o acesso de um assistente externo (§25).
 - `mcpServers` (desde 1.14.0): `true` = o servidor aceita registros `mcp_server` (§4.3.10). Ausente =
   servidor anterior: os clientes não os enviam (ficam pendentes).
 - `links.signup` ausente quando `signupOpen` é falso. `gateway` é reservado (§21; sempre `false` em v1).
@@ -2449,7 +2452,8 @@ Depois do `welcome`, o servidor já transmite eventos ao vivo; o cliente puxa de
 o servidor aceitou para esta conexão: `"live_chats"` (§23 — o servidor só manda `live.*` a
 conexões que a declararam, e o cliente só usa `live.*`/`history.*`/`chat.update` se ela voltou no
 `welcome`) e, desde 1.29.0, `"presence"` (§24 — `presence.update`, o evento `presence` e
-`welcome.presence` só com ela aceita). Servidores < 1.8.0 ignoram o campo e não o devolvem; clientes < 1.8.0 não o mandam (nunca
+`welcome.presence` só com ela aceita) e, desde 1.30.0, `"mcp_env"` (§25 — só a dispositivos com
+`can_host`). Servidores < 1.8.0 ignoram o campo e não o devolvem; clientes < 1.8.0 não o mandam (nunca
 recebem nada de chats ao vivo). Valores desconhecidos são ignorados.
 
 ### 10.4 Catálogo — cliente → servidor (requisições com `id`)
@@ -2478,6 +2482,8 @@ recebem nada de chats ao vivo). Valores desconhecidos são ignorados.
 | `live.list` | — (§23.4) | `{ chats: [LiveChat], settling_s }` |
 | `live.refresh` | `host_device_id?` (§23.4) | `{}` (o servidor pede reanúncio aos hosts) |
 | `presence.update` | `active, chats, attention` (desde 1.29.0, §24.2) | `{}` |
+| `mcp.update` | `enabled, environments: [id]` (desde 1.30.0, §25.3) | `{}` |
+| `mcp.result` | `call_id, content, is_error?` (§25.3) | `{}` |
 
 ### 10.5 Catálogo — servidor → cliente (eventos)
 
@@ -2504,6 +2510,8 @@ recebem nada de chats ao vivo). Valores desconhecidos são ignorados.
 | `keys.reset` | — | todas (depois fecha `4403`, sem revogar dispositivos — §10.2) |
 | `account.deleted` | — | todas (depois fecha `4403`) |
 | `presence` | `device_id, name, online, active, chats, attention, at` (desde 1.29.0, §24.3) | conexões do usuário com `caps` `presence`, menos a do próprio dispositivo |
+| `mcp.call` | `call_id, tool, args` (desde 1.30.0, §25.3) | o computador do ambiente |
+| `mcp.cancel` | `call_id` (§25.3) | idem |
 
 Códigos de fechamento: `4000 protocol_error`, `4001 unsupported_protocol`, `4002 hello_timeout`,
 `4401 unauthorized` (token expirado/ inválido), `4403 forbidden` (revogado, conta banida/apagada,
@@ -3050,6 +3058,8 @@ sequenceDiagram
 | `PRESENCE_MAX_CHATS` / `PRESENCE_MAX_ATTENTION` / `PRESENCE_ID_MAX_CHARS` (§24.2) | 8 / 32 / 64 |
 | `PRESENCE_MAX_PER_MIN` (servidor, por conexão, §24.2) / `PRESENCE_DEBOUNCE_MS` (cliente) | 60 / 1000 |
 | `PUSH_DISMISS_MEMORY_S` (celular, §22.7) / `PRESENCE_ENGAGED_S` (computador, §24.2) | 3600 / 60 |
+| `MCP_MAX_ENVIRONMENTS` / `MCP_MAX_BLOCKS` / corpo do `POST <base>/mcp` (servidor, §25) | 200 / 32 / 2 MiB |
+| `MCP_CALL_TIMEOUT_S` / `MCP_MAX_CALLS_PER_USER` (servidor, §25.3) | 225 / 16 simultâneas |
 | `ATTACH_CHUNK_BYTES` (`attach.put`/`attach.get`, §23.7) | 512 KiB crus por pedaço |
 | `ATTACH_MAX_FILE_BYTES` / `ATTACH_MAX_FILES` / `ATTACH_MAX_MESSAGE_BYTES` (§23.7) | 20 MiB / 10 / 50 MiB (os limites de anexo do composer do app) |
 | `ATTACH_MAX_UPLOADS` / `ATTACH_MAX_PENDING_BYTES` (host, por chat, §23.7) | 10 uploads abertos / 50 MiB somados |
@@ -3174,6 +3184,7 @@ gastem o limite do dono do e-mail ou o bloqueiem.
 | 1.26.0 | 2026-12-08 | Mudança compatível — **mensagens entre chats de dispositivos diferentes** (§8.6, §23.10): o `list_chats` separa os chats deste dispositivo dos executados agora por outro dispositivo conectado (online com host `online` e só ao vivo anunciados — estes também viram destino, pelo `send` com o `epoch` ao vivo, §23.7); destino em outro dispositivo nunca tem `wait_for_reply` (a tool responde na hora; a resposta, se o agente de lá quiser, volta como mensagem entre chats — sem resposta automática; o app mobile deixa de ler a resposta pelo sync); o celular passa a aceitar o `send` com `meta` `inter-chat` nos chats que executa (só em primeiro plano; o resto do controle remoto continua recusado); a dica de resposta do cabeçalho só quando a origem é alcançável pelo destino, e mais forte quando o remetente pediu `wait_for_reply` ("o remetente queria aguardar a sua resposta…"). Sem fila. Remetentes < 1.26.0 não listam chats só ao vivo de outros dispositivos; celulares < 1.26.0 recusam a mensagem com o motivo de sempre. Sem mudança no servidor além da versão. |
 | 1.27.0 | 2026-12-09 | Mudança compatível — **limite entre chats por tempo** (§8.6): o teto fixo de 3 saltos (uma conversa entre dois agentes parava antes da 2ª resposta) sai (`LIMITS.interChatMaxHops` removido; os saltos ficam só para exibir) e entra uma janela móvel por par de chats — no máximo `LIMITS.interChatWindowMax` (3) mensagens entre os mesmos dois chats, nos dois sentidos, em qualquer `LIMITS.interChatWindowMs` (60 s), cada uma deixando de contar 60 s depois; o remetente confere antes de enviar e o erro da tool diz o limite e quanto esperar. Host ≤ 1.26.0 continua recusando a partir do 4º salto, com o erro de sempre ao remetente; nenhum formato muda. |
 | 1.29.0 | 2026-12-10 | Adição compatível — **presença dos aparelhos** (§24, `caps` `"presence"`): cada app conta ao servidor, pelo WebSocket, se o usuário está usando o aparelho agora (`active`), quais chats estão abertos na tela (`chats`) e, nos hosts, as pendências dos chats que executa (`attention`: aprovação, pergunta, nova tentativa). Requisição nova `presence.update` (estado inteiro, a cada mudança, sem heartbeat) e evento novo `presence` às outras conexões do usuário (com `online: false` quando o dispositivo cai); `welcome.presence` traz o estado atual. Só em memória no servidor (§2). Usos: o host decide os avisos push pelo usuário onde quer que ele esteja (§24.4, no lugar da §22.5) — quem está vendo o chat não recebe aviso; pendência espera `PUSH_PENDING_GRACE_S` se alguém estiver ativo em algum aparelho e só avisa se ninguém abrir o chat nesse tempo; sem ninguém ativo, avisa na hora; os outros aparelhos mostram dentro do app "<host> está pedindo aprovação em …" (§24.5). No celular (§22.7): lembrar as tags apagadas por `PUSH_DISMISS_MEMORY_S` (o `dismiss` pode chegar antes do aviso) e apagar o aviso de pendência que o `attention` do host diz resolvida. Constantes `PRESENCE_MAX_CHATS`, `PRESENCE_MAX_ATTENTION`, `PRESENCE_ID_MAX_CHARS`, `PRESENCE_MAX_PER_MIN`, `PRESENCE_DEBOUNCE_MS`, `PRESENCE_ENGAGED_S`, `PUSH_DISMISS_MEMORY_S`. Servidor ≥ 1.29.0 antes dos apps (sem a cap, os apps seguem a §22.5). |
+| 1.30.0 | 2026-12-29 | Adição compatível — **acesso de um assistente externo por MCP** (§25, `caps` `"mcp_env"`, `features.mcpAccess`): `<base>/mcp` (Streamable HTTP sem sessão, chave `ccm_…`), `GET`/`POST`/`DELETE /api/v1/mcp/key` (gerar exige `can_host` e `key_proof`), `mcp.update`/`mcp.result` e `mcp.call`/`mcp.cancel`, e os **ambientes MCP** (`ChatConfig.mcpEnvironment`, num chat só ao vivo em que nenhum modelo roda). Desligado por padrão, por computador; quem executa e aprova é o app. O que passa por esse acesso é visto em claro pelo servidor, só em memória (§2). |
 | 1.28.0 | 2026-12-09 | Adição compatível — **ambiente do host no controle remoto** (§8.6, "Ambiente do host"): num chat que roda em outro dispositivo, o que depende da máquina (provedores utilizáveis, modelos e as informações deles, raiz e home, shell, sandbox, skills, conectores, cota, modo de envio das tools) vem do host, nunca do controle remoto. Quatro `kind` novos, sem janela: `host.env` (o ambiente), `models.list` (a lista de modelos de um provedor como o host a vê), `fs.dirs` (pastas do host fora do confinamento, para escolher a raiz) e `chat.root` (troca a raiz no host e publica o `hostCwd` novo). Host celular não responde: o controle remoto deduz pela plataforma. O controle remoto esconde "Ver request", as prévias montadas com o ambiente local, a página de voz e as ações que rodariam nele. `send`/`force` ganham `meta.voice` (marca de ditado). Streaming (§11): `draft.delta` (e o draft do `snapshot`) ganha `thinking` (`'open'`/`'closed'`), para o "Pensando…" de raciocínio sem texto chegar ao controle remoto; o draft leva os nomes de tools do app, nunca os internos de um motor. Constante `MODELS_LIST_MAX_JSON_BYTES`. O servidor precisa aceitar os quatro `kind` antes dos apps (servidor antigo → `invalid_request`, tratado como host antigo). |
 | 1.16.0 | 2026-11-16 | Adição compatível — **previsão do tempo**: tool `weather` (`place`/`country`, `latitude`+`longitude` ou a posição do aparelho que a fornece — o celular, com a aprovação de localização dele; `days`, `hours`, `past_days`), pelo Open-Meteo (geocodificação + previsão, sem chave; crédito CC BY 4.0 na saída) ou, escolhido em "Tempo e mapas", pelo Google (Maps Experience agent tools, um pedido por momento, atribuição na saída; o que ele não cobre e as falhas dele vão ao Open-Meteo); no padrão de tools do app, em qualquer aparelho, sem aprovação; chat antigo sem ela herda (§4.3.6). Settings novos `weatherProvider` e `googleMapsApiKey` (§4.3.2; apps < 1.16.0 ignoram os ids). Apps < 1.16.0 mostram a tool como desconhecida. Sem mudança no servidor além da versão. |
 | 1.15.0 | 2026-11-15 | Adição compatível — **agendamentos**: tools `schedule` (lembrete e/ou tool num horário fixo, daqui a X ou a cada X, com `times`), `schedule_list` e `schedule_stop` (só no computador, só na sessão principal; §4.3.6), item de aprovação `schedule` (padrão perguntar; vale o mais restritivo entre ele e a tool agendada; §4.3.2), mensagens `meta.kind: 'schedule'` (disparo que acorda o agente; aviso de cancelamento que não acorda) com `MessageMeta.schedule` (§4.3.8). Estado só do host e só com o app aberto (tabela local, §4.4): fechar o app ou o chat ir para outro aparelho cancela, com aviso. Stream: `snapshot.schedules` e o evento `schedules` (§11); comando `schedule.stop` (§8.6) — o servidor passa a aceitar o tipo. Apps < 1.15.0 mostram as tools como desconhecidas e as mensagens como sintéticas genéricas (vão ao modelo). |
@@ -4022,3 +4033,89 @@ O host com presença (cap aceita) decide os avisos por estas regras, no lugar da
   conhecido, "um chat".
 - **Celular**: com o app aberto, apaga da bandeja os avisos de pendência resolvidos pelo `attention` do
   host (§22.7).
+
+---
+
+## 25. Acesso de um assistente externo (MCP) (desde 1.30.0)
+
+Um assistente de fora (ex.: o Claude Duet, por um conector personalizado) usa o terminal e os arquivos
+de **ambientes MCP** de um computador do usuário. Um ambiente é uma pasta que o usuário abriu ao
+assistente, com um texto que diz para que serve e as próprias aprovações. O servidor só repassa; **quem
+executa, limita e pede aprovação é o app no computador**. O assistente não alcança os chats nem os
+agentes deles.
+
+É a única parte do protocolo em que conteúdo passa em claro pelo servidor: o assistente não tem a chave
+da conta. Por isso é desligada por padrão e ligada pelo usuário em cada computador (§2 diz o que o
+servidor vê). O servidor NÃO DEVE gravar nem registrar em log argumentos e resultados.
+
+### 25.1 Chave
+
+- Uma por conta, `ccm_` + 32 bytes aleatórios em base64url. O servidor guarda só o SHA-256; ela aparece
+  uma vez, na resposta de quem a gerou. Não abre nenhuma outra rota.
+- `GET /api/v1/mcp/key` → `{ url, created_at | null, last_used_at | null }`.
+- `POST /api/v1/mcp/key` `{ key_proof }` → `201` com o corpo acima + `key`; a anterior deixa de valer na
+  hora. Entrar na conta não basta: só um dispositivo com `can_host` (senão `invalid_request`,
+  `reason: 'cannot_host'`) e com a prova de posse da chave de criptografia (§3.7; `key_proof_invalid`,
+  `keys_not_ready`). Fica no registro de atividades da conta.
+- `DELETE /api/v1/mcp/key` → `204`. A chave também cai quando o dispositivo que a gerou é revogado ou sai
+  da conta, e no `keys/reset`. Revogada no meio de uma chamada, o resultado não é entregue.
+
+### 25.2 Endpoint `<base>/mcp`
+
+- Streamable HTTP **sem sessão**: `POST` com uma mensagem JSON-RPC; `GET`/`DELETE` → `405`. Versões MCP
+  `2025-11-25`, `2025-06-18` e `2025-03-26`. Métodos: `initialize`, `ping`, `tools/list`, `tools/call`;
+  notificações → `202`.
+- `Authorization: Bearer ccm_…`; sem ela ou inválida → `401` com `WWW-Authenticate: Bearer`. A chave
+  NUNCA é aceita pela URL.
+- `tools/call` responde em SSE, com um comentário a cada 15 s enquanto o computador trabalha. O cliente
+  que fecha a conexão cancela a chamada (`mcp.cancel`).
+- O proxy na frente DEVE repassar (`proxy_pass`), nunca redirecionar: um `301`/`302` perde a chave ou o
+  corpo. Sem buffer e com tempo de leitura acima de `MCP_CALL_TIMEOUT_S`. `<base>/mcp/` e
+  `/.well-known/oauth-*`/`openid-*` DEVEM dar `404` (um `200` do site parece um login OAuth).
+- Limites: 300 mensagens por minuto por conta; 60 tentativas sem chave válida por minuto por IP.
+- Texto com meio par substituto (emoji cortado) sai com `?` no lugar: não existe em UTF-8.
+
+### 25.3 Computador ↔ servidor
+
+- `caps` `"mcp_env"` no `hello`; o servidor só a aceita de dispositivo com `can_host`.
+- `mcp.update` `{ enabled, environments }`: os ids dos ambientes abertos agora neste computador. Estado
+  inteiro, logo depois do `welcome` e a cada mudança. Só em memória; some com a conexão.
+- `mcp.call` `{ call_id, tool, args }`: `list_environments` vai a todos os computadores com o acesso
+  ligado (as respostas são juntadas); as outras, só ao que tem `args.environment_id`. Sem ele → o
+  assistente recebe um erro.
+- `mcp.result` `{ call_id, content, is_error? }`: blocos `text` e `image`. Só vale o do computador que
+  recebeu a chamada.
+- `mcp.cancel` `{ call_id }`: o assistente desistiu, ou passou de `MCP_CALL_TIMEOUT_S`. A queda da
+  conexão do computador termina as chamadas dele com um aviso.
+
+### 25.4 O ambiente no computador
+
+- É um chat só ao vivo (§23) com `ChatConfig.mcpEnvironment = { purpose, paused? }`: nunca vai ao servidor
+  (sem "Salvar online"), e os outros aparelhos o veem e aprovam por ele enquanto o app está aberto. O
+  campo é definido ao criar e não muda de um chat para um ambiente nem o contrário. **Nenhum modelo roda
+  nele**, fora o juiz do Smart-Approve: `send`, compactar e regenerar são recusados. Não aparece no
+  `list_chats` dos agentes nem recebe `send_to_chat`. Clientes DEVEM esconder o campo de mensagem.
+- Aberto = acesso ligado neste computador, ambiente não pausado e raiz diferente da pasta pessoal inteira
+  (após seguir links), a menos que o usuário tenha liberado sair da pasta (`confineToRoot: false`).
+  Desligar, pausar ou apagar interrompe as chamadas em andamento; os comandos em segundo plano seguem, à
+  vista do usuário.
+- Ferramentas: `list_environments`, `shell`, `shell_logs`, `shell_list`, `shell_stop`, `list_dir`,
+  `read_file`, `search_files`, `find_files`, `write_file`, `edit_file`, `check_call`. Nenhuma aprova
+  pedidos, muda configurações ou lê os chats.
+- Cada chamada entra no histórico do ambiente e passa pelas aprovações dele. Além das regras dos chats:
+  - ler ou gravar um arquivo fora da raiz (após seguir links) pergunta; com `confineToRoot: false`, escolha
+    do usuário, não. O terminal segue as aprovações, não a raiz;
+  - ler o que guarda ou parece guardar segredos pergunta, e a busca não o mostra; gravar dentro de um
+    repositório git (pelo nome ou pelo conteúdo) pergunta;
+  - nenhum comando roda sem o juiz, a whitelist ou o usuário só por parecer de leitura;
+  - `shell`, `write_file` e `edit_file` rodam um por vez em cada ambiente; o script e os arquivos que o juiz
+    ou o usuário viram são reconferidos antes de rodar, e uma gravação troca o arquivo inteiro (quem já está
+    rodando segue na versão antiga);
+  - o conteúdo do que o assistente gravou e ninguém viu ainda vai ao juiz (ou é listado ao usuário) junto do
+    próximo comando que não seja só de leitura;
+  - script que não dá para ver direito (ilegível, longo demais, trocado ou baixado no mesmo comando, pasta
+    incerta) pergunta ao usuário, sem o juiz e mesmo na whitelist. "Sempre permitir" continua sem perguntar;
+  - o juiz é avisado de que o pedido vem de fora e recebe o `purpose`.
+- Chamada que passa do limite de espera, na fila, ou parada numa aprovação, volta com um `call_id`;
+  `check_call` espera por ela. No máximo 8 sem resultado por ambiente. Um comando em segundo plano que
+  termina não acorda nenhum modelo.

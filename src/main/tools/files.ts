@@ -1,6 +1,7 @@
 // list_dir, read_file, write_file, edit_file — com confinação ao diretório raiz e limites de saída.
 // read_file também lê as saídas salvas deste chat (resolveReadPath) e nunca vai para arquivo
 // (noSpill): sem offset/limit devolve só o início de arquivos grandes, com instruções.
+import { randomUUID } from 'crypto'
 import { createReadStream, promises as fs } from 'fs'
 import { createInterface } from 'readline'
 import { dirname, join } from 'path'
@@ -16,9 +17,11 @@ import {
   maxOutputOf,
   ok,
   optNumber,
+  realpathDeep,
   requireString,
   resolveReadPath,
   resolveToolPath,
+  ToolError,
   voicePathFallback,
   type ToolContext,
   type ToolResult
@@ -236,6 +239,26 @@ async function readFileImpl(
   )
 }
 
+/**
+ * Grava o arquivo. Num ambiente MCP o conteúdo novo entra no lugar do antigo de uma vez (outro inode):
+ * um script que já está rodando segue lendo a versão que foi aprovada.
+ */
+async function save(path: string, content: string, ctx: ToolContext): Promise<void> {
+  if (!ctx.hideSecrets) return fs.writeFile(path, content, 'utf8')
+  const target = await realpathDeep(path)
+  const st = await fs.stat(target).catch(() => null)
+  if (st && !st.isFile()) throw new ToolError(`Erro: ${path} não é um arquivo comum.`)
+  const tmp = `${target}.${randomUUID().slice(0, 8)}.tmp`
+  try {
+    await fs.writeFile(tmp, content, { encoding: 'utf8', flag: 'wx' })
+    if (st) await fs.chmod(tmp, st.mode & 0o7777)
+    await fs.rename(tmp, target)
+  } catch (e) {
+    await fs.rm(tmp, { force: true })
+    throw e
+  }
+}
+
 export async function writeFile(
   args: Record<string, unknown>,
   ctx: ToolContext
@@ -251,7 +274,7 @@ export async function writeFile(
   } catch {
     existed = false
   }
-  await fs.writeFile(path, content, 'utf8')
+  await save(path, content, ctx)
   const lines = content === '' ? 0 : content.split('\n').length
   return ok(
     `Arquivo ${existed ? 'sobrescrito' : 'criado'}: ${path} (${Buffer.byteLength(content)} bytes, ${lines} linhas)`
@@ -279,7 +302,7 @@ export async function editFile(
     )
   }
   const next = replaceAll ? text.split(oldStr).join(newStr) : text.replace(oldStr, () => newStr)
-  await fs.writeFile(path, next, 'utf8')
+  await save(path, next, ctx)
   return ok(
     `Arquivo editado: ${path} (${replaceAll ? count : 1} substituição${(replaceAll ? count : 1) > 1 ? 'ões' : ''})`
   )

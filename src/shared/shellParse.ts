@@ -56,6 +56,8 @@ export interface ShellCommand {
    * (approvalSafety.ts); esses itens já são `unsafe`.
    */
   writes?: string[]
+  /** Arquivos lidos por redirecionamento (`< f`), como o shell os veria. */
+  reads?: string[]
 }
 
 export interface ShellAnalysis {
@@ -177,7 +179,7 @@ const ALWAYS_UNSAFE: Record<string, string> = {
 
 /** Variáveis que mudam QUAL programa roda ou injetam código. */
 const DANGEROUS_VARS =
-  /^(PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|ZDOTDIR|IFS|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|PS4|GIT_\w*(SSH|EXEC|EDITOR|PAGER|ASKPASS|CONFIG)\w*|EDITOR|VISUAL|PAGER|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|LESSOPEN|LESSCLOSE|MANPAGER|SUDO_ASKPASS|SSH_ASKPASS|FPATH|CDPATH|HOME|TMPDIR|NODE_PATH)$/
+  /^(PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|ZDOTDIR|IFS|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|PS4|GIT_(DIR|COMMON_DIR|WORK_TREE)|RIPGREP_CONFIG_PATH|GIT_\w*(SSH|EXEC|EDITOR|PAGER|ASKPASS|CONFIG)\w*|EDITOR|VISUAL|PAGER|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|LESSOPEN|LESSCLOSE|MANPAGER|SUDO_ASKPASS|SSH_ASKPASS|FPATH|CDPATH|HOME|TMPDIR|NODE_PATH)$/
 
 /** Builtins que definem variáveis (export PATH=… muda os comandos seguintes). */
 const DECLARE = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'integer', 'float'])
@@ -725,6 +727,7 @@ class Parser {
       return
     }
     if (op === '<' || op === '<&') {
+      if (op === '<') (cmd.reads ??= []).push(w.value)
       if (toStdin && !(op === '<&' && (w.value === '-' || w.value === '0')))
         cmd.stdin = { kind: 'file' }
       return
@@ -765,7 +768,8 @@ class Parser {
       ...(ctx.group ? { group: ctx.group } : {}),
       ...(o.match ? { match: o.match } : {}),
       ...(o.role ? { role: o.role } : {}),
-      ...(cmd.writes?.length ? { writes: [...cmd.writes] } : {})
+      ...(cmd.writes?.length ? { writes: [...cmd.writes] } : {}),
+      ...(cmd.reads?.length ? { reads: [...cmd.reads] } : {})
     }
     ;(cmd.emitted ??= []).push(c)
     this.out.push(c)
@@ -1018,6 +1022,8 @@ interface Pending {
   unsafe: string[]
   /** Destinos de redirecionamento de saída para arquivo (ver ShellCommand.writes). */
   writes?: string[]
+  /** Arquivos lidos por `<` (ver ShellCommand.reads). */
+  reads?: string[]
   heredoc?: boolean
   /** De onde vem a entrada do comando (pipe, arquivo, heredoc…). */
   stdin?: Stdin

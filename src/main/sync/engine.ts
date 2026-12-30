@@ -28,7 +28,8 @@ import {
   type SyncServerInfo,
   type SyncServerKind,
   type SyncStatus,
-  type TakeoverOptions
+  type TakeoverOptions,
+  type McpKeyInfo
 } from '@shared/sync'
 import { ATTACHMENT_FILE_RE } from '@shared/attachments'
 import { removeChatToolOutputs } from '../tools/toolOutputs'
@@ -108,6 +109,7 @@ import type { HostEnvSources } from './hostEnv'
 import { LiveHost } from './live'
 import { LiveViewer } from './liveViewer'
 import { PushNotifier, type Presence } from './push'
+import { MCP_CAP, McpAccess, type McpRunner, type McpTiming } from './mcpAccess'
 import { PresenceSync, type PresenceTiming } from './presence'
 import { buildBundle, extractBundle, folderContentHash, parseBundle } from './skillsBundle'
 import { attachmentsDir, saveStoreFile } from '../attachments'
@@ -153,6 +155,9 @@ export interface SyncDeps {
     presence?: PresenceTiming
   }
   log?: (...a: unknown[]) => void
+  /** Assistente externo (acesso por MCP, §25). Ausente = este aparelho nunca é alcançado por ele. */
+  mcp?: McpRunner
+  mcpTiming?: McpTiming
   /** Presença do usuário (tela bloqueada / ocioso ≥ 5 min = ausente) para os avisos push (§22.5). */
   presence?: () => Presence
   /**
@@ -342,6 +347,7 @@ export class SyncEngine {
   readonly push: PushNotifier
   /** Presença dos aparelhos (§24, desde 1.29.0). */
   readonly presence: PresenceSync
+  readonly mcp: McpAccess
   /** Chats só ao vivo deste dispositivo (§23, host). */
   readonly live: LiveHost
   /** Chats só ao vivo de outros dispositivos (§23.5, visualizador — só memória). */
@@ -402,7 +408,8 @@ export class SyncEngine {
           subscriptions: this.host.subscriptions(),
           // §10.3 (1.8.0): chats só ao vivo — o servidor só manda live.* a quem declarou;
           // (1.29.0) presença dos aparelhos (§24)
-          caps: ['live_chats', PRESENCE_CAP]
+          // (1.30.0) acesso de um assistente externo (§25)
+          caps: ['live_chats', PRESENCE_CAP, ...(deps.mcp ? [MCP_CAP] : [])]
         }
       },
       onWelcome: (w) => this.onWelcome(w),
@@ -423,6 +430,7 @@ export class SyncEngine {
     this.liveViewer = new LiveViewer(this)
     this.push = new PushNotifier(this, { graceMs: deps.pushGraceMs })
     this.presence = new PresenceSync(this, deps.timing?.presence)
+    this.mcp = new McpAccess(this, deps.mcp ?? null, deps.mcpTiming)
     this.tokens = this.loadTokens()
   }
 
@@ -552,7 +560,8 @@ export class SyncEngine {
       protocolError: this.protocolError,
       outdatedHosts: phase === 'signed-out' ? [] : this.outdated.map((d) => ({ ...d })),
       push: { available: this.pushAvailable(), enabled: this.pushNotifyOn() },
-      live: { supported: this.live.supported(), newChatStorage: this.live.deviceDefault() }
+      live: { supported: this.live.supported(), newChatStorage: this.live.deviceDefault() },
+      mcp: { available: this.mcp.available(), enabled: this.mcp.enabled() }
     }
   }
 
@@ -579,6 +588,33 @@ export class SyncEngine {
     if (!on) this.push.reset()
     this.emitStatus()
     return this.status()
+  }
+
+  // ---------------- acesso por MCP (§25) ----------------
+
+  private mcpEnvironment(chatId: string): boolean {
+    const r = this.conn.prepare('SELECT config_json FROM chats WHERE id = ?').get(chatId) as
+      { config_json: string } | undefined
+    return !!r && !!(JSON.parse(r.config_json) as { mcpEnvironment?: unknown }).mcpEnvironment
+  }
+
+  setMcpAccess(on: boolean): SyncStatus {
+    this.mcp.setEnabled(on)
+    this.emitStatus()
+    return this.status()
+  }
+
+  mcpKey(): Promise<McpKeyInfo> {
+    return this.http.get<McpKeyInfo>('/api/v1/mcp/key')
+  }
+  /** Chave nova: a anterior deixa de valer. Vai com a prova de posse da chave da conta (§3.7). */
+  async newMcpKey(): Promise<McpKeyInfo> {
+    if (!this.sk) throw new Error('Desbloqueie a conta primeiro.')
+    const { key_proof } = keyProof(this.sk)
+    return this.http.post<McpKeyInfo>('/api/v1/mcp/key', { key_proof })
+  }
+  async deleteMcpKey(): Promise<void> {
+    await this.http.del('/api/v1/mcp/key')
   }
 
   private statusTimer: ReturnType<typeof setTimeout> | null = null
@@ -716,6 +752,7 @@ export class SyncEngine {
     this.unsubTurnEnd = null
     this.push.reset()
     this.presence.stop()
+    this.mcp.stop()
   }
 
   destroy(): void {
@@ -3869,6 +3906,7 @@ export class SyncEngine {
     if (s !== 'online') {
       this.live.onDisconnect()
       this.presence.onDisconnect()
+      this.mcp.onDisconnect()
     }
     if (info?.code) this.log('ws fechado', info.code, info.reason)
     this.emitStatus()
@@ -3882,6 +3920,7 @@ export class SyncEngine {
     this.live.onWelcome(w)
     this.liveViewer.onWelcome(w)
     this.presence.onWelcome(w)
+    this.mcp.onWelcome(w)
     if (typeof w.state_cursor === 'number') this.setKv('state_cursor', w.state_cursor)
     void this.refreshDevices()
     this.scheduleCycle(0)
@@ -3905,6 +3944,10 @@ export class SyncEngine {
         return
       case 'presence':
         this.presence.onEvent(f)
+        return
+      case 'mcp.call':
+      case 'mcp.cancel':
+        this.mcp.onEvent(f)
         return
       default:
         this.host.onEvent(f)
@@ -3973,6 +4016,7 @@ export class SyncEngine {
     const st = this.live.storage(chatId)
     if (!st) throw new Error('Chat não encontrado.')
     if (st === 'online') return
+    if (this.mcpEnvironment(chatId)) throw new Error('Um ambiente MCP fica só neste computador.')
     if (this.phase() !== 'ready') throw new Error('Entre e desbloqueie a conta para salvar online.')
     const rec = this.record('chat', chatId)
     if (rec?.deleted) this.setKv(`live_recreate:${chatId}`, '1')

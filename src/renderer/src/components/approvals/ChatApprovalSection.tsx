@@ -12,6 +12,7 @@ import {
   normalizeChatModes,
   withChatMode
 } from '@shared/approvalPolicy'
+import { itemsIn } from '@shared/mcpEnvironment'
 import { smartApproveActive } from '@shared/smartApprove'
 import type { ApprovalItem, ApprovalMode } from '@shared/types'
 import { approvalsSummary } from '../../lib/configSummary'
@@ -27,6 +28,12 @@ import { HelpTip } from '../ui/Tooltip'
 import { ModeSelector, SMART_NEEDS_MODEL } from './ApprovalControls'
 import { InheritMark } from '../panel/inherit'
 import { useInherit } from '../panel/inheritContext'
+
+/** Num ambiente MCP sobram só o terminal e os arquivos. */
+const ENVIRONMENT_GROUP: Record<string, string> = {
+  'Terminal e web': 'Terminal',
+  'Arquivos e agentes': 'Arquivos'
+}
 
 export function ChatApprovalSection({
   cfg,
@@ -60,7 +67,7 @@ export function ChatApprovalSection({
   }
   const smartNoModel = judge
     ? []
-    : APPROVAL_ITEMS.filter((i) => effectiveMode(cfg, global, i) === 'smart')
+    : itemsIn(cfg, APPROVAL_ITEMS).filter((i) => effectiveMode(cfg, global, i) === 'smart')
   return (
     <CollapsibleSection
       id="approvals"
@@ -91,53 +98,57 @@ export function ChatApprovalSection({
         )
       }
     >
-      {APPROVAL_ITEM_GROUPS.map((g) => (
-        <div key={g.title}>
-          <div className="mb-2 px-0.5 text-[13px] font-medium text-subtle">{g.title}</div>
-          <div className="group-card">
-            {g.items.map((item) => {
-              const missing = !judge && effectiveMode(cfg, global, item) === 'smart'
-              return (
-                <div key={item} className="settings-row">
-                  <div className="mb-2 flex items-baseline gap-2">
-                    <span className="text-[14px] leading-5 text-fg">{ITEM_LABEL[item]}</span>
-                    <span className="font-mono text-[12px] text-subtle">
-                      {ITEM_TOOL_LABEL[item]}
-                    </span>
-                    <InheritMark units={[unit(item)]} />
-                    {missing && (
-                      <span
-                        data-testid={`smart-missing-${item}`}
-                        title={`${SMART_NEEDS_MODEL}. Sem modelo, este item pede sua confirmação.`}
-                        className="ml-auto inline-flex items-center gap-1 text-[12px] text-warning"
-                      >
-                        <AlertTriangle className="size-3" /> sem modelo · pergunta
+      {APPROVAL_ITEM_GROUPS.map((g) => ({ ...g, items: itemsIn(cfg, g.items) }))
+        .filter((g) => g.items.length)
+        .map((g) => (
+          <div key={g.title}>
+            <div className="mb-2 px-0.5 text-[13px] font-medium text-subtle">
+              {cfg.mcpEnvironment ? ENVIRONMENT_GROUP[g.title] : g.title}
+            </div>
+            <div className="group-card">
+              {g.items.map((item) => {
+                const missing = !judge && effectiveMode(cfg, global, item) === 'smart'
+                return (
+                  <div key={item} className="settings-row">
+                    <div className="mb-2 flex items-baseline gap-2">
+                      <span className="text-[14px] leading-5 text-fg">{ITEM_LABEL[item]}</span>
+                      <span className="font-mono text-[12px] text-subtle">
+                        {ITEM_TOOL_LABEL[item]}
                       </span>
-                    )}
+                      <InheritMark units={[unit(item)]} />
+                      {missing && (
+                        <span
+                          data-testid={`smart-missing-${item}`}
+                          title={`${SMART_NEEDS_MODEL}. Sem modelo, este item pede sua confirmação.`}
+                          className="ml-auto inline-flex items-center gap-1 text-[12px] text-warning"
+                        >
+                          <AlertTriangle className="size-3" /> sem modelo · pergunta
+                        </span>
+                      )}
+                    </div>
+                    <ModeSelector
+                      item={item}
+                      value={
+                        inh
+                          ? inh.isOwn(unit(item))
+                            ? effectiveMode(cfg, global, item)
+                            : null
+                          : (overrides[item] ?? null)
+                      }
+                      globalMode={inh ? inheritedMode(item) : global[item]}
+                      starLabel={inh ? `Herdado (${inh.source(unit(item))})` : undefined}
+                      smartUnavailable={!judge}
+                      onChange={(m) => set(item, m)}
+                      label={`Aprovação: ${ITEM_LABEL[item]}`}
+                      testId={`chat-mode-${item}`}
+                      stretch
+                    />
                   </div>
-                  <ModeSelector
-                    item={item}
-                    value={
-                      inh
-                        ? inh.isOwn(unit(item))
-                          ? effectiveMode(cfg, global, item)
-                          : null
-                        : (overrides[item] ?? null)
-                    }
-                    globalMode={inh ? inheritedMode(item) : global[item]}
-                    starLabel={inh ? `Herdado (${inh.source(unit(item))})` : undefined}
-                    smartUnavailable={!judge}
-                    onChange={(m) => set(item, m)}
-                    label={`Aprovação: ${ITEM_LABEL[item]}`}
-                    testId={`chat-mode-${item}`}
-                    stretch
-                  />
-                </div>
-              )
-            })}
+                )
+              })}
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
       {inh ? (
         <AcceptEditsRow
           value={
@@ -157,6 +168,7 @@ export function ChatApprovalSection({
         />
       ) : (
         <AcceptEditsRow
+          environment={!!cfg.mcpEnvironment}
           value={typeof cfg.acceptEditsInRoot === 'boolean' ? cfg.acceptEditsInRoot : null}
           globalValue={globalAccept}
           onChange={(v) => patch({ acceptEditsInRoot: v === globalAccept ? null : v })}
@@ -203,23 +215,26 @@ function AcceptEditsRow({
   value,
   globalValue,
   starLabel = '★ Padrão global',
+  environment,
   onChange
 }: {
+  environment?: boolean
   /** null = segue o herdado (global; no chat que herda a persona, o dela). */
   value: boolean | null
   globalValue: boolean
   starLabel?: string
   onChange: (v: boolean) => void
 }): React.JSX.Element {
+  const label = environment
+    ? 'Aceitar edições dentro da pasta'
+    : 'Aceitar edições dentro da raiz do chat'
   const shown = value ?? globalValue
   return (
     <div className="group-card">
       <div className="settings-row">
         <div className="mb-2 flex items-baseline gap-2">
-          <span className="text-[14px] leading-5 text-fg">
-            Aceitar edições dentro da raiz do chat
-          </span>
-          <HelpTip label="Aceitar edições dentro da raiz do chat" className="self-center">
+          <span className="text-[14px] leading-5 text-fg">{label}</span>
+          <HelpTip label={label} className="self-center">
             Ligado: escrever/editar arquivos cujo caminho (após seguir links) fica dentro da raiz
             roda sem perguntar e sem o juiz, em qualquer modo. Caminhos protegidos (.env,
             .git/hooks, ~/.ssh…) continuam perguntando.
@@ -229,7 +244,7 @@ function AcceptEditsRow({
         </div>
         <div
           role="radiogroup"
-          aria-label="Aceitar edições dentro da raiz do chat"
+          aria-label={label}
           data-testid="chat-accept-edits"
           data-inherit={value == null ? 'true' : undefined}
           className="seg seg-stretch"

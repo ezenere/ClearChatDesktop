@@ -2,7 +2,8 @@
 // executam (`python3 x.py`, `./run.sh`…), relativo ao diretório em que o comando vai rodar (o cwd
 // do shell da sessão; `cd dir && …` no começo da linha é seguido). Leitura limitada a 64 KiB, só
 // arquivo regular; binário/inexistente viram um aviso. A detecção é pura (@shared/scriptPreview).
-import { open, stat } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { open, readFile, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
 import { looksBinary, SCRIPT_PREVIEW, scriptHead } from '@shared/scriptPreview'
@@ -17,17 +18,41 @@ export function resolveScriptPath(p: string, dir: string): string {
   return isAbsolute(t) ? t : resolve(dir, t)
 }
 
-/** Lê o começo de um arquivo de script (≤ 64 KiB) e monta a prévia. Nunca lança. */
+/** Ambiente MCP: acima disto o script não é lido inteiro (e o card pergunta). */
+const FULL_MAX_BYTES = 4 * 1024 * 1024
+
+/**
+ * Lê o começo de um arquivo de script (≤ 64 KiB) e monta a prévia. Nunca lança. `full` (ambiente MCP):
+ * o arquivo inteiro, com o hash do que foi lido (`sameScripts` o reconfere antes de executar).
+ */
 export async function readScriptPreview(
   script: ApprovalScript,
-  dir: string
+  dir: string,
+  full = false
 ): Promise<ApprovalScript> {
   if (script.status !== 'pending' || !script.path) return script
   const resolved = resolveScriptPath(script.path, dir)
-  const out: ApprovalScript = { ...script, resolved }
+  const out: ApprovalScript = { ...script, resolved, ...(full ? { full: true } : {}) }
   try {
     const st = await stat(resolved)
     if (!st.isFile()) return { ...out, status: 'notfile' }
+    if (full) {
+      if (st.size > FULL_MAX_BYTES)
+        return { ...out, status: 'error', sha: `${st.size}:${st.mtimeMs}:${st.ino}` }
+      const buf = await readFile(resolved)
+      const sha = createHash('sha256').update(buf).digest('hex')
+      const text = buf.toString('utf8')
+      if (looksBinary(text)) return { ...out, status: 'binary', sha }
+      const h = scriptHead(text, SCRIPT_PREVIEW.fullLines, SCRIPT_PREVIEW.fullChars)
+      return {
+        ...out,
+        status: 'ok',
+        sha,
+        content: h.head,
+        lines: h.lines,
+        ...(h.truncated ? { truncated: true } : {})
+      }
+    }
     const fh = await open(resolved, 'r')
     try {
       const len = Math.min(st.size, SCRIPT_PREVIEW.readBytes)
@@ -59,7 +84,8 @@ export async function readScriptPreview(
  */
 export async function fillScriptPreviews(
   check: ApprovalCheck,
-  dir: string
+  dir: string,
+  full = false
 ): Promise<ApprovalCheck> {
   if (!check.items.some((i) => i.script?.status === 'pending')) return check
   let cur = dir
@@ -69,9 +95,31 @@ export async function fillScriptPreviews(
     if (cd) cur = resolveScriptPath(cd[1], cur)
     items.push(
       it.script?.status === 'pending'
-        ? { ...it, script: await readScriptPreview(it.script, cur) }
+        ? { ...it, script: await readScriptPreview(it.script, cur, full) }
         : it
     )
   }
   return { ...check, items }
+}
+
+/** Os scripts do comando ainda são os que o juiz ou você viram (`seen`, lido com `full`)? */
+export async function sameScripts(seen: ApprovalCheck, dir: string): Promise<boolean> {
+  const again = await fillScriptPreviews(
+    {
+      ...seen,
+      items: seen.items.map((it) =>
+        it.script?.resolved ? { ...it, script: { ...it.script, status: 'pending' as const } } : it
+      )
+    },
+    dir,
+    true
+  )
+  return again.items.every((it, i) => {
+    const old = seen.items[i].script
+    return (
+      it.script?.resolved === old?.resolved &&
+      it.script?.sha === old?.sha &&
+      it.script?.status === old?.status
+    )
+  })
 }

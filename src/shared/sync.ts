@@ -10,7 +10,7 @@ export const OFFICIAL_SYNC_LABEL = 'clear.ezenere.com'
 /** Faixa de versões do protocolo que este app fala. */
 export const SYNC_PROTOCOL = 1
 /** Versão do contrato que este app implementa (docs/SYNC_PROTOCOL.md; vai no `host.env`, §8.6). */
-export const SYNC_PROTOCOL_VERSION = '1.29.0'
+export const SYNC_PROTOCOL_VERSION = '1.30.0'
 
 export type SyncServerKind = 'official' | 'self'
 
@@ -97,6 +97,19 @@ export interface SyncStatus {
    * padrão deste dispositivo (a última escolha, §23.1).
    */
   live: { supported: boolean; newChatStorage: NewChatStorage }
+  /**
+   * Acesso de um assistente externo aos ambientes MCP DESTE computador (§25, 1.30.0; ausente no
+   * celular): `available` = o servidor aceita. Local, desligado por padrão.
+   */
+  mcp?: { available: boolean; enabled: boolean }
+}
+
+/** Chave do acesso por MCP da conta (§25.1). `key` só vem ao gerar. */
+export interface McpKeyInfo {
+  url: string
+  created_at: string | null
+  last_used_at: string | null
+  key?: string
 }
 
 /** Modo de um chat no host (§23.2; coluna local `chats.storage`, NULL = online). */

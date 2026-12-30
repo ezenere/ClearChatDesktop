@@ -15,3 +15,8 @@ export function connectionLabel(s: SyncStatus): {
     return { text: `Enviando ${s.pending} mudança${s.pending > 1 ? 's' : ''}`, tone: 'busy' }
   return { text: 'Sincronizado', tone: 'ok' }
 }
+
+/** Resumo da página "Assistente externo (MCP)" (Configurações → Conta). */
+export function mcpSummary(status: SyncStatus): string | { text: string; changed: boolean } {
+  return status.mcp?.enabled ? { text: 'ligado', changed: true } : 'desligado'
+}

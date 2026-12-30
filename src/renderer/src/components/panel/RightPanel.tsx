@@ -1,6 +1,7 @@
 // Painel direito (2026-12-04): só a árvore de pastas do chat. As configurações do chat foram para o
 // modal (⚙ aqui, "Propriedades" no chat da lista — components/config/ChatConfigModal.tsx).
 import { Braces, FolderTree, Settings2, X } from 'lucide-react'
+import { isEnvironment } from '@shared/mcpEnvironment'
 import type { Chat } from '@shared/types'
 import { cn } from '../../lib/format'
 import { PANEL_DEFAULT_WIDTH, PANEL_MIN_WIDTH } from '../../lib/panelLayout'
@@ -60,7 +61,7 @@ export function RightPanel({
           <FolderTree aria-hidden className="size-4 shrink-0 text-subtle" />
           Arquivos
         </h2>
-        {!remote && (
+        {!remote && !isEnvironment(chat) && (
           <IconButton
             label="Ver request"
             size="sm"
@@ -71,7 +72,7 @@ export function RightPanel({
           </IconButton>
         )}
         <IconButton
-          label="Configurações do chat"
+          label={isEnvironment(chat) ? 'Definições do ambiente' : 'Configurações do chat'}
           size="sm"
           side="bottom"
           data-testid="open-chat-config"

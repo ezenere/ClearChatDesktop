@@ -2,6 +2,7 @@
 // agenda a geração quando um chat novo recebe a 1ª mensagem digitada (sem esperar: o turno do
 // agente não atrasa); o header do chat pede "Gerar título" (IPC chats.generateTitle).
 // Ver SPEC.md → "Título automático".
+import { isEnvironment } from '@shared/mcpEnvironment'
 import {
   AUTO_TITLE_DEFAULTS,
   AUTO_TITLE_MEMORY_HEADER,
@@ -113,6 +114,7 @@ export function generateTitleNow(chatId: string): Promise<Chat> {
       throw new Error('Escolha o “Modelo para o título” em Configurações → Novos chats.')
     const chat = chatsRepo.get(chatId)
     if (!chat) throw new Error('Chat não encontrado.')
+    if (isEnvironment(chat)) throw new Error('Um ambiente MCP não tem título automático.')
     const first = firstUserMessage(chat)
     if (!first) throw new Error('O chat ainda não tem mensagem para dar nome.')
     const out = await runAutoTitle(

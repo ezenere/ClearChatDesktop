@@ -1,4 +1,5 @@
 // Repositórios sobre o SQLite (db.ts). Tudo síncrono (better-sqlite3).
+import { environmentConfig } from '@shared/mcpEnvironment'
 import { randomUUID } from 'crypto'
 import { homedir } from 'os'
 import { getDb } from './db'
@@ -861,6 +862,13 @@ export const chatsRepo = {
       config = { ...base, ...rest, params: mergeParams(base.params, inCfg.params) }
     }
     if (!config.cwd) config.cwd = homedir()
+    if (config.mcpEnvironment) {
+      Object.assign(config, environmentConfig(config.mcpEnvironment), {
+        confineToRoot: inCfg.confineToRoot !== false
+      })
+      delete config.presetId
+      delete config.overrides
+    }
 
     const now = Date.now()
     const chatId = randomUUID()
@@ -885,6 +893,17 @@ export const chatsRepo = {
     const session = tx()
     return { chat: chatsRepo.get(chatId)!, session }
   },
+  /** Ids dos ambientes MCP (@shared/mcpEnvironment), os mais recentes primeiro. */
+  environmentIds(): string[] {
+    return (
+      getDb()
+        .prepare(
+          `SELECT id FROM chats WHERE json_valid(config_json)
+             AND json_type(config_json, '$.mcpEnvironment') = 'object' ORDER BY updated_at DESC`
+        )
+        .all() as { id: string }[]
+    ).map((r) => r.id)
+  },
   /**
    * Atualiza título/config. A config é um patch sobre a config EFETIVA com a semântica da herança
    * (@shared/chatInherit → applyChatConfigPatch): sem `overrides` = edição (as unidades tocadas
@@ -908,6 +927,14 @@ export const chatsRepo = {
       if ('autoApprove' in raw && definedCfg.smartApprove && !raw.smartApprove)
         delete definedCfg.smartApprove
       if (patch.config.params !== undefined) definedCfg.params = patch.config.params
+      // um chat não vira ambiente MCP nem o contrário; o que é fixo no ambiente continua fixo
+      if (cur.config.mcpEnvironment) {
+        Object.assign(
+          definedCfg,
+          environmentConfig(definedCfg.mcpEnvironment ?? cur.config.mcpEnvironment)
+        )
+        delete definedCfg.presetId
+      } else delete definedCfg.mcpEnvironment
       // smartApprove legado (enabled/tools, ≤ 0.4.0) no patch → modos por item
       record = migrateSmartApproveConfig(
         applyChatConfigPatch(record, definedCfg, patchContext(id)),

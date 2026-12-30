@@ -6,6 +6,7 @@
 import { AlertTriangle, FlaskConical, X } from 'lucide-react'
 import { useState } from 'react'
 import { DEFAULT_SMART_APPROVE_PROMPT, DEFAULT_SMART_APPROVE_TEMPLATE } from '@shared/defaults'
+import { itemsIn } from '@shared/mcpEnvironment'
 import { SIDE_THINKING } from '@shared/sideReasoning'
 import {
   buildJudgeMessages,
@@ -194,7 +195,9 @@ export function SmartApproveSection({
 
   const global = useStore((s) => s.approvalSettings.modes)
   const smartDefaults = useStore((s) => s.approvalSettings.smart)
-  const smartItems = APPROVAL_ITEMS.filter((i) => effectiveMode(cfg, global, i) === 'smart')
+  const smartItems = itemsIn(cfg, APPROVAL_ITEMS).filter(
+    (i) => effectiveMode(cfg, global, i) === 'smart'
+  )
 
   const runTest = async (): Promise<void> => {
     setTesting(true)

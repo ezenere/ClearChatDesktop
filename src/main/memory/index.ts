@@ -1,5 +1,6 @@
 // Memória modular — API do main (handlers IPC, runner, request). Liga o serviço (service.ts) ao
 // banco do app e aos eventos. Ver SPEC.md → "Memória".
+import { isEnvironment } from '@shared/mcpEnvironment'
 import type {
   Memory,
   MemoryCollection,
@@ -142,6 +143,7 @@ async function extract(
 ): Promise<MemoryExtractionResult> {
   const { session, chat } = sessionAndChat(sessionId)
   if (session.depth !== 0) throw new Error('A extração de memórias só roda na sessão principal.')
+  if (isEnvironment(chat)) throw new Error('Um ambiente MCP não grava memórias.')
   const svc = memoryService()
   const cfg = svc.active(chat, session).config.extraction
   const providerId = cfg.model

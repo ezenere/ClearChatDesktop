@@ -343,6 +343,19 @@ export interface ChatConfig {
    * chat). Ver SYNC_PROTOCOL.md §4.3.6.
    */
   overrides?: Record<string, true>
+  /**
+   * Este registro é um AMBIENTE MCP (protocolo 1.30.0, §25; @shared/mcpEnvironment), não uma conversa:
+   * um assistente externo usa a pasta dele, com as aprovações dele. Nenhum modelo roda aqui (fora o
+   * juiz do Smart-Approve). Definido ao criar; fica só neste computador (`storage` = live).
+   */
+  mcpEnvironment?: McpEnvironment
+}
+
+export interface McpEnvironment {
+  /** Para que serve (escrito pelo usuário): o assistente e o juiz do Smart-Approve leem. */
+  purpose: string
+  /** Pausado: o assistente não o alcança. */
+  paused?: boolean
 }
 
 /** Rótulos que o juiz do Smart-Approve deve responder na 1ª linha. */
@@ -1012,10 +1025,15 @@ export interface ApprovalScript {
   partial?: boolean
   /** `content` é só o começo (há mais linhas/chars). */
   truncated?: boolean
+  /** Ambiente MCP: `content` vai inteiro ao juiz e `sha` (do arquivo) é reconferido antes de rodar. */
+  full?: boolean
+  sha?: string
 }
 
 export interface ApprovalCheck {
   item: ApprovalItem
+  /** Ambiente MCP: gravados pelo assistente e ainda não vistos (o comando pode executá-los). */
+  files?: string[]
   items: ApprovalCheckItem[]
 }
 
@@ -1058,6 +1076,8 @@ export interface ApprovalRequest {
   smartMissing?: boolean
   /** Pergunta porque toca um caminho protegido (o card mostra "caminho protegido"). */
   protectedPath?: string
+  /** Ambiente MCP: pergunta porque o caminho (resolvido) fica fora da pasta. */
+  outsidePath?: string
 }
 
 // ---- Questionário (tool ask_user) — ver SPEC.md → "Questionário (ask_user)" ----

@@ -1,0 +1,189 @@
+// Barra lateral › Ambientes MCP (protocolo 1.30.0, @shared/mcpEnvironment): as pastas deste computador
+// que um assistente externo usa. Aparece com o acesso ligado (Configurações → Conta) ou se já há algum.
+import { FolderOpen, Plus } from 'lucide-react'
+import { useState, type ReactNode } from 'react'
+import { PURPOSE_MAX_CHARS } from '@shared/mcpEnvironment'
+import type { Chat } from '@shared/types'
+import { api } from '../../lib/api'
+import { compactPath } from '../../lib/format'
+import { initialPresetId, newChatBase, resolvePreset } from '../../lib/presets'
+import { useStore } from '../../store'
+import { ToggleRow } from '../panel/fields'
+import { Button, IconButton, Label } from '../ui/controls'
+import { Modal } from '../ui/layers'
+
+export function EnvironmentList({
+  environments,
+  children
+}: {
+  environments: Chat[]
+  /** As linhas (as mesmas dos chats). */
+  children: ReactNode
+}): React.JSX.Element | null {
+  const enabled = useStore((s) => !!s.sync?.mcp?.enabled)
+  const [open, setOpen] = useState(false)
+  if (!enabled && !environments.length) return null
+  return (
+    <div data-testid="environments">
+      <div className="flex items-center pt-2 pr-3 pb-1 pl-5 text-[13px] text-subtle">
+        <span className="flex-1">Ambientes MCP</span>
+        <IconButton
+          label="Novo ambiente MCP"
+          size="xs"
+          data-testid="new-environment"
+          onClick={() => setOpen(true)}
+        >
+          <Plus />
+        </IconButton>
+      </div>
+      <div className="max-h-[30vh] space-y-0.5 overflow-y-auto px-2">
+        {environments.length ? (
+          children
+        ) : (
+          <p className="px-3 py-1 text-[13px] leading-relaxed text-subtle">
+            Nenhum ainda. Crie um para o assistente trabalhar.
+          </p>
+        )}
+      </div>
+      {open && <NewEnvironment onClose={() => setOpen(false)} />}
+    </div>
+  )
+}
+
+function NewEnvironment({ onClose }: { onClose: () => void }): React.JSX.Element {
+  const settings = useStore((s) => s.settings)
+  const providers = useStore((s) => s.providers)
+  const presets = useStore((s) => s.presets)
+  const homeDir = useStore((s) => s.homeDir)
+  const createChat = useStore((s) => s.createChat)
+  const run = useStore((s) => s.run)
+  const [title, setTitle] = useState('')
+  const [cwd, setCwd] = useState('')
+  const [purpose, setPurpose] = useState('')
+  const [ask, setAsk] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const pick = async (): Promise<void> => {
+    const dir = await run(() => api.fs.pickDirectory(), 'Erro ao escolher pasta')
+    if (!dir) return
+    setCwd(dir)
+    if (!title.trim()) setTitle(dir.split(/[\\/]/).filter(Boolean).pop() ?? '')
+  }
+  const create = async (): Promise<void> => {
+    setBusy(true)
+    // começa com o Smart-Approve da persona padrão (sem ele, tudo perguntaria)
+    const id = initialPresetId(presets, settings.defaultPresetId)
+    const base = resolvePreset(
+      newChatBase(settings, providers, homeDir),
+      presets.find((p) => p.id === id) ?? null,
+      providers
+    )
+    const chat = await createChat({
+      title: title.trim(),
+      config: {
+        cwd,
+        mcpEnvironment: { purpose: purpose.trim() },
+        confineToRoot: ask,
+        ...(base.smartApprove ? { smartApprove: base.smartApprove } : {})
+      }
+    })
+    setBusy(false)
+    if (chat) onClose()
+  }
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="Novo ambiente MCP"
+      width={520}
+      testId="new-environment-dialog"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            Cancelar
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!cwd || !title.trim()}
+            loading={busy}
+            onClick={() => void create()}
+          >
+            Criar
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <div>
+          <Label help="O terminal começa aqui.">Pasta</Label>
+          <button
+            type="button"
+            data-testid="environment-root"
+            onClick={() => void pick()}
+            className="field group flex h-9 w-full min-w-0 items-center gap-2.5 text-left"
+          >
+            <FolderOpen className="size-4 shrink-0 text-subtle group-hover:text-fg" />
+            <span className="min-w-0 flex-1 truncate font-mono text-[12.5px]" title={cwd}>
+              {cwd ? (
+                compactPath(cwd, homeDir, 60)
+              ) : (
+                <span className="font-sans text-subtle">Escolher pasta…</span>
+              )}
+            </span>
+          </button>
+        </div>
+        <div>
+          <Label>Nome</Label>
+          <input
+            className="field"
+            aria-label="Nome do ambiente"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
+        <PurposeField value={purpose} onChange={setPurpose} />
+        <AskOutside checked={ask} onChange={setAsk} />
+      </div>
+    </Modal>
+  )
+}
+
+export function AskOutside(props: {
+  checked: boolean
+  onChange: (on: boolean) => void
+}): React.JSX.Element {
+  return (
+    <ToggleRow
+      label="Perguntar antes de sair da pasta"
+      help="Vale para ler e gravar arquivos; no terminal, quem decide são as aprovações. Desligado, só segredos, chaves e arquivos de inicialização do terminal perguntam."
+      {...props}
+    />
+  )
+}
+
+export function PurposeField({
+  value,
+  onChange,
+  onBlur
+}: {
+  value: string
+  onChange: (v: string) => void
+  onBlur?: () => void
+}): React.JSX.Element {
+  return (
+    <div>
+      <Label help="O assistente lê isto ao listar os ambientes, e o Smart-Approve usa para decidir o que faz parte do trabalho.">
+        Para que serve
+      </Label>
+      <textarea
+        className="field text-[13px] leading-relaxed"
+        aria-label="Para que serve o ambiente"
+        rows={4}
+        maxLength={PURPOSE_MAX_CHARS}
+        placeholder="Ex.: atualizar o repositório, treinar o modelo na placa de vídeo e me dizer o resultado"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+      />
+    </div>
+  )
+}
