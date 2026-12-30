@@ -2,7 +2,6 @@
 // que um assistente externo usa. Aparece com o acesso ligado (Configurações → Conta) ou se já há algum.
 import { FolderOpen, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
-import { PURPOSE_MAX_CHARS } from '@shared/mcpEnvironment'
 import type { Chat } from '@shared/types'
 import { api } from '../../lib/api'
 import { compactPath } from '../../lib/format'
@@ -178,7 +177,6 @@ export function PurposeField({
         className="field text-[13px] leading-relaxed"
         aria-label="Para que serve o ambiente"
         rows={4}
-        maxLength={PURPOSE_MAX_CHARS}
         placeholder="Ex.: atualizar o repositório, treinar o modelo na placa de vídeo e me dizer o resultado"
         value={value}
         onChange={(e) => onChange(e.target.value)}

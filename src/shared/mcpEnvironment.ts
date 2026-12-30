@@ -12,13 +12,12 @@ import type { ShellCommand } from './shellParse'
 import type {
   ApprovalCheck,
   ApprovalItem,
+  ApprovalScript,
   Chat,
   ChatConfig,
   McpEnvironment,
   ToolName
 } from './types'
-
-export const PURPOSE_MAX_CHARS = 2000
 
 export const isEnvironment = (chat: Pick<Chat, 'config'> | null | undefined): boolean =>
   !!chat?.config.mcpEnvironment
@@ -50,7 +49,7 @@ export const itemsIn = (
 export function normalizeEnvironment(v: unknown): McpEnvironment {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
   return {
-    purpose: typeof o.purpose === 'string' ? o.purpose.slice(0, PURPOSE_MAX_CHARS) : '',
+    purpose: typeof o.purpose === 'string' ? o.purpose : '',
     ...(o.paused === true ? { paused: true } : {})
   }
 }
@@ -71,9 +70,24 @@ const BRINGS_FILES =
 const MOVES_DIR =
   /(?:^|[\s;&|(])(?:pushd|popd)\b|\benv\b[^;&|\n]*\s(?:-C|--chdir)|(?:^|[\s;&|(])cd\s+-\S/
 
+/** Por que o card aparece; `at` = o sub-comando culpado (sem ele, vale para o comando inteiro). */
+export interface MustAsk {
+  why: string
+  at?: number
+}
+
+const UNREADABLE: Partial<Record<ApprovalScript['status'], string>> = {
+  missing: 'ainda não existe: não dá para ver o que vai rodar',
+  binary: 'é binário: não dá para ver o que vai rodar',
+  notfile: 'não é um arquivo comum',
+  remote: 'fica em outra máquina: não dá para ver o que vai rodar',
+  error: 'é grande demais ou não abre: não dá para ver o que vai rodar'
+}
+
 /**
  * O script mostrado no pedido pode não ser o que vai rodar, ou não dá para vê-lo inteiro? Devolve por quê
- * (o card pergunta) ou null. `check` com os scripts lidos inteiros; `cmds` = os mesmos sub-comandos, na
+ * e em qual sub-comando (o card pergunta) ou null. Um programa compilado chamado direto não conta: não há
+ * texto a ver, o juiz recebe o que ele é, e o código-fonte que o assistente gravou é mostrado à parte. `check` com os scripts lidos inteiros; `cmds` = os mesmos sub-comandos, na
  * mesma ordem; `known` = essa versão já foi liberada antes.
  */
 export function hiddenScript(
@@ -82,24 +96,32 @@ export function hiddenScript(
   cmds: readonly ShellCommand[],
   ctx: SafetyCtx,
   known: (sha: string) => boolean
-): string | null {
+): MustAsk | null {
   let cwd = ctx.cwd
   const changed: string[] = []
   let brings = false
-  for (const [i, it] of check.items.entries()) {
-    const cmd = cmds[i]
+  for (const [at, it] of check.items.entries()) {
+    const cmd = cmds[at]
     const s = it.script
     if (s && s.status !== 'inline') {
       const name = s.path ?? 'o script'
       if (brings)
-        return `baixa ou troca arquivos e executa ${name} no mesmo comando (separado, dá para ver o que vai rodar)`
+        return {
+          at,
+          why: `baixa ou troca arquivos e executa ${name} no mesmo comando (separado, dá para ver o que vai rodar)`
+        }
       if (s.resolved && changed.some((t) => isInsideRoot(t, s.resolved!)))
-        return `troca ${name} e o executa no mesmo comando`
+        return { at, why: `troca ${name} e o executa no mesmo comando` }
       if (MOVES_DIR.test(command) && !/^[/~]/.test(name))
-        return `muda de pasta de um jeito que não dá para seguir: ${name} pode ser outro arquivo`
-      if (!(s.sha && known(s.sha))) {
-        if (s.status !== 'ok') return `não dá para ler ${name}`
-        if (s.truncated) return `${name} é longo demais para o Smart-Approve ver inteiro`
+        return {
+          at,
+          why: `muda de pasta de um jeito que não dá para seguir: ${name} pode ser outro arquivo`
+        }
+      const program = !!s.exe && cmd?.tokens[0] === s.path
+      if (!program && !(s.sha && known(s.sha))) {
+        if (s.status !== 'ok') return { at, why: `${name} ${UNREADABLE[s.status] ?? 'não abre'}` }
+        if (s.truncated)
+          return { at, why: `${name} é longo demais para o Smart-Approve ver inteiro` }
       }
     }
     brings ||= BRINGS_FILES.test(it.text)

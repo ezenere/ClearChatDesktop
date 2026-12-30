@@ -1028,6 +1028,8 @@ export interface ApprovalScript {
   /** Ambiente MCP: `content` vai inteiro ao juiz e `sha` (do arquivo) é reconferido antes de rodar. */
   full?: boolean
   sha?: string
+  /** Ambiente MCP: é um programa compilado (não há texto a mostrar) — tamanho e quando foi gerado. */
+  exe?: { bytes: number; at: number }
 }
 
 export interface ApprovalCheck {

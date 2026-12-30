@@ -22,6 +22,35 @@ export function resolveScriptPath(p: string, dir: string): string {
 const FULL_MAX_BYTES = 4 * 1024 * 1024
 
 /**
+ * Programa compilado deste sistema, pelo cabeçalho inteiro: só os primeiros bytes não bastam, porque o
+ * shell executa como script um arquivo de texto que finja ser um.
+ */
+export function isCompiled(head: Buffer, platform: NodeJS.Platform = process.platform): boolean {
+  if (head.length < 64) return false
+  if (platform === 'win32') return head.toString('latin1', 0, 2) === 'MZ' && head.includes(0)
+  if (platform === 'darwin')
+    return ['cffaedfe', 'cafebabe'].includes(head.toString('hex', 0, 4)) && head.includes(0)
+  return (
+    head.toString('latin1', 0, 4) === '\x7fELF' &&
+    [1, 2].includes(head[4]) &&
+    [1, 2].includes(head[5]) &&
+    head[6] === 1 &&
+    [0, 3].includes(head[7]) &&
+    head.subarray(8, 16).every((b) => b === 0)
+  )
+}
+
+async function readHead(path: string): Promise<Buffer> {
+  const fh = await open(path, 'r')
+  try {
+    const { buffer, bytesRead } = await fh.read(Buffer.alloc(64), 0, 64, 0)
+    return buffer.subarray(0, bytesRead)
+  } finally {
+    await fh.close()
+  }
+}
+
+/**
  * Lê o começo de um arquivo de script (≤ 64 KiB) e monta a prévia. Nunca lança. `full` (ambiente MCP):
  * o arquivo inteiro, com o hash do que foi lido (`sameScripts` o reconfere antes de executar).
  */
@@ -37,12 +66,20 @@ export async function readScriptPreview(
     const st = await stat(resolved)
     if (!st.isFile()) return { ...out, status: 'notfile' }
     if (full) {
+      const exe = isCompiled(await readHead(resolved))
+        ? { exe: { bytes: st.size, at: st.mtimeMs } }
+        : {}
       if (st.size > FULL_MAX_BYTES)
-        return { ...out, status: 'error', sha: `${st.size}:${st.mtimeMs}:${st.ino}` }
+        return {
+          ...out,
+          ...exe,
+          status: exe.exe ? 'binary' : 'error',
+          sha: `${st.size}:${st.ctimeMs}:${st.ino}`
+        }
       const buf = await readFile(resolved)
       const sha = createHash('sha256').update(buf).digest('hex')
       const text = buf.toString('utf8')
-      if (looksBinary(text)) return { ...out, status: 'binary', sha }
+      if (exe.exe || looksBinary(text)) return { ...out, ...exe, status: 'binary', sha }
       const h = scriptHead(text, SCRIPT_PREVIEW.fullLines, SCRIPT_PREVIEW.fullChars)
       return {
         ...out,

@@ -282,7 +282,7 @@ import {
   secretRule,
   type SafetyCtx
 } from '@shared/approvalSafety'
-import { hiddenScript, isEnvironment, onlyReads } from '@shared/mcpEnvironment'
+import { hiddenScript, isEnvironment, onlyReads, type MustAsk } from '@shared/mcpEnvironment'
 import { analyzeShell } from '@shared/shellParse'
 import { markSeen, sameFiles, unseenFiles, wasSeen, type UnseenFile } from '../mcpReview'
 import { capturedTextFor, effectiveAcceptEdits, effectiveEnvironment } from '@shared/contextCapture'
@@ -2309,7 +2309,7 @@ async function listsGate(
   /** Regras fixas (leitura sempre liberada, caminhos protegidos). */
   safety: SafetyCtx = {},
   /** Ambiente MCP: por que o card aparece mesmo com tudo na whitelist. */
-  mustAsk?: string,
+  mustAsk?: MustAsk,
   /** Ambiente MCP: gravados pelo assistente e ainda não vistos (o card os lista). */
   files: string[] = []
 ): Promise<{
@@ -2324,12 +2324,16 @@ async function listsGate(
       ev.allAllowed = false
       ev.check = {
         ...ev.check,
-        items: ev.check.items.map((it) => ({
-          ...it,
-          entry: undefined,
-          verdict: 'ask' as const,
-          reason: it.reason ?? mustAsk
-        }))
+        items: ev.check.items.map((it, i) =>
+          mustAsk.at !== undefined && mustAsk.at !== i
+            ? it
+            : {
+                ...it,
+                entry: undefined,
+                verdict: 'ask' as const,
+                reason: it.reason ?? mustAsk.why
+              }
+        )
       }
     }
     const allowed = ev.check.items
@@ -2750,7 +2754,7 @@ async function executeTool(
   const environment = isEnvironment(chat)
   /** Ambiente MCP: o que o juiz ou você viram do comando (reconferido antes de rodar). */
   let seen: ApprovalCheck | undefined
-  let mustAsk: string | undefined
+  let mustAsk: MustAsk | undefined
   let route =
     name === 'ask_user'
       ? { kind: 'run' as const }
@@ -2916,9 +2920,10 @@ async function executeTool(
     if (!onlyReads(cmds, safety)) {
       const u = await unseenFiles(chat.id, chat.config.cwd, messagesRepo.path(session.id))
       unseen = u.files
-      if (u.tooBig) mustAsk ??= 'o assistente gravou mais do que o Smart-Approve consegue ver'
+      if (u.tooBig)
+        mustAsk ??= { why: 'o assistente gravou mais do que o Smart-Approve consegue ver' }
       else if (unseen.length && ev.allAllowed && route.kind === 'lists')
-        mustAsk ??= 'pode executar arquivos que o assistente gravou e você ainda não viu'
+        mustAsk ??= { why: 'pode executar arquivos que o assistente gravou e você ainda não viu' }
     }
     // a pergunta simples (Smart-Approve sem modelo) não mostra os scripts: usa o card das listas
     if (mustAsk || route.kind === 'user') route = { kind: 'lists' }
@@ -3031,7 +3036,7 @@ async function executeTool(
       } else if (smartCheck && smartCheck.items.some((i) => i.verdict !== 'allow')) {
         route = { kind: 'lists' }
       } else if (environment && smartCheck) {
-        mustAsk = 'o Smart-Approve pediu a sua decisão'
+        mustAsk = { why: 'o Smart-Approve pediu a sua decisão' }
         route = { kind: 'lists' }
       } else {
         // sem item pendente nas listas (tudo na whitelist + "consultar também"): pergunta simples

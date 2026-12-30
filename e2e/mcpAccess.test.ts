@@ -226,6 +226,23 @@ test('só os ambientes abertos: chat comum, pausado, pasta pessoal inteira e des
   assert.ok((await m.inEnv(ok)('read_file', { path: 'a.txt' })).error)
 })
 
+test('descrição sem limite de tamanho: guardada e entregue inteira, sem esconder os outros ambientes', async () => {
+  const long = `INICIO\n${'regra do projeto; '.repeat(5500)}\nFIM`
+  assert.ok(long.length > 90_000)
+  const big = newEnv({ mcpEnvironment: { purpose: long } })
+  const small = newEnv({ mcpEnvironment: { purpose: 'curta' } })
+  assert.equal(repo.chatsRepo.get(big.id)!.config.mcpEnvironment!.purpose, long)
+  const m = access()
+  const { text } = await m.call('list_environments')
+  assert.ok(text.includes(long), 'inteira, com as quebras de linha')
+  // maior que o teto de um resultado: só o fim dela é cortado
+  repo.chatsRepo.update(big.id, {
+    config: { mcpEnvironment: { purpose: long + 'x'.repeat(200_000) } } as any
+  })
+  const cut = (await m.call('list_environments')).text
+  for (const x of [big.id, small.id, 'curta', 'FIM', '[cortado']) assert.ok(cut.includes(x), x)
+})
+
 test('nenhum modelo roda num ambiente, e os agentes dos chats não o veem', async () => {
   const before = modelCalls
   const e = newEnv()
@@ -393,6 +410,42 @@ test('Smart-Approve: sabe que é de fora e para que serve; o que ele não vê in
     await asks(c, /mesmo comando/)
   for (const c of ['pushd x; bash b.sh', 'env -C x bash b.sh', 'cd -- x && bash b.sh'])
     await asks(c, /muda de pasta/)
+})
+
+test('programa compilado vai ao Smart-Approve, mesmo grande e recompilado; o que finge ser um pergunta', async () => {
+  const e = newEnv(smart())
+  const call = access().inEnv(e)
+  const build = (pad: number): void => {
+    // (o resto do arquivo não atrapalha um ELF)
+    const elf = readFileSync('/usr/bin/true')
+    writeFileSync(join(e.root, 'app'), Buffer.concat([elf, Buffer.alloc(pad)]), { mode: 0o755 })
+  }
+  for (const pad of [0, 5 * 1024 * 1024, 5 * 1024 * 1024 + 1]) {
+    build(pad)
+    const r = await call('shell', { command: `cd ${e.root} && ./app -ltc 2>&1 | tail -4` })
+    assert.match(r.text, /exit code: 0/)
+    assert.match(judge.saw, /\.\/app: compiled program \([\d.]+ MB, built 20/)
+  }
+  const card = async (command: string): Promise<any[]> => {
+    const r = await call('shell', { command })
+    assert.match(r.text, /Esperando o usuário aprovar/, command)
+    const { items } = approvals(e.id)[0].check
+    runner.approve(approvals(e.id)[0].id, 'deny')
+    await call('check_call', { call_id: callId(r.text) })
+    return items
+  }
+  // o motivo fica só no sub-comando culpado
+  build(7)
+  const items = await card(`cd ${e.root} && bash app | tail -4`)
+  assert.deepEqual(
+    items.map((i) => !!i.reason),
+    [false, true, false]
+  )
+  // texto com cara de ELF: o shell o executaria como script
+  writeFileSync(join(e.root, 'falso'), '\x7fELF\ntouch EXECUTOU\n\0', { mode: 0o755 })
+  assert.match((await card('./falso'))[0].reason, /binário/)
+  assert.match((await card('./nada'))[0].reason, /ainda não existe/)
+  assert.ok(!existsSync(join(e.root, 'EXECUTOU')))
 })
 
 test('o script trocado enquanto roda não muda o que foi aprovado', async () => {

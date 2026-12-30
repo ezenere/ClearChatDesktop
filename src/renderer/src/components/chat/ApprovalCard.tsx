@@ -32,7 +32,7 @@ import type {
   ApprovalRequest,
   ApprovalScript
 } from '@shared/types'
-import { cn } from '../../lib/format'
+import { cn, formatBytes, relativeTime } from '../../lib/format'
 import { useStore } from '../../store'
 import { ListEntryEditor, SmartMissingNote } from '../approvals/ApprovalControls'
 import { Button } from '../ui/controls'
@@ -464,7 +464,9 @@ function ScriptPreview({ script }: { script: ApprovalScript }): React.JSX.Elemen
   // como escrito no comando (curto); o caminho resolvido fica no title
   const path = script.path ?? ''
   const full = script.resolved ?? path
-  const note = SCRIPT_NOTE[script.status]
+  const note = script.exe
+    ? `programa compilado (${formatBytes(script.exe.bytes)}, gerado ${relativeTime(script.exe.at)})`
+    : SCRIPT_NOTE[script.status]
   if (note)
     return (
       <p

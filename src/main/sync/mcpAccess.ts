@@ -422,21 +422,30 @@ export class McpAccess {
     )
   }
 
+  /** Primeiro todos os ambientes; as descrições (sem limite de tamanho) vêm depois, inteiras. */
   private listText(): string {
-    const rows = (this.enabled() ? this.runner!.environments() : [])
-      .filter((e) => this.open(e))
-      .map((e) => {
-        const jobs = this.runner!.jobs(e.id).filter((j) => j.status === 'running')
-        return [
-          `- environment_id: ${e.id}`,
-          `nome: ${e.title}`,
-          `pasta: ${e.root}`,
-          `fora da pasta: ${e.anywhere ? 'liberado' : 'o usuário aprova cada arquivo'}`,
-          `para que serve: ${e.purpose.trim().replace(/\s*\n\s*/g, ' ') || '(o usuário não disse)'}`,
-          ...(jobs.length ? [`comandos em segundo plano: ${jobs.map(jobText).join('; ')}`] : [])
-        ].join('\n  ')
-      })
-    return `computador: ${this.engine.deviceName} (${this.engine.deps.platform})\n${rows.join('\n') || '(nenhum ambiente aberto)'}`
+    const envs = (this.enabled() ? this.runner!.environments() : []).filter((e) => this.open(e))
+    const rows = envs.map((e) => {
+      const jobs = this.runner!.jobs(e.id).filter((j) => j.status === 'running')
+      return [
+        `- environment_id: ${e.id}`,
+        `nome: ${e.title}`,
+        `pasta: ${e.root}`,
+        `fora da pasta: ${e.anywhere ? 'liberado' : 'o usuário aprova cada arquivo'}`,
+        ...(jobs.length ? [`comandos em segundo plano: ${jobs.map(jobText).join('; ')}`] : [])
+      ].join('\n  ')
+    })
+    const purposes = envs
+      .toSorted((x, y) => x.purpose.length - y.purpose.length)
+      .map(
+        (e) =>
+          `Para que serve "${e.title}" (${e.id}):\n${e.purpose.trim() || '(o usuário não disse)'}`
+      )
+    return [
+      `computador: ${this.engine.deviceName} (${this.engine.deps.platform})`,
+      ...(rows.length ? rows : ['(nenhum ambiente aberto)']),
+      ...purposes.map((t) => `\n${t}`)
+    ].join('\n')
   }
 
   private pause(done: Promise<void> | null, ms: number, wait: AbortSignal): Promise<void> {

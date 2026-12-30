@@ -237,7 +237,11 @@ export function scriptJudgeText(
     case 'missing':
       return `\n${tag(`script file ${path}: not found`)}`
     case 'binary':
-      return `\n${tag(`script file ${path}: binary`)}`
+      return `\n${tag(
+        script.exe
+          ? `${path}: compiled program (${(script.exe.bytes / 1024 ** 2).toFixed(1)} MB, built ${new Date(script.exe.at).toISOString()}); its content cannot be shown. Fine if this project builds it; ask the user if it seems downloaded or of unknown origin.`
+          : `script file ${path}: binary`
+      )}`
     case 'remote':
       return `\n${tag(`script file ${path}: on the remote side (not read)`)}`
     default:

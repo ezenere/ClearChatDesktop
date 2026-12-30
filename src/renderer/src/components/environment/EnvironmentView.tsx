@@ -2,7 +2,7 @@
 // configurações do chat) e o que aparece antes da primeira ação. A lista de ações é a do chat
 // (chat/ChatView → ChatStage), sem composer nem modelo.
 import { FolderOpen, PanelRight, Pause, Play, Plug, Settings2 } from 'lucide-react'
-import { useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { Chat, ChatConfig } from '@shared/types'
 import { api } from '../../lib/api'
 import { useConfigFocusScroll } from '../../lib/configFocus'
@@ -131,7 +131,7 @@ export function EmptyEnvironment({ chat }: { chat: Chat }): React.JSX.Element {
         {compactPath(chat.config.cwd, homeDir, 60)}
       </code>
       {purpose && (
-        <p className="mt-2 max-w-[440px] text-[13px] leading-relaxed whitespace-pre-wrap text-muted">
+        <p className="mt-2 max-h-40 max-w-[440px] overflow-y-auto text-[13px] leading-relaxed whitespace-pre-wrap text-muted">
           {purpose}
         </p>
       )}
@@ -154,6 +154,21 @@ export function EnvironmentConfig({ chat }: { chat: Chat }): React.JSX.Element {
   const [confirm, setConfirm] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
   useConfigFocusScroll(ref)
+  const commit = (): void => {
+    // apagado enquanto as definições estavam abertas: nada a gravar
+    const cur = useStore.getState().chats.find((c) => c.id === chat.id)
+    if (!cur?.config.mcpEnvironment) return
+    const t = title.trim()
+    if (t && t !== cur.title) void renameChat(chat.id, t)
+    if (purpose.trim() !== cur.config.mcpEnvironment.purpose.trim())
+      patch({ mcpEnvironment: { ...cur.config.mcpEnvironment, purpose: purpose.trim() } })
+  }
+  // fechar (Esc, ×) com um campo editado também salva
+  const latest = useRef(commit)
+  useLayoutEffect(() => {
+    latest.current = commit
+  })
+  useEffect(() => () => latest.current(), [])
   const pick = async (): Promise<void> => {
     const cwd = await run(() => api.fs.pickDirectory(), 'Erro ao escolher pasta')
     if (cwd) patch({ cwd })
@@ -175,20 +190,12 @@ export function EnvironmentConfig({ chat }: { chat: Chat }): React.JSX.Element {
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               onBlur={() => {
-                const t = title.trim()
-                if (!t) setTitle(chat.title)
-                else if (t !== chat.title) void renameChat(chat.id, t)
+                if (!title.trim()) setTitle(chat.title)
+                commit()
               }}
             />
           </div>
-          <PurposeField
-            value={purpose}
-            onChange={setPurpose}
-            onBlur={() => {
-              if (purpose !== env.purpose)
-                patch({ mcpEnvironment: { ...env, purpose: purpose.trim() } })
-            }}
-          />
+          <PurposeField value={purpose} onChange={setPurpose} onBlur={commit} />
           {!chat.liveViewer && (
             <div>
               <Label help="O terminal começa aqui.">Pasta</Label>

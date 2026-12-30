@@ -4114,7 +4114,8 @@ servidor vê). O servidor NÃO DEVE gravar nem registrar em log argumentos e res
   - o conteúdo do que o assistente gravou e ninguém viu ainda vai ao juiz (ou é listado ao usuário) junto do
     próximo comando que não seja só de leitura;
   - script que não dá para ver direito (ilegível, longo demais, trocado ou baixado no mesmo comando, pasta
-    incerta) pergunta ao usuário, sem o juiz e mesmo na whitelist. "Sempre permitir" continua sem perguntar;
+    incerta) pergunta ao usuário, sem o juiz e mesmo na whitelist. "Sempre permitir" continua sem perguntar.
+    Um programa compilado chamado direto não tem texto a ver: vai ao juiz, com o tamanho e a data;
   - o juiz é avisado de que o pedido vem de fora e recebe o `purpose`.
 - Chamada que passa do limite de espera, na fila, ou parada numa aprovação, volta com um `call_id`;
   `check_call` espera por ela. No máximo 8 sem resultado por ambiente. Um comando em segundo plano que
