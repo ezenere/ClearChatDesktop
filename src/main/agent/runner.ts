@@ -276,6 +276,7 @@ import { getApproval, listApprovals, requestApproval, resolveApproval } from './
 import { addOverride, runJudge, takeOverride } from './smartApprove'
 import { ContextCaptureService } from './contextCapture'
 import {
+  isGitExclude,
   isInsideRoot,
   normalizePath,
   protectedRule,
@@ -287,7 +288,7 @@ import { analyzeShell } from '@shared/shellParse'
 import { markSeen, sameFiles, unseenFiles, wasSeen, type UnseenFile } from '../mcpReview'
 import { capturedTextFor, effectiveAcceptEdits, effectiveEnvironment } from '@shared/contextCapture'
 import { isTypedUserMessage } from '@shared/smartApproveContext'
-import { isReadableToolOutput } from '../tools/toolOutputs'
+import { isReadableToolOutput, ownOutputPrefixes } from '../tools/toolOutputs'
 import { realpathDeep, resolvePath } from '../tools/util'
 import { fillScriptPreviews, sameScripts } from '../scriptPreview'
 import { bwrapAvailable } from '../tools/bash'
@@ -2491,6 +2492,7 @@ function safetyCtxFor(chat: Chat, session: Session, name: ToolName): SafetyCtx {
     root,
     cwd: name === 'shell' ? runDirFor(chat, session) : root,
     appData: [dirname(getDbPath())],
+    ownOutputs: ownOutputPrefixes(chat.id),
     ...(wt ? { appDataExempt: [wt] } : {}),
     ...(isEnvironment(chat) ? { external: true } : {})
   }
@@ -2520,7 +2522,7 @@ async function fileGateInfo(
     check(norm(abs), safety) ??
     check(norm(real), safety) ??
     // o interior de um repositório com outro nome (`--separate-git-dir`, bare) também manda executar
-    (safety.external && !opts.read && inGitDir(real)
+    (safety.external && !opts.read && !isGitExclude(norm(real)) && inGitDir(real)
       ? { label: 'interior de um repositório git (pode mandar executar código)' }
       : null)
   return {
@@ -3000,6 +3002,7 @@ async function executeTool(
                     external: {
                       purpose: chat.config.mcpEnvironment?.purpose ?? '',
                       anywhere: chat.config.confineToRoot === false,
+                      ownOutputs: safety.ownOutputs,
                       files: unseen
                     }
                   }

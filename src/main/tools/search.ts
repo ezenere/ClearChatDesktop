@@ -6,6 +6,7 @@ import { homedir } from 'os'
 import { join, relative, sep } from 'path'
 import { secretRule } from '@shared/approvalSafety'
 import { LIMITS } from '@shared/limits'
+import { isReadableToolOutput } from './toolOutputs'
 import {
   abortError,
   displayPath,
@@ -198,7 +199,8 @@ export async function searchFiles(
   const root = ctx.cwd
   let results: string[] = []
   let capped = false
-  const hide = !!ctx.hideSecrets
+  // a saída longa de uma chamada dele fica nos dados do app, mas é dele
+  const hide = !!ctx.hideSecrets && !(await isReadableToolOutput(ctx.chatId, target))
   if (hide && (isSecret(target) || isSecret(await fs.realpath(target))))
     return fail('Erro: esse caminho guarda segredos; a busca não o mostra.')
 

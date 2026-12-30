@@ -47,6 +47,14 @@ export function chatToolOutputDir(chatId: string | undefined): string {
   return join(toolOutputDir(), safeName(chatId || '_sem-chat'))
 }
 
+/** Começos de caminho do que este chat pode ler nos dados do app (`SafetyCtx.ownOutputs`). */
+export function ownOutputPrefixes(chatId: string): string[] {
+  return [
+    join(chatToolOutputDir(chatId), sep),
+    ...(processLogDir ? [join(processLogDir, `${chatId.replace(/[^\w-]/g, '_')}-`)] : [])
+  ]
+}
+
 const inside = (root: string, p: string): boolean => {
   const rel = relative(root, p)
   return rel !== '' && rel !== '..' && !rel.startsWith('..' + sep) && !isAbsolute(rel)

@@ -520,6 +520,102 @@ test('nada roda só por parecer leitura; segredo no comando pergunta mesmo na wh
   }
 })
 
+test('a saída longa e o log de uma chamada dele: lê sem perguntar; os de outro chat e o banco, não', async () => {
+  const { writeToolOutput } = await import('../src/main/tools/toolOutputs')
+  const e = newEnv(always)
+  const call = access().inEnv(e)
+  const mine = await writeToolOutput(e.id, 'ext_1', 'linha um\nMINHA saída\n')
+  const other = await writeToolOutput(newEnv().id, 'ext_1', 'ALHEIA\n')
+  mkdirSync(join(TMP, 'logs'), { recursive: true })
+  const log = join(TMP, 'logs', `${e.id}-p5-1.log`)
+  writeFileSync(log, 'MINHA saída no log\n')
+  for (const command of [
+    `sed -n 2,250p ${mine}`,
+    `grep -c MINHA ${log}`,
+    `cat < ${mine}`,
+    `cut -c1-50 "$(ls -t ${dirname(mine)}/*ext_1* | head -1)"`,
+    `python3 -c 'print(open(__import__("sys").argv[1]).read())' ${mine}`
+  ])
+    assert.match((await call('shell', { command })).text, /MINHA|^1/, command)
+  assert.match((await call('read_file', { path: mine })).text, /MINHA/)
+  assert.match((await call('search_files', { pattern: 'MINHA', path: mine })).text, /MINHA saída/)
+  const data = process.env.CLEARCHAT_TEST_USERDATA!
+  const db = join(data, 'clearchat.db')
+  for (const command of [
+    `cat ${db}`,
+    `cd ${dirname(mine)} && cat ../../data/clearchat.db`,
+    `echo x > ${join(data, 'x')}`
+  ]) {
+    const r = await call('shell', { command })
+    assert.match(r.text, /Esperando o usuário aprovar/, command)
+    runner.approve(approvals(e.id)[0].id, 'deny')
+    await call('check_call', { call_id: callId(r.text) })
+  }
+  assert.ok(!(await call('search_files', { pattern: 'ALHEIA', path: other })).text.includes(':ALHEIA'))
+})
+
+test('dados do app: só ler o que é dele; gravar, sair pela pasta ou expandir continua perguntando', async () => {
+  const { evaluateCommand } = await import('../src/shared/approvalPolicy')
+  const D = '/home/u/.config/ClearChat'
+  const base = {
+    root: '/home/u/p',
+    cwd: '/home/u/p',
+    home: '/home/u',
+    appData: [D],
+    ownOutputs: [`${D}/tool-outputs/eu/`, `${D}/processes/eu-`]
+  }
+  const prot = (cmd: string, external = true): boolean =>
+    !!evaluateCommand('commands', cmd, { allow: ['*'], deny: [] }, { ...base, external }).protected
+  const O = `${D}/tool-outputs/eu`
+  for (const ok of [
+    `sed -n 16,250p ${O}/ext_1.txt`,
+    `ls -t ~/.config/ClearChat/tool-outputs/eu/*5524* | head -1`,
+    `ls ${O}`,
+    `grep -rn erro $HOME/.config/ClearChat/tool-outputs/eu/`,
+    `grep -c x ${D}/processes/eu-p5-1.log`,
+    // git: ler o que não guarda segredo e mexer na lista de ignorados
+    'cat .git/info/exclude',
+    'ls .git/hooks',
+    'echo /x/ >> .git/info/exclude',
+    "sed -i '/x/d' .git/info/exclude",
+    // não dá para analisar: `head` é o programa
+    `sed -i s/a/b/ a.py; for f in a; do case $f in a) x;; esac; done | head -3`
+  ])
+    assert.ok(!prot(ok), ok)
+  for (const no of [
+    `rm ${O}/ext_1.txt`,
+    `echo x > ${O}/ext_1.txt`,
+    `sed -i s/a/b/ ${O}/ext_1.txt`,
+    `ln -s ~/.ssh/id_rsa ${O}/x.txt`,
+    `cat ${O}/../../clearchat.db`,
+    `cat ${O}/{../../clearchat.db,x}`,
+    `cat ${O}/$X`,
+    `cd ${O}`,
+    `git -C ${O} status`,
+    `find ${O} -delete`,
+    `cat ${O}-outro/a.txt`,
+    `cat ${D}/tool-outputs/outro/a.txt`,
+    `cat ${D}/processes/outro-p1-1.log`,
+    `cat ${D}/processes/*`,
+    `cat ${D}/clearchat.db`,
+    'cat .git/config',
+    'cat .git/info/../config',
+    'cat .git/hooks/{../config,x}',
+    'cat .git/hooks/.env',
+    'echo x > .git/hooks/pre-commit',
+    'echo x > .git/info/attributes',
+    'echo x > .git/info/exclude/../../config',
+    'echo x > sub/HEAD',
+    'echo x | tee .git'
+  ])
+    assert.ok(prot(no), no)
+  // os agentes dos seus chats também leem as próprias saídas sem card
+  const free = (cmd: string): boolean =>
+    !!evaluateCommand('commands', cmd, { allow: [], deny: [] }, base).readOnly
+  assert.ok(free(`sed -n 16,250p ${O}/ext_1.txt`) && free(`cat < ${O}/ext_1.txt`))
+  assert.ok(!free(`cat ${D}/clearchat.db`) && !free(`cat ${D}/tool-outputs/outro/a.txt`))
+})
+
 test('desistir, pausar ou desligar para o que ele está fazendo; a queda da conexão, não', async () => {
   const e = newEnv(always)
   const m = access()

@@ -31,6 +31,11 @@ export interface SafetyCtx {
    */
   appDataExempt?: string[]
   /**
+   * Começos de caminho das saídas longas e dos logs DESTE chat, que o app salva nos dados dele e manda o
+   * agente ler: ler não é tocar em caminho protegido (gravar é).
+   */
+  ownOutputs?: string[]
+  /**
    * Quem pede é um assistente externo (ambiente MCP, 1.30.0): nenhum comando roda só por parecer de
    * leitura — um link, ou um repositório git plantado na pasta, lê fora dela ou executa código — e ler
    * um arquivo de segredos (`secretRule`) sempre pergunta.
@@ -127,6 +132,9 @@ const under = (p: string, dir: string): boolean => p === dir || p.startsWith(`${
 const inHome = (p: string, ctx: SafetyCtx, rel: string): boolean =>
   under(p, `${homeOf(ctx)}/${rel}`)
 
+/** A lista de arquivos ignorados só deste clone: gravar nela não executa nada. */
+export const isGitExclude = (p: string): boolean => /(?:^|\/)\.git\/info\/exclude$/.test(p)
+
 /**
  * Tabela ÚNICA dos caminhos protegidos (escrever, apagar, mover, chmod/chown → sempre pergunta).
  * Padrões com `**` valem em qualquer lugar (inclusive dentro de um ssh — o caminho remoto é
@@ -161,10 +169,12 @@ export const PROTECTED_PATHS: ProtectedRule[] = [
     // só nos ambientes MCP: um `.git` (arquivo), um `.git/commondir` ou um HEAD (repositório "bare")
     // plantado traz uma config que o próximo `git status` seu executa (core.fsmonitor…)
     id: 'git-dir',
-    pattern: '**/.git, **/.git/**, **/HEAD (ambientes MCP)',
+    pattern: '**/.git, **/.git/** (menos info/exclude), **/HEAD (ambientes MCP)',
     label: 'interior de um repositório git (pode mandar executar código)',
     test: (p, ctx) =>
-      !!ctx.external && (segs(p).some((s) => /^\.git$/i.test(s)) || /^head$/i.test(base(p)))
+      !!ctx.external &&
+      !isGitExclude(p) &&
+      (segs(p).some((s) => /^\.git$/i.test(s)) || /^head$/i.test(base(p)))
   },
   {
     id: 'shell-startup',
@@ -241,11 +251,17 @@ const SECRET_NAMES = new RegExp(
   'i'
 )
 
+/** Dentro de um `.git`, o que não guarda segredo (a config guarda): só importa ao gravar. */
+const GIT_READABLE = /(?:^|\/)\.git\/(?:HEAD|packed-refs|(?:info|hooks|refs)(?:\/[\w.@/-]*)?)$/
+
 /** Por que um assistente externo não lê `p` sem você aprovar; null = pode ler. */
 export function secretRule(p: string, ctx: SafetyCtx = {}): { label: string } | null {
   const rule = protectedRule(p, ctx)
-  // `HEAD` fora de um `.git` só importa ao gravar (e é uma palavra comum nos comandos do git)
-  if (rule && !(rule.id === 'git-dir' && !segs(p).includes('.git'))) return rule
+  // o interior do git é protegido porque gravar nele executa código, e `HEAD` é palavra comum nos comandos
+  const onlyWrites =
+    (rule?.id === 'git-dir' || rule?.id === 'git-hooks') &&
+    (GIT_READABLE.test(p) || !segs(p).some((s) => /^\.git$/i.test(s)))
+  if (rule && !onlyWrites) return rule
   if (!p) return null
   return SECRET_NAMES.test(base(p)) ||
     segs(p)
@@ -458,7 +474,10 @@ export function protectedHits(
       continue
     }
     const rule = protectedRule(path, ctx)
-    if (rule) hits.push({ target: w.target, path, why: rule.label })
+    // `… | head` num comando que não deu para analisar (o `|` virou palavra): é o programa, não o HEAD
+    const program = w.target === 'head' && c.tokens.includes('|')
+    if (rule && !(rule.id === 'git-dir' && program))
+      hits.push({ target: w.target, path, why: rule.label })
   }
   return hits
 }
@@ -827,9 +846,27 @@ export const READ_ONLY_COMMANDS: Record<string, ReadOnlyRule | true> = {
   shellcheck: true
 }
 
-/** `cmd < arquivo`: nenhum é caminho protegido? (a mesma regra dos argumentos) */
-export const readableWithoutAsking = (files: readonly string[], ctx: SafetyCtx = {}): boolean =>
-  files.every((f) => !protectedRule(normalizePath(f, ctx), ctx))
+/** Listam ou procuram numa pasta sem entrar nela (`cd` e `git -C` levariam a `../../clearchat.db`). */
+const LISTS_DIR = new Set(['ls', 'grep', 'rg', 'du', 'wc', 'tree'])
+
+/** `raw` é uma saída salva ou um log deste chat? Só o nome do arquivo (com `*`), sem `..` nem expansão. */
+function isOwnOutput(raw: string, prog: string | undefined, ctx: SafetyCtx): boolean {
+  if (raw.includes('..')) return false
+  const p = normalizePath(raw, ctx)
+  return (ctx.ownOutputs ?? []).some((start) =>
+    `${p}/` === start
+      ? LISTS_DIR.has(prog ?? '')
+      : p.startsWith(start) && /^(?!\.)[\w*?.-]+$/.test(p.slice(start.length))
+  )
+}
+
+/** `cmd < arquivo`: nenhum é caminho protegido? (a mesma regra dos argumentos de `prog`) */
+export const readableWithoutAsking = (
+  files: readonly string[],
+  ctx: SafetyCtx = {},
+  prog?: string
+): boolean =>
+  files.every((f) => isOwnOutput(f, prog, ctx) || !protectedRule(normalizePath(f, ctx), ctx))
 
 /** Caminhos citados nos argumentos (inclusive o valor de `--opção=caminho`). */
 function pathArgs(args: readonly string[]): string[] {
@@ -846,6 +883,7 @@ export function secretHits(
   if (!ctx.external) return []
   const hits: ProtectedHit[] = []
   for (const target of [...pathArgs(c.tokens.slice(1)), ...(c.reads ?? [])]) {
+    if (isOwnOutput(target, c.tokens[0], ctx)) continue
     const path = normalizePath(target, ctx)
     const rule = secretRule(path, ctx)
     // uma palavra solta (`grep secret src`) não é um arquivo
@@ -874,7 +912,7 @@ export function isReadOnlyTokens(tokens: string[], ctx: SafetyCtx = {}): boolean
   for (const a of args) {
     if (a.startsWith('-') && !a.includes('/')) continue
     const v = a.includes('=') && a.startsWith('-') ? a.slice(a.indexOf('=') + 1) : a
-    if (protectedRule(normalizePath(v, ctx), ctx)) return false
+    if (!readableWithoutAsking([v], ctx, prog)) return false
   }
   return true
 }
