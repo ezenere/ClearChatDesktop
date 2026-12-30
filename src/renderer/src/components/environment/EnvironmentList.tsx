@@ -1,13 +1,14 @@
 // Barra lateral › Ambientes MCP (protocolo 1.30.0, @shared/mcpEnvironment): as pastas deste computador
 // que um assistente externo usa. Aparece com o acesso ligado (Configurações → Conta) ou se já há algum.
-import { FolderOpen, Plus } from 'lucide-react'
+import { FolderOpen, MessagesSquare, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import type { Chat } from '@shared/types'
 import { api } from '../../lib/api'
-import { compactPath } from '../../lib/format'
+import { cn, compactPath } from '../../lib/format'
 import { initialPresetId, newChatBase, resolvePreset } from '../../lib/presets'
 import { useStore } from '../../store'
 import { ToggleRow } from '../panel/fields'
+import { Chip } from '../ui/Chip'
 import { Button, IconButton, Label } from '../ui/controls'
 import { Modal } from '../ui/layers'
 
@@ -35,6 +36,9 @@ export function EnvironmentList({
           <Plus />
         </IconButton>
       </div>
+      <div className="px-2">
+        <ForumRow />
+      </div>
       <div className="max-h-[30vh] space-y-0.5 overflow-y-auto px-2">
         {environments.length ? (
           children
@@ -46,6 +50,31 @@ export function EnvironmentList({
       </div>
       {open && <NewEnvironment onClose={() => setOpen(false)} />}
     </div>
+  )
+}
+
+function ForumRow(): React.JSX.Element {
+  const openForum = useStore((s) => s.openForum)
+  const active = useStore((s) => s.view.kind === 'forum')
+  const unread = useStore((s) => s.forum.reduce((n, t) => n + t.unread, 0))
+  return (
+    <button
+      type="button"
+      data-testid="open-forum"
+      onClick={() => openForum()}
+      className={cn(
+        'mb-0.5 flex h-9 w-full items-center gap-2 rounded-lg px-3 text-left text-[14px] text-fg',
+        active ? 'bg-surface' : 'hover:bg-hover'
+      )}
+    >
+      <MessagesSquare className="size-4 shrink-0 stroke-[1.75] text-subtle" />
+      <span className="min-w-0 flex-1 truncate">Fórum dos agentes</span>
+      {unread > 0 && (
+        <Chip tone="accent" className="tabular-nums" testId="forum-unread">
+          {unread}
+        </Chip>
+      )}
+    </button>
   )
 }
 

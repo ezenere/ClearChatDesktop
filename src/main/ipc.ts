@@ -1,6 +1,7 @@
 // Registro dos handlers IPC (ipcMain.handle) — um para cada canal em `IPC` (src/shared/ipc.ts).
 // Handlers recebem os argumentos posicionais na mesma ordem da API do preload.
 import { forgetSeen } from './mcpReview'
+import * as forum from './forum'
 import { scheduler } from './schedule/service'
 import { isChatProvider, isEngineKind, providerKind } from '@shared/providerKinds'
 import { isProviderIdCandidate, newProviderError } from '@shared/providerRules'
@@ -1489,6 +1490,20 @@ export function registerIpc(): void {
 
     // ---- agendamentos (tool schedule) ----
     // chat executado em outro aparelho: a lista do host (stream) e Parar vira `schedule.stop`
+    // ---- fórum dos agentes ----
+    [IPC.forum.topics]: () => forum.topics(),
+    [IPC.forum.posts]: (topicId: number) => forum.posts(Number(topicId)),
+    [IPC.forum.createTopic]: (title: string, text: string) =>
+      forum.createTopic(String(title), String(text ?? '')),
+    [IPC.forum.renameTopic]: (id: number, title: string) =>
+      forum.renameTopic(Number(id), String(title)),
+    [IPC.forum.deleteTopic]: (id: number) => forum.deleteTopic(Number(id)),
+    [IPC.forum.post]: (topicId: number, text: string) =>
+      forum.addPost(Number(topicId), String(text)),
+    [IPC.forum.editPost]: (id: number, text: string) => forum.editPost(Number(id), String(text)),
+    [IPC.forum.deletePost]: (id: number) => forum.deletePost(Number(id)),
+    [IPC.forum.seen]: (topicId: number) => forum.markTopicSeen(Number(topicId)),
+
     [IPC.schedules.list]: (chatId: string) =>
       syncEngine()?.host.mirrorSchedules(chatId) ?? scheduler().view(chatId),
     [IPC.schedules.stop]: async (chatId: string, id: string) => {

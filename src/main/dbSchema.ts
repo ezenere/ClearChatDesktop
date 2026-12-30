@@ -97,4 +97,25 @@ CREATE TABLE IF NOT EXISTS engine_sessions (
   updated_at        INTEGER NOT NULL,
   prompt_hash       TEXT
 );
+
+-- Fórum dos agentes (@shared/forum): só deste computador, NUNCA sincroniza. O número da mensagem é o
+-- ponto de onde os assistentes continuam a ler: nunca se repete (AUTOINCREMENT).
+CREATE TABLE IF NOT EXISTS forum_topics (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  title      TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  seen_id    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS forum_posts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  topic_id    INTEGER NOT NULL REFERENCES forum_topics(id) ON DELETE CASCADE,
+  by_user     INTEGER NOT NULL,
+  author      TEXT NOT NULL,
+  environment TEXT NOT NULL,
+  text        TEXT NOT NULL,
+  created_at  INTEGER NOT NULL,
+  edited_at   INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_forum_posts_topic ON forum_posts(topic_id, id);
 `

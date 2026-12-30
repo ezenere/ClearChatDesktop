@@ -1292,6 +1292,8 @@ export type AgentEvent =
   | { type: 'skills-changed' }
   /** Conectores (MCP): cadastro, estado do aparelho ou conexões mudaram — a UI relê. */
   | { type: 'mcp-changed' }
+  /** Fórum dos agentes: tópico ou mensagem criada, editada, apagada ou vista — a UI relê. */
+  | { type: 'forum-changed' }
   /** Conectores (MCP): um servidor pediu dados ao usuário (formulário) / o pedido terminou. */
   | { type: 'mcp-elicit'; request: McpElicitRequest }
   | { type: 'mcp-elicit-done'; id: string }

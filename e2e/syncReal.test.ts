@@ -402,7 +402,8 @@ export default { app, BrowserWindow, session, dialog, ipcMain, nativeImage }`
         environment: runner.externalEnvironment,
         environments: runner.externalEnvironments,
         jobs: jobs.listProcesses,
-        waitJob: jobs.waitShellJob
+        waitJob: jobs.waitShellJob,
+        forum: (await import('../src/main/forum')).forumTool
       },
       mcpTiming: { approvalMs: 300, pollMs: 50 },
       envUrl: URL_!
@@ -428,7 +429,7 @@ export default { app, BrowserWindow, session, dialog, ipcMain, nativeImage }`
         .map((b) => b.text)
         .join('\n')
     try {
-      assert.equal((await mcp.listTools()).tools.length, 12)
+      assert.equal((await mcp.listTools()).tools.length, 16)
       assert.match(await call('list_environments'), /Nenhum computador/, 'desligado por padrão')
       eng.setMcpAccess(true)
       const list = await waitFor(async () => {
@@ -451,6 +452,11 @@ export default { app, BrowserWindow, session, dialog, ipcMain, nativeImage }`
         /como p1/
       )
       assert.match(await call('shell_logs', { ...id, id: 'p1', wait_s: 10 }), /pronto/)
+      // fórum: um espera, outro escreve
+      await call('forum_create_topic', { ...id, author: 'A', title: 'T', text: 'começo' })
+      const waiting = call('forum_read', { ...id, after: 1, wait_s: 10 })
+      await call('forum_post', { ...id, topic_id: 1, author: 'B', text: 'chegou' })
+      assert.match(await waiting, /assistente "B"[\s\S]*\| chegou/)
       // chave revogada: a porta fecha
       await eng.deleteMcpKey()
       await assert.rejects(call('list_environments'))

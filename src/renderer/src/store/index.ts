@@ -57,6 +57,7 @@ import { newerQuota, quotaKey } from '../lib/quotaRings'
 import { draftEventClock, type ReasoningClock } from '../lib/reasoning'
 import { PANEL_DEFAULT_WIDTH, PANEL_WIDTH_KEY, parsePanelWidth } from '../lib/panelLayout'
 import { VOICE_CALL_INACTIVE, type VoiceCallState } from '@shared/voice'
+import type { ForumTopic } from '@shared/forum'
 import { SECTION_PAGE } from '../lib/configPages'
 import { splitPath } from '../lib/pageTree'
 import {
@@ -69,7 +70,11 @@ import {
   type HostEnvEntry
 } from '../lib/hostEnv'
 
-export type View = { kind: 'new' } | { kind: 'chat'; chatId: string; sessionId: string }
+export type View =
+  | { kind: 'new' }
+  | { kind: 'chat'; chatId: string; sessionId: string }
+  /** Fórum dos agentes (null = o tópico mais recente). */
+  | { kind: 'forum'; topicId: number | null }
 
 /** O chat aberto (configurações do chat sem chat dado). */
 const currentChatId = (s: { view: View }): string | null =>
@@ -297,6 +302,8 @@ interface State {
   mcpElicits: McpElicitRequest[]
   /** Sync: conta/conexão (null = ainda não carregado). */
   sync: SyncStatus | null
+  /** Tópicos do fórum dos agentes, o mais recente primeiro. */
+  forum: ForumTopic[]
   /** Sync: host de execução / divergência por chat. */
   chatHosts: Record<string, ChatHostInfo>
   /**
@@ -345,6 +352,8 @@ interface Actions {
   /** Dispensa o aviso da sidebar para a versão atual (volta numa versão maior). */
   dismissUpdate(): Promise<void>
   goNew(): void
+  openForum(topicId?: number | null): void
+  loadForum(): Promise<void>
   openChat(chatId: string, sessionId?: string): Promise<void>
   openSession(sessionId: string): Promise<void>
   loadMessages(sessionId: string, force?: boolean): Promise<void>
@@ -686,6 +695,7 @@ export const useStore = create<Store>()((set, get) => ({
   mcpFocus: null,
   mcpElicits: [],
   sync: null,
+  forum: [],
   chatHosts: {},
   hostEnvs: {},
   hostModels: {},
@@ -916,6 +926,7 @@ export const useStore = create<Store>()((set, get) => ({
       mcpElicits: mcpElicits as McpElicitRequest[],
       booted: true
     })
+    void get().loadForum()
     // presença (§24.5): avisos de pendências de outros aparelhos que já estavam valendo
     void api.sync
       .attention()
@@ -1009,6 +1020,15 @@ export const useStore = create<Store>()((set, get) => ({
   goNew() {
     set({ view: { kind: 'new' } })
     void api.sync.setActiveChat(null).catch(() => undefined)
+  },
+
+  openForum(topicId = null) {
+    set({ view: { kind: 'forum', topicId } })
+    void api.sync.setActiveChat(null).catch(() => undefined)
+  },
+  async loadForum() {
+    const forum = await api.forum.topics().catch(() => null)
+    if (forum) set({ forum })
   },
 
   async openChat(chatId, sessionId) {
@@ -2090,6 +2110,9 @@ function applyEvent(e: AgentEvent): void {
       break
     case 'mcp-changed':
       scheduleMcpReload()
+      break
+    case 'forum-changed':
+      void useStore.getState().loadForum()
       break
     case 'engine-quota': {
       // a mais nova e nunca vazia (o retorno do pedido em useEngineQuota segue a mesma regra)

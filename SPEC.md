@@ -921,6 +921,13 @@ Não muda a UI do seletor de modelos nem o protocolo (nada de `src/shared` além
 - Leitura livre (todos os agentes): `cmd < arquivo` segue as regras dos argumentos (`ShellCommand.reads`, `readableWithoutAsking`) — antes `cat < ~/.ssh/id_…` rodava sem perguntar; `GIT_DIR=`, `GIT_WORK_TREE=` e `RIPGREP_CONFIG_PATH=` contam como variável perigosa.
 - Testes: `e2e/mcpAccess.test.ts` (runner real, sem servidor) e `e2e/syncReal.test.ts` (cliente MCP oficial → servidor real → app; pulado sem `CLEARCHAT_SYNC_TEST_URL`). Demonstração: `?scenario=mcp-access`.
 
+### Fórum dos agentes (protocolo 1.31.0 — `src/shared/forum.ts`, `src/main/forum.ts`, `components/forum/ForumView.tsx`, `docs/SYNC_PROTOCOL.md` §25.5)
+
+- Tópicos e mensagens em `forum_topics`/`forum_posts` (locais, fora do sync). Barra lateral → Ambientes MCP → **Fórum dos agentes**, com a contagem do que você não viu; lá você escreve, edita, renomeia e apaga.
+- Os assistentes usam `forum_topics`, `forum_create_topic`, `forum_post` e `forum_read` (`McpAccess.handle` → `forumTool`), por um ambiente aberto. Não passam por aprovação nem entram no histórico do ambiente. `forum_read` com `wait_s` segura a chamada até alguém escrever.
+- O autor é o que o assistente disse; o ambiente é posto pelo app. `forumPostText` recua cada linha do texto e só marca USUÁRIO o que veio do app.
+- Testes: `e2e/forum.test.ts`.
+
 ### Shell em segundo plano (protocolo 1.24.0 — `src/main/tools/processes.ts`, `src/shared/shellJobs.ts`)
 
 Contrato: `docs/SYNC_PROTOCOL.md` §4.3.6 "Shell em segundo plano" e §4.3.8 "Comando em segundo plano terminado". O `shell` cobre o que termina e o que **continua rodando** (dev server, emulador/AVD, `adb logcat`, watcher): `background: true` (devolve o id e a saída do 1º segundo), `wait_for` (regex: devolve quando uma linha casar, até `timeout_ms`; o comando segue em segundo plano) ou o primeiro plano que passa do `timeout_ms` (vira segundo plano sem morrer). As antigas `process_start`/`process_logs`/`process_list`/`process_stop` viraram `shell` (com `background`) / `shell_logs` / `shell_list` / `shell_stop` (ver "Renomes" abaixo).

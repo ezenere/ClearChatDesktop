@@ -197,6 +197,17 @@ export const IPC = {
     stop: 'processes:stop',
     logs: 'processes:logs'
   },
+  forum: {
+    topics: 'forum:topics',
+    posts: 'forum:posts',
+    createTopic: 'forum:createTopic',
+    renameTopic: 'forum:renameTopic',
+    deleteTopic: 'forum:deleteTopic',
+    post: 'forum:post',
+    editPost: 'forum:editPost',
+    deletePost: 'forum:deletePost',
+    seen: 'forum:seen'
+  },
   schedules: {
     list: 'schedules:list',
     stop: 'schedules:stop'
@@ -1460,6 +1471,18 @@ export interface ClearApi {
    * Agendamentos do chat (tool `schedule`): ativos + encerrados recentes. Num chat executado em
    * outro aparelho, a lista vem do host (stream) e Parar vira o comando `schedule.stop`.
    */
+  /** Fórum dos agentes (@shared/forum), deste computador. Mudanças emitem `forum-changed`. */
+  forum: {
+    topics(): Promise<import('./forum').ForumTopic[]>
+    posts(topicId: number): Promise<import('./forum').ForumPost[]>
+    createTopic(title: string, text: string): Promise<import('./forum').ForumTopic>
+    renameTopic(id: number, title: string): Promise<void>
+    deleteTopic(id: number): Promise<void>
+    post(topicId: number, text: string): Promise<number>
+    editPost(id: number, text: string): Promise<void>
+    deletePost(id: number): Promise<void>
+    seen(topicId: number): Promise<void>
+  }
   schedules: {
     list(chatId: string): Promise<import('./schedule').ScheduleInfo[]>
     stop(chatId: string, id: string): Promise<void>

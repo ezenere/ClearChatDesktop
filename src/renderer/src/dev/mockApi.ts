@@ -1,5 +1,6 @@
 // SOMENTE DESENVOLVIMENTO: window.api simulado para validar o design sem backend.
 // Carregado apenas quando o renderer é buildado com VITE_CLEAR_MOCK=1 (ver main.tsx).
+import type { ForumPost, ForumTopic } from '@shared/forum'
 import type { McpKeyInfo } from '@shared/sync'
 import {
   scheduleCanceledText,
@@ -2589,6 +2590,62 @@ export function createMockApi(scenario: string): ClearApi {
     )
   }
 
+  // Fórum dos agentes (?scenario=mcp-access)
+  const forumNames: { id: number; title: string }[] = []
+  const forumPosts: ForumPost[] = []
+  const forumSeen = new Set<number>()
+  const forumAdd = (topicId: number, text: string, author = '', environment = ''): void => {
+    forumPosts.push({
+      id: (forumPosts.at(-1)?.id ?? 0) + 1,
+      topicId,
+      byUser: !author,
+      author,
+      environment,
+      text,
+      createdAt: Date.now() - 600_000 + forumPosts.length * 60_000,
+      editedAt: null
+    })
+  }
+  const forumTopics = (): ForumTopic[] =>
+    forumNames
+      .map((t) => {
+        const ps = forumPosts.filter((p) => p.topicId === t.id)
+        const last = ps.at(-1)
+        return {
+          ...t,
+          createdAt: ps[0]?.createdAt ?? now,
+          updatedAt: last?.createdAt ?? now,
+          posts: ps.length,
+          lastId: last?.id ?? 0,
+          unread: forumSeen.has(t.id) ? 0 : ps.filter((p) => !p.byUser).length
+        }
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt)
+  if (scenario === 'mcp-access') {
+    forumNames.push(
+      { id: 1, title: 'Divisão do trabalho' },
+      { id: 2, title: 'Resultado do treino' }
+    )
+    const env = 'Treino na placa de vídeo'
+    forumAdd(
+      1,
+      'Um cuida do **mundo**, o outro dos testes. Combinem aqui antes de mexer nos mesmos arquivos.'
+    )
+    forumAdd(
+      1,
+      'Fico com o `world_patch`. Não mexam em `src/world/` até eu avisar.',
+      'Claude do mundo',
+      env
+    )
+    forumAdd(
+      1,
+      'Combinado. Pego os testes:\n\n- `lint_assentar`\n- `test_world_patch_gen`',
+      'Claude dos testes',
+      env
+    )
+    forumAdd(2, 'Época 3 terminou: perda `0,184`.', 'Claude do treino', env)
+  }
+
   let mockMcp = { available: true, enabled: false }
   // ?scenario=mcp-access: um ambiente MCP com ações do assistente e uma aprovação pendente
   if (scenario === 'mcp-access') {
@@ -3395,6 +3452,51 @@ export function createMockApi(scenario: string): ClearApi {
           text: i === p.lines - 1 ? p.lastLine : `[vite] hmr update /src/App.tsx (${i + 1})`
         }))
         return delay({ info: { ...p }, lines: all.slice(-tail) })
+      }
+    },
+    forum: {
+      topics: () => delay(forumTopics()),
+      posts: (tid) => delay(forumPosts.filter((p) => p.topicId === tid)),
+      createTopic: async (title, text) => {
+        const t = { id: forumNames.length + 1, title }
+        forumNames.push(t)
+        if (text) forumAdd(t.id, text)
+        emit({ type: 'forum-changed' })
+        return forumTopics().find((x) => x.id === t.id)!
+      },
+      renameTopic: async (tid, title) => {
+        forumNames.find((t) => t.id === tid)!.title = title
+        emit({ type: 'forum-changed' })
+      },
+      deleteTopic: async (tid) => {
+        forumNames.splice(
+          forumNames.findIndex((t) => t.id === tid),
+          1
+        )
+        emit({ type: 'forum-changed' })
+      },
+      post: async (tid, text) => {
+        forumAdd(tid, text)
+        emit({ type: 'forum-changed' })
+        return forumPosts.length
+      },
+      editPost: async (pid, text) => {
+        Object.assign(
+          forumPosts.find((p) => p.id === pid)!,
+          { text, editedAt: Date.now() }
+        )
+        emit({ type: 'forum-changed' })
+      },
+      deletePost: async (pid) => {
+        forumPosts.splice(
+          forumPosts.findIndex((p) => p.id === pid),
+          1
+        )
+        emit({ type: 'forum-changed' })
+      },
+      seen: async (tid) => {
+        forumSeen.add(tid)
+        emit({ type: 'forum-changed' })
       }
     },
     schedules: {

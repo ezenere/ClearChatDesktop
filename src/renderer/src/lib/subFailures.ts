@@ -17,7 +17,8 @@ export interface SubFailure {
   dismissed: boolean
 }
 
-export type FailureView = { kind: 'new' } | { kind: 'chat'; chatId: string; sessionId: string }
+export type FailureView =
+  { kind: 'new' | 'forum' } | { kind: 'chat'; chatId: string; sessionId: string }
 
 /**
  * Subsessão PASSOU para `error` (transição vista nesta execução) → registra a falha; voltou a

@@ -8,6 +8,7 @@ import { realpathSync } from 'fs'
 import { homedir } from 'os'
 import { resolve } from 'path'
 import type { ProcessInfo, ToolName } from '@shared/types'
+import { FORUM_TOOLS } from '@shared/forum'
 import { isInside } from '../tools/util'
 import type { ExternalEnvironment } from '../agent/runner'
 import type { SyncEngine } from './engine'
@@ -49,6 +50,14 @@ export interface McpRunner {
   environments: () => ExternalEnvironment[]
   jobs: (envId: string) => ProcessInfo[]
   waitJob: (envId: string, id: string, ms: number, signal: AbortSignal) => Promise<void>
+  /** Fórum dos agentes (main/forum.ts); `environment` = por onde o assistente entrou. */
+  forum: (
+    tool: string,
+    args: Record<string, unknown>,
+    environment: string,
+    waitMs: number,
+    signal: AbortSignal
+  ) => Promise<string>
 }
 
 export interface McpTiming {
@@ -289,6 +298,13 @@ export class McpAccess {
     if (tool === 'list_environments') return text(this.listText())
     const envId = str(args.environment_id)
     if (!this.allowed(envId)) return text('Este ambiente não está aberto neste computador.', true)
+    if (tool.startsWith('forum_')) {
+      if (!FORUM_TOOLS.includes(tool)) return text(`Ferramenta desconhecida: ${tool}`, true)
+      const { title } = run.environment(envId)!
+      const ms = Math.min(secs(args.wait_s, 0, MAX_WAIT_S) * 1000, this.t.budgetMs)
+      const out = await run.forum(tool, args, title, ms, wait)
+      return this.allowed(envId) ? text(out) : text('Este ambiente foi fechado.', true)
+    }
     const consult = (name: ToolName, a: Record<string, unknown>): Promise<McpResult> =>
       run.runTool(envId, `ext_${randomUUID()}`, name, a, wait, false)
     switch (tool) {

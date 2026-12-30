@@ -31,6 +31,7 @@ import * as skills from '../skills'
 import { clearSkillsCache } from '../skills/discovery'
 import { SyncEngine, type SecretStore } from './engine'
 import { rootTooWide } from './mcpAccess'
+import { forumTool } from '../forum'
 import { isEnvironment } from '@shared/mcpEnvironment'
 import { cmdPurpose, NoHostError, remoteSendMeta, type RunnerAdapter } from './host'
 import { setInterChatSync } from '../agent/interChatSync'
@@ -427,7 +428,8 @@ export async function initSync(): Promise<void> {
       environment: runner.externalEnvironment,
       environments: runner.externalEnvironments,
       jobs: listProcesses,
-      waitJob: waitShellJob
+      waitJob: waitShellJob,
+      forum: forumTool
     },
     hostEnv: createHostEnvSources({
       deviceName: () => engine?.deviceName ?? 'computador',

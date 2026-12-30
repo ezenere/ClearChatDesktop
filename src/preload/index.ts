@@ -194,6 +194,17 @@ const api: FullClearApi = {
     stop: (chatId, id) => invoke(IPC.processes.stop, chatId, id),
     logs: (chatId, id, tail) => invoke(IPC.processes.logs, chatId, id, tail)
   },
+  forum: {
+    topics: () => invoke(IPC.forum.topics),
+    posts: (topicId) => invoke(IPC.forum.posts, topicId),
+    createTopic: (title, text) => invoke(IPC.forum.createTopic, title, text),
+    renameTopic: (id, title) => invoke(IPC.forum.renameTopic, id, title),
+    deleteTopic: (id) => invoke(IPC.forum.deleteTopic, id),
+    post: (topicId, text) => invoke(IPC.forum.post, topicId, text),
+    editPost: (id, text) => invoke(IPC.forum.editPost, id, text),
+    deletePost: (id) => invoke(IPC.forum.deletePost, id),
+    seen: (topicId) => invoke(IPC.forum.seen, topicId)
+  },
   schedules: {
     list: (chatId) => invoke(IPC.schedules.list, chatId),
     stop: (chatId, id) => invoke(IPC.schedules.stop, chatId, id)

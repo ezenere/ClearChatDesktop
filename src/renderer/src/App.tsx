@@ -3,6 +3,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react'
 import { isChatProvider } from '@shared/providerKinds'
 import { ChatHeader, ChatView } from './components/chat/ChatView'
 import { NewChat } from './components/NewChat'
+import { ForumView } from './components/forum/ForumView'
 import { Onboarding } from './components/Onboarding'
 import { RequestPreviewModal } from './components/panel/RequestPreview'
 import { RightPanel } from './components/panel/RightPanel'
@@ -146,6 +147,7 @@ function Main(): React.JSX.Element {
       </ChatEnvProvider>
     )
   }
+  if (view.kind === 'forum') return <ForumView topicId={view.topicId} />
   return (
     <div className="flex min-w-0 flex-1 flex-col">
       <TopBar />
