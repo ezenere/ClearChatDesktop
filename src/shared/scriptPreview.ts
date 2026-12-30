@@ -4,6 +4,7 @@
 // Aqui fica a parte PURA (detecção a partir das palavras do comando e o recorte do texto); a leitura
 // do arquivo (limitada a 64 KiB) é do main (src/main/scriptPreview.ts). Ver SPEC.md → "Aprovações
 // → Prévia de script".
+import type { ShellCommand } from './shellParse'
 import type { ApprovalCheckItem } from './types'
 
 /** Script detectado num sub-comando (antes da leitura). */
@@ -178,6 +179,25 @@ function fileRef(path: string | undefined, interpreter: string): ScriptRef | nul
   return { kind: 'file', path, interpreter }
 }
 
+/**
+ * As pastas em que o shell pode estar depois do sub-comando `c` (a mais provável primeiro). Um `cd` que
+ * pode não valer para o que vem depois deixa a pasta anterior possível, a menos que `sure`. null = não dá
+ * para saber (`cd -`, `cd "$X"`, pushd…).
+ */
+export function dirsAfter(
+  c: Pick<ShellCommand, 'text' | 'tokens' | 'depth' | 'group'>,
+  dirs: string[] | null,
+  resolve: (path: string, dir: string) => string,
+  sure = false
+): string[] | null {
+  const [prog, to = '~', extra] = c.tokens
+  if (!dirs || c.depth || c.group || !['cd', 'chdir', 'pushd', 'popd'].includes(prog)) return dirs
+  if (prog !== 'cd' || extra !== undefined || !/^(?:~(?:\/|$)|[^-+=~^])[^$`*?[\]{}^]*$/.test(to))
+    return null
+  const next = [...new Set([...dirs.map((d) => resolve(to, d)), ...(sure ? [] : dirs)])]
+  return next.length > 32 ? null : next
+}
+
 /** Recorte do começo de um texto: até `maxLines` linhas e `maxChars` chars. */
 export function scriptHead(
   text: string,
@@ -217,6 +237,9 @@ export function scriptJudgeText(
   const p = `${pad}    `
   const path = (script.path ?? '').replace(/\s+/g, ' ')
   const tag = (s: string): string => `${p}${s}`
+  // o texto já está nos argumentos da chamada: repetir só gastaria tokens
+  if (script.created)
+    return `\n${tag(`script file ${path}: written by this same command; its whole text (${script.lines ?? 0} lines) is the here-document in the arguments above`)}`
   switch (script.status) {
     case 'ok':
     case 'inline': {

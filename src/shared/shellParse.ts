@@ -58,6 +58,10 @@ export interface ShellCommand {
   writes?: string[]
   /** Arquivos lidos por redirecionamento (`< f`), como o shell os veria. */
   reads?: string[]
+  /** `cat > path <<'E'`: o arquivo recebe exatamente este texto (delimitador entre aspas: nada expande). */
+  creates?: { path: string; text: string }
+  /** `cd` que pode não valer para os comandos seguintes (subshell, pipe, `&&`, dentro de um `if`…). */
+  maybe?: true
 }
 
 export interface ShellAnalysis {
@@ -179,7 +183,7 @@ const ALWAYS_UNSAFE: Record<string, string> = {
 
 /** Variáveis que mudam QUAL programa roda ou injetam código. */
 const DANGEROUS_VARS =
-  /^(PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|ZDOTDIR|IFS|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|PS4|GIT_(DIR|COMMON_DIR|WORK_TREE)|RIPGREP_CONFIG_PATH|GIT_\w*(SSH|EXEC|EDITOR|PAGER|ASKPASS|CONFIG)\w*|EDITOR|VISUAL|PAGER|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|LESSOPEN|LESSCLOSE|MANPAGER|SUDO_ASKPASS|SSH_ASKPASS|FPATH|CDPATH|HOME|TMPDIR|NODE_PATH)$/
+  /^(PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|ZDOTDIR|IFS|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|PS4|GIT_(DIR|COMMON_DIR|WORK_TREE)|RIPGREP_CONFIG_PATH|GIT_\w*(SSH|EXEC|EDITOR|PAGER|ASKPASS|CONFIG)\w*|EDITOR|VISUAL|PAGER|NODE_OPTIONS|PYTHONSTARTUP|PYTHONPATH|PERL5OPT|PERL5LIB|RUBYOPT|LESSOPEN|LESSCLOSE|MANPAGER|SUDO_ASKPASS|SSH_ASKPASS|FPATH|CDPATH|HOME|TMPDIR|NODE_PATH|path|fpath|cdpath|commands|functions|[gs]?aliases)$/
 
 /** Builtins que definem variáveis (export PATH=… muda os comandos seguintes). */
 const DECLARE = new Set(['export', 'declare', 'typeset', 'local', 'readonly', 'integer', 'float'])
@@ -221,6 +225,10 @@ class Parser {
   }[] = []
   private depth: number
   private src: string
+  /** Subshells `( … )` abertos; já apareceu if/for/while/`{`; operador antes do comando atual. */
+  private parens = 0
+  private flow = false
+  private before = ''
 
   constructor(src: string, depth = 0) {
     this.src = src
@@ -640,6 +648,11 @@ class Parser {
       const t = h.quoted ? { text: body } : heredocText(body)
       h.st.body = t.text
       if (t.local) h.st.local = t.local
+      const { out, stdins } = h.cmd
+      if (h.quoted && !this.depth && out && stdins === 1 && h.cmd.stdin === h.st) {
+        h.cmd.creates = { path: out, text: body }
+        for (const c of h.cmd.emitted ?? []) if (isPlainCat(c)) c.creates = h.cmd.creates
+      }
       const waiters = h.st.waiters ?? []
       h.st.waiters = undefined
       // quem lê o heredoc como script e já foi fechado (`ssh h <<EOF | tee x`) analisa agora
@@ -691,9 +704,11 @@ class Parser {
         this.finish(cmd)
         cmd = newPending()
         this.notes.push(this.note ?? '')
+        this.parens++
         try {
           this.parseList(')')
         } finally {
+          this.parens--
           this.notes.pop()
         }
         continue
@@ -702,6 +717,10 @@ class Parser {
         throw new ParseError(`"${op}" (case) não é analisado`)
       // separadores: | |& || && ; & \n
       this.finish(cmd)
+      if (op === '|' || op === '|&') for (const c of cmd.emitted ?? []) if (isCd(c)) c.maybe = true
+      // `a && cd x & …`: a lista inteira roda à parte
+      if (op === '&') for (const c of this.out) if (isCd(c)) c.maybe = true
+      this.before = op
       cmd = newPending()
       if (op === '|' || op === '|&') cmd.stdin = { kind: 'pipe' }
     }
@@ -715,6 +734,7 @@ class Parser {
     if (w.unsafe) cmd.unsafe.push(w.unsafe)
     const op = tok.op
     const toStdin = tok.fd === '' || tok.fd === '0'
+    if (op.startsWith('<') && toStdin) cmd.stdins = (cmd.stdins ?? 0) + 1
     if (op === '<<' || op === '<<-') {
       cmd.heredoc = true
       const st: HeredocIn = { kind: 'heredoc' }
@@ -735,6 +755,10 @@ class Parser {
     // saída: > >> >| <> &> &>> >&
     if ((op === '>&' || op === '<&') && /^(\d+|-)$/.test(w.value)) return
     if (SAFE_REDIR_TARGETS.has(w.value) && !w.expansion) return
+    // `~` entre aspas é uma pasta chamada "~": na dúvida, não conta
+    const literal = !w.expansion && !w.glob && !w.unsafe && !w.value.startsWith('~')
+    const whole = (op === '>' || op === '>|') && (tok.fd === '' || tok.fd === '1')
+    cmd.out = whole && literal && cmd.out === undefined ? w.value : null
     cmd.unsafe.push(`redireciona para arquivo: ${w.raw}`)
     ;(cmd.writes ??= []).push(w.value)
   }
@@ -771,6 +795,10 @@ class Parser {
       ...(cmd.writes?.length ? { writes: [...cmd.writes] } : {}),
       ...(cmd.reads?.length ? { reads: [...cmd.reads] } : {})
     }
+    if (cmd.creates && isPlainCat(c)) c.creates = cmd.creates
+    const own = !this.depth && !this.parens && !this.flow && !note
+    if (isCd(c) && (!own || cmd.stdin || this.before === '&&' || this.before === '||'))
+      c.maybe = true
     ;(cmd.emitted ??= []).push(c)
     this.out.push(c)
     return c
@@ -822,6 +850,7 @@ class Parser {
     for (;;) {
       const f = words[0]
       if (!f || f.quoted) break
+      if (RESERVED_SKIP.has(f.value) || f.value === 'for') this.flow = true
       if (RESERVED_SKIP.has(f.value)) words = words.slice(1)
       else if (RESERVED_END.has(f.value) && words.length === 1) words = []
       else break
@@ -897,8 +926,8 @@ class Parser {
           ])
       }
     }
-    if (name === 'hash' && rest.some((w) => /^-[a-zA-Z]*p/.test(w.value)))
-      return emit(words, [...extra, 'hash -p troca o programa de um comando'])
+    if (name === 'hash' && rest.some((w) => /^-[a-zA-Z]*p|=/.test(w.value)))
+      return emit(words, [...extra, 'hash troca o programa de um comando'])
     if (name === 'find' && rest.some((w) => /^-(exec|execdir|ok|okdir)$/.test(w.value)))
       return emit(words, [...extra, 'find com -exec/-execdir/-ok executa comandos'])
     if (name === 'fd' && rest.some((w) => /^(-x|-X|--exec|--exec-batch)$/.test(w.value)))
@@ -1025,11 +1054,26 @@ interface Pending {
   /** Arquivos lidos por `<` (ver ShellCommand.reads). */
   reads?: string[]
   heredoc?: boolean
+  /** O único destino da saída (`> f`), literal; null = mais de um, `>>` ou vindo de expansão. */
+  out?: string | null
+  /** Quantas vezes a entrada foi redirecionada (o zsh junta todas). */
+  stdins?: number
+  creates?: ShellCommand['creates']
   /** De onde vem a entrada do comando (pipe, arquivo, heredoc…). */
   stdin?: Stdin
   /** Sub-comandos já emitidos por este comando (heredoc lido depois pode marcá-los). */
   emitted?: ShellCommand[]
 }
+/** `cat` sem argumentos, neste computador (não o de um ssh ou container). */
+const isPlainCat = (c: ShellCommand): boolean =>
+  c.tokens.length === 1 && c.tokens[0] === 'cat' && !c.depth && !c.group
+
+const isCd = (c: ShellCommand): boolean => c.tokens[0] === 'cd'
+
+/** Depois disto, `cat` (ou o que ele grava) pode não ser o que parece. */
+const REDEFINES =
+  /define (?:uma função|um alias)|altera a variável|troca (?:o programa|builtins)|carrega (?:funções|módulos)|executa (?:texto arbitrário|um arquivo de)|muda o modo do shell|trap registra/
+
 const newPending = (): Pending => ({ words: [], redirs: [], unsafe: [] })
 
 /** Heredoc como entrada: o corpo chega quando a linha termina (`waiters` = quem espera por ele). */
@@ -1942,6 +1986,8 @@ export function analyzeShell(src: string): ShellAnalysis {
   try {
     const p = new Parser(text)
     p.parseList(null)
+    if (p.out.some((c) => c.unsafe && REDEFINES.test(c.unsafe)))
+      for (const c of p.out) delete c.creates
     return { commands: p.out }
   } catch (e) {
     const error = e instanceof ParseError ? e.message : `erro interno: ${(e as Error).message}`

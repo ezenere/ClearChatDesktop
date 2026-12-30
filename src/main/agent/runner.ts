@@ -2361,7 +2361,9 @@ async function listsGate(
     }
     if (ev.allAllowed) return { record }
     setStatus(sessionId, 'awaiting_approval')
-    const check = runDir ? await fillScriptPreviews(ev.check, runDir, !!safety.external) : ev.check
+    const check = runDir
+      ? await fillScriptPreviews(ev.check, runDir, !!safety.external, String(args.command ?? ''))
+      : ev.check
     const outcome = await requestApproval(
       {
         chatId,
@@ -2916,7 +2918,7 @@ async function executeTool(
     const command = String(args.command ?? '')
     const cmds = analyzeShell(command).commands
     const ev = evaluateLists(item, args, settings.lists, safety)
-    const check = await fillScriptPreviews(ev.check, runDirFor(chat, session), true)
+    const check = await fillScriptPreviews(ev.check, runDirFor(chat, session), true, command)
     mustAsk =
       hiddenScript(command, check, cmds, safety, (sha) => wasSeen(chat.id, sha)) ?? undefined
     if (!onlyReads(cmds, safety)) {
@@ -2957,7 +2959,12 @@ async function executeTool(
       else if (plan.kind === 'protected') route = { kind: 'lists' }
       else {
         // o juiz vê o começo dos scripts que o comando executa
-        smartCheck = await fillScriptPreviews(plan.ev.check, runDirFor(chat, session), environment)
+        smartCheck = await fillScriptPreviews(
+          plan.ev.check,
+          runDirFor(chat, session),
+          environment,
+          String(args.command ?? '')
+        )
         judgeIdx = plan.judgeIdx
       }
     }
@@ -3107,7 +3114,8 @@ async function executeTool(
   }
   if (signal.aborted) return done({ content: CANCELLED_TEXT, status: 'cancelled' })
   if (environment && seen) {
-    if (!(await sameScripts(seen, runDirFor(chat, session))) || !(await sameFiles(unseen)))
+    const command = String(args.command ?? '')
+    if (!(await sameScripts(seen, runDirFor(chat, session), command)) || !(await sameFiles(unseen)))
       return done({
         content:
           'Não executado: um arquivo (ou o diretório do shell) mudou depois da aprovação. Peça de novo para aprovar a versão atual.',
@@ -5620,7 +5628,12 @@ export async function smartApproveTest(input: SmartApproveTestInput): Promise<Sm
     },
     ...(plan?.kind === 'judge'
       ? {
-          check: await fillScriptPreviews(plan.ev.check, input.config.cwd || homedir()),
+          check: await fillScriptPreviews(
+            plan.ev.check,
+            input.config.cwd || homedir(),
+            false,
+            String((input.args as { command?: unknown } | null)?.command ?? '')
+          ),
           judgeIdx: plan.judgeIdx
         }
       : {})

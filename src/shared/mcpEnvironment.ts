@@ -8,6 +8,7 @@ import {
   writeTargets,
   type SafetyCtx
 } from './approvalSafety'
+import { dirsAfter } from './scriptPreview'
 import type { ShellCommand } from './shellParse'
 import type {
   ApprovalCheck,
@@ -70,6 +71,15 @@ const BRINGS_FILES =
 const MOVES_DIR =
   /(?:^|[\s;&|(])(?:pushd|popd)\b|\benv\b[^;&|\n]*\s(?:-C|--chdir)|(?:^|[\s;&|(])cd\s+-\S/
 
+/** Gravar em `target` pode trocar `script`? Um nome com variável, glob ou chaves vale por tudo o que casa. */
+function mayReplace(target: string, script: string): boolean {
+  const last = (p: string): string => p.replace(/\/+$/, '').split('/').pop() ?? ''
+  if (!/[$`*?[{]/.test(target)) return isInsideRoot(target, script)
+  const parts = last(target).split(/\$\{[^}]*\}|\$\w+|\$.*|`.*|\{[^}]*\}|\[[^\]]*\]|[*?]/)
+  const re = parts.map((s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('.*')
+  return new RegExp(`^${re}$`).test(last(script))
+}
+
 /** Por que o card aparece; `at` = o sub-comando culpado (sem ele, vale para o comando inteiro). */
 export interface MustAsk {
   why: string
@@ -97,38 +107,56 @@ export function hiddenScript(
   ctx: SafetyCtx,
   known: (sha: string) => boolean
 ): MustAsk | null {
-  let cwd = ctx.cwd
+  const at = (p: string, cwd: string): string => normalizePath(p, { ...ctx, cwd })
+  // o que o comando grava em qualquer ponto (um laço ou o segundo plano mudam a ordem), menos o que se vê
+  // nele (`creates`); apagar depois de rodar não troca nada
   const changed: string[] = []
+  const deleted: string[] = []
+  let dirs: string[] | null = [ctx.cwd ?? '']
+  for (const c of cmds) {
+    dirs = dirsAfter(c, dirs, at) ?? dirs
+    for (const w of c.creates ? [] : writeTargets(c))
+      if (w.op === 'write' || w.op === 'move') changed.push(...dirs.map((d) => at(w.target, d)))
+  }
+  // o mesmo arquivo gravado com dois textos: não dá para saber qual roda
+  const created = cmds.flatMap((c) => c.creates ?? [])
+  for (const a of created)
+    if (created.some((b) => b.path === a.path && b.text !== a.text))
+      changed.push(...dirs.map((d) => at(a.path, d)))
+  dirs = [ctx.cwd ?? '']
   let brings = false
-  for (const [at, it] of check.items.entries()) {
-    const cmd = cmds[at]
+  for (const [n, it] of check.items.entries()) {
+    const cmd = cmds[n]
     const s = it.script
     if (s && s.status !== 'inline') {
       const name = s.path ?? 'o script'
       if (brings)
         return {
-          at,
+          at: n,
           why: `baixa ou troca arquivos e executa ${name} no mesmo comando (separado, dá para ver o que vai rodar)`
         }
-      if (s.resolved && changed.some((t) => isInsideRoot(t, s.resolved!)))
-        return { at, why: `troca ${name} e o executa no mesmo comando` }
-      if (MOVES_DIR.test(command) && !/^[/~]/.test(name))
+      if (s.resolved && [...changed, ...deleted].some((t) => mayReplace(t, s.resolved!)))
+        return { at: n, why: `troca ${name} e o executa no mesmo comando` }
+      if ((!dirs || MOVES_DIR.test(command)) && !/^[/~]/.test(name))
         return {
-          at,
+          at: n,
           why: `muda de pasta de um jeito que não dá para seguir: ${name} pode ser outro arquivo`
         }
       const program = !!s.exe && cmd?.tokens[0] === s.path
       if (!program && !(s.sha && known(s.sha))) {
-        if (s.status !== 'ok') return { at, why: `${name} ${UNREADABLE[s.status] ?? 'não abre'}` }
+        if (s.status !== 'ok')
+          return { at: n, why: `${name} ${UNREADABLE[s.status] ?? 'não abre'}` }
         if (s.truncated)
-          return { at, why: `${name} é longo demais para o Smart-Approve ver inteiro` }
+          return { at: n, why: `${name} é longo demais para o Smart-Approve ver inteiro` }
       }
+      if (s.others?.some((sha) => !known(sha)))
+        return { at: n, why: `já existe outra versão de ${name}, que pode rodar no lugar desta` }
     }
     brings ||= BRINGS_FILES.test(it.text)
-    const cd = !it.depth && !it.group ? /^cd\s+(\S+)$/.exec(it.text) : null
-    if (cd) cwd = normalizePath(cd[1], { ...ctx, cwd })
-    for (const w of cmd ? writeTargets(cmd) : [])
-      if (w.op !== 'perm') changed.push(normalizePath(w.target, { ...ctx, cwd }))
+    if (!cmd) continue
+    dirs = dirsAfter(cmd, dirs, at)
+    for (const w of writeTargets(cmd))
+      if (w.op === 'delete') deleted.push(...(dirs ?? []).map((d) => at(w.target, d)))
   }
   return null
 }

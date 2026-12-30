@@ -3,11 +3,14 @@
 // do shell da sessão; `cd dir && …` no começo da linha é seguido). Leitura limitada a 64 KiB, só
 // arquivo regular; binário/inexistente viram um aviso. A detecção é pura (@shared/scriptPreview).
 import { createHash } from 'node:crypto'
-import { open, readFile, stat } from 'node:fs/promises'
+import { open, readFile, realpath, stat } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { isAbsolute, resolve } from 'node:path'
-import { looksBinary, SCRIPT_PREVIEW, scriptHead } from '@shared/scriptPreview'
+import { isInsideRoot, writeTargets } from '@shared/approvalSafety'
+import { dirsAfter, looksBinary, SCRIPT_PREVIEW, scriptHead } from '@shared/scriptPreview'
+import { analyzeShell } from '@shared/shellParse'
 import type { ApprovalCheck, ApprovalScript } from '@shared/types'
+import { realpathDeep } from './tools/util'
 
 const unquote = (t: string): string => t.replace(/^(['"])(.*)\1$/, '$2')
 
@@ -77,7 +80,7 @@ export async function readScriptPreview(
           sha: `${st.size}:${st.ctimeMs}:${st.ino}`
         }
       const buf = await readFile(resolved)
-      const sha = createHash('sha256').update(buf).digest('hex')
+      const sha = hashOf(buf)
       const text = buf.toString('utf8')
       if (exe.exe || looksBinary(text)) return { ...out, ...exe, status: 'binary', sha }
       const h = scriptHead(text, SCRIPT_PREVIEW.fullLines, SCRIPT_PREVIEW.fullChars)
@@ -115,48 +118,157 @@ export async function readScriptPreview(
   }
 }
 
+const isDir = (p: string): Promise<boolean> =>
+  stat(p).then(
+    (st) => st.isDirectory(),
+    () => false
+  )
+
 /**
- * Preenche as prévias pendentes de um card (cópia). `dir` = onde o comando roda; um `cd <dir>`
- * literal no nível de cima, antes do item, muda o diretório dos seguintes (`cd app && python x.py`).
+ * Preenche as prévias pendentes de um card (cópia). `dir` = onde o comando roda; um `cd <dir>` literal
+ * no nível de cima muda o diretório dos seguintes (`cd app && python x.py`). `command` = o comando
+ * inteiro (os itens de `check` são os sub-comandos dele): um script que ele mesmo grava com
+ * `cat > x <<'E'` é mostrado pelo texto do comando.
  */
 export async function fillScriptPreviews(
   check: ApprovalCheck,
   dir: string,
-  full = false
+  full = false,
+  command = ''
 ): Promise<ApprovalCheck> {
   if (!check.items.some((i) => i.script?.status === 'pending')) return check
-  let cur = dir
-  const items = []
-  for (const it of check.items) {
-    const cd = !it.depth && !it.group ? /^cd\s+(\S+)$/.exec(it.text) : null
-    if (cd) cur = resolveScriptPath(cd[1], cur)
-    items.push(
-      it.script?.status === 'pending'
-        ? { ...it, script: await readScriptPreview(it.script, cur, full) }
-        : it
-    )
+  const cmds = analyzeShell(command).commands
+  const gone = cmds.flatMap((c) =>
+    writeTargets(c).flatMap((w) => (w.op === 'delete' || w.op === 'move' ? w.target : []))
+  )
+  const created = new Map<string, string>()
+  let dirs = [dir]
+  const items: ApprovalCheck['items'] = []
+  for (const [i, it] of check.items.entries()) {
+    const c = cmds[i] ?? {
+      text: it.text,
+      tokens: it.text.split(' '),
+      depth: it.depth,
+      group: it.group
+    }
+    const to = dirsAfter(c, dirs, resolveScriptPath, true)
+    if (to && to !== dirs) {
+      const sure =
+        !('maybe' in c) &&
+        !gone.some((g) => to.some((t) => isInsideRoot(resolveScriptPath(g, dirs[0]), t))) &&
+        (await Promise.all(to.map(isDir))).every(Boolean)
+      dirs = dirsAfter(c, dirs, resolveScriptPath, sure) ?? dirs
+    }
+    const creates = 'creates' in c ? c.creates : undefined
+    if (creates)
+      for (const d of dirs) {
+        const p = resolveScriptPath(creates.path, d)
+        created.set(p, creates.text).set(await realpathDeep(p).catch(() => p), creates.text)
+      }
+    if (it.script?.status !== 'pending' || !it.script.path) {
+      items.push(it)
+      continue
+    }
+    const at = [...new Set(dirs.map((d) => resolveScriptPath(it.script!.path!, d)))]
+    // `..` depois de um link: o sistema sobe a partir do alvo, não do nome
+    if (it.script.path.includes('..'))
+      for (const d of dirs) {
+        const real = await realpath(
+          isAbsolute(it.script.path) ? it.script.path : `${d}/${it.script.path}`
+        ).catch(() => null)
+        if (real && !(await sameFile(real, at))) at.push(real)
+      }
+    // o script pode ser um link para o arquivo que o comando grava
+    const text = created.size
+      ? (created.get(at[0]) ?? created.get(await realpathDeep(at[0]).catch(() => at[0])))
+      : undefined
+    const script =
+      text === undefined
+        ? await readScriptPreview(it.script, dirs[0], full)
+        : createdPreview(it.script, at[0], text, full)
+    const others = full ? await otherVersions(script, at, new Set(created.values())) : []
+    items.push({ ...it, script: { ...script, ...(others.length ? { others } : {}) } })
   }
   return { ...check, items }
 }
 
-/** Os scripts do comando ainda são os que o juiz ou você viram (`seen`, lido com `full`)? */
-export async function sameScripts(seen: ApprovalCheck, dir: string): Promise<boolean> {
+const hashOf = (data: string | Buffer): string => createHash('sha256').update(data).digest('hex')
+
+async function sameFile(real: string, paths: readonly string[]): Promise<boolean> {
+  for (const p of paths) if ((await realpath(p).catch(() => null)) === real) return true
+  return false
+}
+
+/** Prévia de um script que o próprio comando grava. */
+function createdPreview(
+  script: ApprovalScript,
+  resolved: string,
+  text: string,
+  full: boolean
+): ApprovalScript {
+  const h = full
+    ? scriptHead(text, SCRIPT_PREVIEW.fullLines, SCRIPT_PREVIEW.fullChars)
+    : scriptHead(text, SCRIPT_PREVIEW.cardLines, SCRIPT_PREVIEW.cardChars)
+  return {
+    ...script,
+    resolved,
+    created: true,
+    status: 'ok',
+    content: h.head,
+    lines: h.lines,
+    ...(h.truncated ? { truncated: true } : {}),
+    ...(full ? { full: true, sha: hashOf(text) } : {})
+  }
+}
+
+/** O que mais existe em `at` (onde o script pode estar) e não é o que foi mostrado nem está no comando. */
+async function otherVersions(
+  script: ApprovalScript,
+  at: string[],
+  texts: ReadonlySet<string>
+): Promise<string[]> {
+  const shown = new Set([script.sha, ...[...texts].map(hashOf)])
+  const out = new Set<string>()
+  for (const path of script.created ? at : at.slice(1)) {
+    const v = await readScriptPreview(
+      { interpreter: script.interpreter, path, status: 'pending' },
+      '/',
+      true
+    )
+    // um programa compilado no lugar de outro: não há texto a ver em nenhum
+    if (v.status !== 'missing' && !shown.has(v.sha) && !(v.exe && script.exe))
+      out.add(v.sha ?? v.status)
+  }
+  return [...out]
+}
+
+/** Os scripts de `command` ainda são os que o juiz ou você viram (`seen`, lido com `full`)? */
+export async function sameScripts(
+  seen: ApprovalCheck,
+  dir: string,
+  command: string
+): Promise<boolean> {
   const again = await fillScriptPreviews(
     {
       ...seen,
       items: seen.items.map((it) =>
-        it.script?.resolved ? { ...it, script: { ...it.script, status: 'pending' as const } } : it
+        it.script?.resolved
+          ? {
+              ...it,
+              script: {
+                interpreter: it.script.interpreter,
+                path: it.script.path,
+                status: 'pending' as const
+              }
+            }
+          : it
       )
     },
     dir,
-    true
+    true,
+    command
   )
-  return again.items.every((it, i) => {
-    const old = seen.items[i].script
-    return (
-      it.script?.resolved === old?.resolved &&
-      it.script?.sha === old?.sha &&
-      it.script?.status === old?.status
-    )
-  })
+  const key = (s: ApprovalScript | undefined): string =>
+    JSON.stringify([s?.resolved, s?.sha, s?.status, s?.others])
+  return again.items.every((it, i) => key(it.script) === key(seen.items[i].script))
 }

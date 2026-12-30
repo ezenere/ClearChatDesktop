@@ -26,7 +26,8 @@ import { activeHistory, isDisplayOnly } from './context'
 import {
   DEFAULT_SMART_APPROVE_LABELS,
   DEFAULT_SMART_APPROVE_PROMPT,
-  DEFAULT_SMART_APPROVE_TEMPLATE
+  DEFAULT_SMART_APPROVE_TEMPLATE,
+  OLD_SMART_APPROVE_REPLY
 } from './defaults'
 import {
   approvedBlock,
@@ -161,6 +162,10 @@ export function validateLabels(labels: Partial<SmartApproveLabels> | undefined):
   return null
 }
 
+/** Prompt personalizado: a parte do formato da resposta, se ainda for a antiga, vira a atual. */
+const currentReply = (text: string): string =>
+  OLD_SMART_APPROVE_REPLY.reduce((t, [old, now]) => t.replace(old, () => now), text)
+
 /**
  * Config completa a partir do que estiver salvo (campos ausentes/inválidos → padrão). Chaves
  * legadas (`enabled`, `tools` — ≤ 0.4.0) não entram: ver migrateSmartApproveConfig.
@@ -183,8 +188,8 @@ export function normalizeSmartApprove(
   return {
     providerId: str(s.providerId),
     model: str(s.model)?.trim() ?? null,
-    prompt: typeof s.prompt === 'string' ? s.prompt : null,
-    template: typeof s.template === 'string' ? s.template : null,
+    prompt: typeof s.prompt === 'string' ? currentReply(s.prompt) : null,
+    template: typeof s.template === 'string' ? currentReply(s.template) : null,
     labels,
     contextMessages: clampInt(
       s.contextMessages,

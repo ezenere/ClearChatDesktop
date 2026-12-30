@@ -1076,3 +1076,20 @@ test('1.18.0: max_tokens do juiz — chat/persona > global (smartApproveDefaults
   assert.equal(normalizeSmartDefaults({ judgeMaxTokens: 700 }).judgeMaxTokens, 700)
   assert.equal('judgeMaxTokens' in normalizeSmartDefaults({}), false)
 })
+
+test('aprovar vem sem motivo; o prompt personalizado com o formato antigo é lido com o novo', async () => {
+  const { OLD_SMART_APPROVE_REPLY } = await import('../src/shared/defaults.ts')
+  const back = (t: string): string =>
+    OLD_SMART_APPROVE_REPLY.reduce((x, [old, now]) => x.replace(now, () => old), t)
+  const all = DEFAULT_SMART_APPROVE_PROMPT + DEFAULT_SMART_APPROVE_TEMPLATE
+  for (const [old, now] of OLD_SMART_APPROVE_REPLY)
+    assert.ok(all.includes(now) && !all.includes(old))
+  const mine = normalizeSmartApprove({
+    prompt: `Minha regra.\n${back(DEFAULT_SMART_APPROVE_PROMPT)}`,
+    template: back(DEFAULT_SMART_APPROVE_TEMPLATE)
+  })
+  assert.equal(mine.prompt, `Minha regra.\n${DEFAULT_SMART_APPROVE_PROMPT}`)
+  assert.equal(mine.template, DEFAULT_SMART_APPROVE_TEMPLATE)
+  assert.equal(normalizeSmartApprove({ prompt: 'só meu' }).prompt, 'só meu')
+  assert.deepEqual(parseJudgeOutput('APPROVED'), { decision: 'approve', reason: '' })
+})

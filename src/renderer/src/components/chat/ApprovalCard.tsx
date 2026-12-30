@@ -484,7 +484,7 @@ function ScriptPreview({ script }: { script: ApprovalScript }): React.JSX.Elemen
   const label =
     script.status === 'inline'
       ? `código inline (${script.interpreter}${script.lines ? ` · ${script.lines} ${script.lines === 1 ? 'linha' : 'linhas'}` : ''})`
-      : `arquivo: ${path} · ${script.lines ?? 0}${script.partial ? '+' : ''} ${script.lines === 1 ? 'linha' : 'linhas'}`
+      : `${script.created ? 'criado neste comando' : 'arquivo'}: ${path} · ${script.lines ?? 0}${script.partial ? '+' : ''} ${script.lines === 1 ? 'linha' : 'linhas'}`
   return (
     <div data-testid="script-preview" data-status={script.status} className="mt-1 min-w-0">
       <button
