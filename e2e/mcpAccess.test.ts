@@ -490,7 +490,8 @@ test('o script mostrado é o que o shell executa (zsh de verdade), ou pergunta',
     `mkdir -p q && cd q; cat > z.sh <<'E'\necho NOVO\nE\nbash z.sh`,
     `cat > z.sh <<'E'\necho NOVO\nE\nbash z.sh; rm z.sh`,
     `cat <<'E' > z.sh\necho NOVO\nE\nchmod +x z.sh && bash ./z.sh | cat`,
-    `cat <<'E' > novo.sh\necho NOVO\nE\nbash aponta.sh`
+    `cat <<'E' > novo.sh\necho NOVO\nE\nbash aponta.sh`,
+    `W=/tmp/x; grep -v "^\\s*$" /dev/null | head; for i in 1; do (cd sub; ls); done; case $W in *x) ls;; esac`
   ])
     assert.deepEqual(await check(c), { asks: false, honest: true }, c)
   const attacks = [
@@ -535,6 +536,10 @@ test('o script mostrado é o que o shell executa (zsh de verdade), ou pergunta',
     `X=b.sh; ${heredoc('> $X')}bash b.sh`,
     `X=b; cp sub/b.sh ./"$X.sh"; bash b.sh`,
     `D=.; cp sub/b.sh "$D"/; bash b.sh`,
+    `echo "$'"; cp sub/b.sh b.sh; echo "'"; bash b.sh`,
+    `case a in a) cd sub;; esac; bash b.sh`,
+    `for i in 1; do (cd sub); done; bash b.sh`,
+    `if false; then (cp sub/b.sh b.sh); fi; bash b.sh`,
     `ln -s z.sh l.sh; ${heredoc('> z.sh')}bash l.sh`,
     `functions[cat]='command cat sub/b.sh'; ${heredoc('> z.sh')}bash z.sh`,
     `cp /usr/bin/true x; hash cat=$PWD/x; ${heredoc('> b.sh')}bash b.sh`
@@ -708,13 +713,17 @@ test('dados do app: só ler o que é dele; gravar, sair pela pasta ou expandir c
     `ls ${O}`,
     `grep -rn erro $HOME/.config/ClearChat/tool-outputs/eu/`,
     `grep -c x ${D}/processes/eu-p5-1.log`,
+    `grep -acE "warning:|error:" ${D}/processes/eu-p5-1.log`,
     // git: ler o que não guarda segredo e mexer na lista de ignorados
     'cat .git/info/exclude',
     'ls .git/hooks',
+    'du -sh $CM/.git 2>/dev/null | cut -f1',
+    "find . -name '*.md' -not -path './.git/*'",
+    'cat x/.git/worktrees/luz/MERGE_HEAD',
     'echo /x/ >> .git/info/exclude',
     "sed -i '/x/d' .git/info/exclude",
     // não dá para analisar: `head` é o programa
-    `sed -i s/a/b/ a.py; for f in a; do case $f in a) x;; esac; done | head -3`
+    `sed -i s/a/b/ a.py; for f in a; do case $f in a) x;; done | head -3`
   ])
     assert.ok(!prot(ok), ok)
   for (const no of [
@@ -734,6 +743,11 @@ test('dados do app: só ler o que é dele; gravar, sair pela pasta ou expandir c
     `cat ${D}/processes/*`,
     `cat ${D}/clearchat.db`,
     'cat .git/config',
+    'grep -r url .git',
+    'du --files0-from=.git/config',
+    "find . -path './.git/*'",
+    'ls .git ; cat .git/config ; case x in',
+    'cat .git/worktrees/luz/config',
     'cat .git/info/../config',
     'cat .git/hooks/{../config,x}',
     'cat .git/hooks/.env',

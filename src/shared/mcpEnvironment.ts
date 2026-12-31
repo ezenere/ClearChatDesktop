@@ -9,7 +9,7 @@ import {
   type SafetyCtx
 } from './approvalSafety'
 import { dirsAfter } from './scriptPreview'
-import type { ShellCommand } from './shellParse'
+import { analyzeShell, type ShellCommand } from './shellParse'
 import type {
   ApprovalCheck,
   ApprovalItem,
@@ -124,6 +124,7 @@ export function hiddenScript(
     if (created.some((b) => b.path === a.path && b.text !== a.text))
       changed.push(...dirs.map((d) => at(a.path, d)))
   dirs = [ctx.cwd ?? '']
+  if (analyzeShell(command).error) return { why: 'não dá para separar o que este comando executa' }
   let brings = false
   for (const [n, it] of check.items.entries()) {
     const cmd = cmds[n]

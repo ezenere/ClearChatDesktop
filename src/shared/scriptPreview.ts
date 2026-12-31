@@ -114,6 +114,8 @@ export function detectScript(tokens: string[]): ScriptRef | null {
     if (!t.length || !['tsx', 'ts-node'].includes(base(t[0]))) return null
   }
   const prog = t[0]
+  // `VAR=/caminho` (comando que não deu para analisar): não é um programa
+  if (/^[A-Za-z_]\w*\+?=/.test(prog)) return null
   const name = interpName(prog)
   const spec = INTERPRETERS[name]
   if (!spec) {

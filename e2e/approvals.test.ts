@@ -187,7 +187,8 @@ test('parser: construtos não analisáveis → sempre pergunta (unsafe)', () => 
     '$CMD arg',
     './r* x',
     "ls *(e:'rm x':)",
-    'case $x in a) ls;; esac',
+    'case $x in a) ls;;',
+    'case $x in $(rm y)a) ls;; esac extra)',
     'echo "unterminated',
     '(ls',
     'ls )',
@@ -202,6 +203,36 @@ test('parser: construtos não analisáveis → sempre pergunta (unsafe)', () => 
   ]) {
     assert.ok(unsafe(c), `deveria ser unsafe: ${c}`)
   }
+  // case: os comandos de todas as cláusulas
+  assert.deepEqual(cmds('case $x in a|b) ls;; (c) rm y;& *) echo z; esac; pwd'), [
+    ['ls'],
+    ['rm', 'y'],
+    ['echo', 'z'],
+    ['pwd']
+  ])
+  assert.deepEqual(cmds('for d in */; do (cd $d; ls); done; time (make)'), [
+    ['cd', '$d'],
+    ['ls'],
+    ['make']
+  ])
+  assert.ok(unsafe('time () { rm x; }; time'))
+  // cifrão antes da aspa que fecha: comum, e não esconde o que vem depois
+  assert.deepEqual(cmds('grep -v "^\\s*$" a | head'), [['grep', '-v', '^\\s*$', 'a'], ['head']])
+  assert.deepEqual(cmds(`echo "$'"; rm x; echo "'"`), [
+    ['echo', "$'"],
+    ['rm', 'x'],
+    ['echo', "'"]
+  ])
+  for (const c of [
+    `echo "\${X:-'}"; rm x; echo "'}"`,
+    `echo "\${X:-$'}"; rm x; echo "'}"`,
+    'echo "${X:-{}"; rm x; echo "}"',
+    'echo ${X:-{}; rm x; echo }',
+    'echo a}\\\n rm x',
+    "cat $'\\056env'",
+    "cat $'\\u002eenv'"
+  ])
+    assert.ok(unsafe(c), c)
   // heredoc para consumidor de dados com corpo literal: ok
   assert.ok(!unsafe("cat <<'EOF'\n$(nada)\nEOF"))
   assert.ok(!unsafe('grep x <<EOF\nlinha\nEOF'))

@@ -22,7 +22,7 @@
 // - palavras reservadas simples (`if/then/else/elif/fi/while/until/do/done/!/{/}`) são puladas e o
 //   cabeçalho de `for/select NAME in …` não é comando.
 // Sempre `unsafe`: eval, source/., find -exec/-execdir/-ok/-okdir, fd -x/-X, alias, function/
-// definição `f() …`, trap, fc, coproc, parallel, case, process substitution, heredoc que
+// definição `f() …`, trap, fc, coproc, parallel, process substitution, heredoc que
 // alimenta algo que não seja um consumidor de dados conhecido (cat, grep…) ou com substituição no
 // corpo, redirecionamento de saída para arquivo (≠ /dev/null, /dev/stdout, /dev/stderr, &N),
 // nome de comando vindo de expansão/glob (`$x args`, `./r*`), expansão de chaves `{a,b}` em
@@ -193,6 +193,12 @@ const RESERVED_END = new Set(['fi', 'done', '}', 'esac'])
 
 const ASSIGN_RE = /^[A-Za-z_][A-Za-z0-9_]*(\[[^\]]*\])?\+?=/
 
+/** A palavra `v` sem aspas nem expansão (só assim ela é reservada). */
+const isWord = (w: Word, v: string): boolean => w.value === v && w.raw === v
+/** Depois destas vem um comando, que pode ser um subshell. */
+const isReserved = (w: Word): boolean =>
+  w.raw === w.value && (RESERVED_SKIP.has(w.value) || w.value === 'time')
+
 const baseName = (s: string): string => s.slice(s.lastIndexOf('/') + 1)
 
 const SAFE_REDIR_TARGETS = new Set(['/dev/null', '/dev/stdout', '/dev/stderr', '/dev/tty'])
@@ -332,6 +338,9 @@ class Parser {
       }
       if (c === '\\') {
         if (this.peek(1) === '\n') {
+          // zsh: `a}\<quebra>` encerra o comando
+          if (this.src[this.pos - 1] === '}')
+            throw new ParseError('"}" antes de uma linha continuada')
           this.pos += 2
           continue
         }
@@ -409,7 +418,7 @@ class Parser {
         continue
       }
       if (c === '$') {
-        v += this.readDollar(w)
+        v += this.readDollar(w, true)
         continue
       }
       v += c
@@ -417,10 +426,17 @@ class Parser {
     }
   }
 
-  /** `$…`: variável, ${…}, $(…), $((…)), $'…', $"…". Retorna o texto literal para o token. */
-  private readDollar(w: Word): string {
+  /**
+   * `$…`: variável, ${…}, $(…), $((…)), $'…', $"…". Retorna o texto literal para o token. `inDouble`:
+   * dentro de aspas duplas, onde `$'` e `$"` são um cifrão comum seguido da aspa (`grep "x$"`).
+   */
+  private readDollar(w: Word, inDouble = false): string {
     const start = this.pos
     const n = this.peek(1)
+    if (inDouble && (n === "'" || n === '"')) {
+      this.pos++
+      return '$'
+    }
     if (n === '[') {
       // $[ … ]: aritmética antiga (bash/zsh) — mesma regra de $(( … ))
       this.pos += 1
@@ -473,16 +489,22 @@ class Parser {
         if (c === '\\') this.pos += 2
         else if (c === "'") {
           const end = this.src.indexOf("'", this.pos + 1)
+          // dentro de "…", zsh e bash discordam se a aspa simples vale: só passa se não fizer diferença
+          if (inDouble && (end < 0 || /[{}"$`\\]/.test(this.src.slice(this.pos, end))))
+            throw new ParseError('aspa simples dentro de "${…}"')
           if (end < 0) throw new ParseError('aspas simples sem fechamento')
           this.pos = end + 1
         } else if (c === '"') {
           this.pos++
           this.readDouble(w)
         } else if (c === '`') this.readBacktick()
-        else if (c === '$') this.readDollar(w)
-        else {
-          if (c === '{') depth++
-          else if (c === '}') depth--
+        else if (c === '$') {
+          if (inDouble && /['"]/.test(this.peek(1))) throw new ParseError('aspa dentro de "${…}"')
+          this.readDollar(w)
+        } else {
+          // o bash e o zsh discordam sobre qual `}` fecha
+          if (c === '{') throw new ParseError('"{" dentro de ${…}')
+          if (c === '}') depth--
           this.pos++
         }
       }
@@ -518,7 +540,7 @@ class Parser {
             e: '\x1b',
             '0': '\0'
           }
-          if (e in map) {
+          if (e in map && !(e === '0' && /[0-7]/.test(this.peek(2)))) {
             v += map[e]
             this.pos += 2
           } else if (e === 'x' && /^[0-9a-fA-F]{1,2}/.test(this.src.slice(this.pos + 2))) {
@@ -526,6 +548,7 @@ class Parser {
             v += String.fromCharCode(parseInt(hex, 16))
             this.pos += 2 + hex.length
           } else {
+            w.unsafe = "escape que não dá para ler em $'…'"
             v += e
             this.pos += 2
           }
@@ -538,8 +561,10 @@ class Parser {
       return v
     }
     if (n === '"') {
+      // o bash tira o cifrão, o zsh não
       this.pos += 2
       w.quoted = true
+      w.expansion = true
       return this.readDouble(w)
     }
     const m = /^[A-Za-z_][A-Za-z0-9_]*|^[0-9@*#?$!-]/.exec(this.src.slice(this.pos + 1))
@@ -662,19 +687,60 @@ class Parser {
 
   // ---------------- parser ----------------
 
-  /** Lista de comandos até `close` (consumido) ou o fim. */
-  parseList(close: ')' | null): void {
+  /** `case x in` já lido: as cláusulas até o `esac`. Os comandos de todas entram na lista. */
+  private parseCase(head: Word): void {
+    this.flow = true
+    const check = (w: Word): void => {
+      if (w.unsafe || w.indirect) this.emit(newPending(), [w], [], this.ctx())
+    }
+    check(head)
+    for (;;) {
+      let tok = this.next()
+      while (tok.t === 'op' && tok.op === '\n') tok = this.next()
+      if (tok.t === 'word' && isWord(tok.w, 'esac')) return
+      if (tok.t === 'op' && tok.op === '(') tok = this.next()
+      // padrões: a | b)
+      for (;;) {
+        if (tok.t !== 'word') throw new ParseError('case com padrão que não dá para ler')
+        check(tok.w)
+        tok = this.next()
+        if (tok.t === 'op' && tok.op === ')') break
+        if (tok.t !== 'op' || tok.op !== '|')
+          throw new ParseError('case com padrão que não dá para ler')
+        tok = this.next()
+      }
+      if (this.parseList('case') === 'esac') return
+    }
+  }
+
+  /** Lista de comandos até `close` (consumido) ou o fim. `case`: até o fim da cláusula ou o `esac`. */
+  parseList(close: ')' | 'case' | null): 'esac' | void {
     let cmd = newPending()
     for (;;) {
       const tok = this.next()
       if (tok.t === 'eof') {
         if (this.heredocs.length) this.readHeredocBodies()
-        if (close) throw new ParseError(`falta "${close}"`)
+        if (close) throw new ParseError(`falta "${close === 'case' ? 'esac' : close}"`)
         this.finish(cmd)
         return
       }
       if (tok.t === 'word') {
-        cmd.words.push(tok.w)
+        const before = cmd.words
+        if (close === 'case' && isWord(tok.w, 'esac') && !before.length && !cmd.redirs.length)
+          return 'esac'
+        const at = before.length - 2
+        if (
+          isWord(tok.w, 'in') &&
+          at >= 0 &&
+          !cmd.redirs.length &&
+          isWord(before[at], 'case') &&
+          before.slice(0, at).every(isReserved)
+        ) {
+          this.parseCase(before[at + 1])
+          cmd = newPending()
+          continue
+        }
+        before.push(tok.w)
         continue
       }
       if (tok.t === 'redir') {
@@ -688,6 +754,16 @@ class Parser {
         return
       }
       if (op === '(') {
+        // `do (…)`, `then (…)`, `time (…)`: o subshell vem depois de uma palavra reservada
+        if (
+          !cmd.redirs.length &&
+          cmd.words.length &&
+          cmd.words.every(isReserved) &&
+          !/^\s*\)/.test(this.src.slice(this.pos))
+        ) {
+          this.flow = true
+          cmd.words = []
+        }
         if (cmd.words.length) {
           // `nome() …` = definição de função
           this.skipBlank()
@@ -712,6 +788,10 @@ class Parser {
           this.notes.pop()
         }
         continue
+      }
+      if (close === 'case' && (op === ';;' || op === ';&' || op === ';|')) {
+        this.finish(cmd)
+        return
       }
       if (op.startsWith(';;') || op === ';&' || op === ';|')
         throw new ParseError(`"${op}" (case) não é analisado`)

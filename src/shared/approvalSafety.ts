@@ -252,7 +252,10 @@ const SECRET_NAMES = new RegExp(
 )
 
 /** Dentro de um `.git`, o que não guarda segredo (a config guarda): só importa ao gravar. */
-const GIT_READABLE = /(?:^|\/)\.git\/(?:HEAD|packed-refs|(?:info|hooks|refs)(?:\/[\w.@/-]*)?)$/
+const GIT_READABLE =
+  /(?:^|\/)\.git\/(?:worktrees\/[\w.-]+\/)?(?:(?:(?:MERGE|ORIG|CHERRY_PICK|REVERT|REBASE)_)?HEAD|packed-refs|(?:info|hooks|refs)(?:\/[\w.@/-]*)?)$/
+/** Só mostram nomes, tamanhos e datas, nunca o conteúdo. */
+const SHOWS_NAMES = new Set(['ls', 'du', 'stat', 'test', '['])
 
 /** Por que um assistente externo não lê `p` sem você aprovar; null = pode ler. */
 export function secretRule(p: string, ctx: SafetyCtx = {}): { label: string } | null {
@@ -877,15 +880,27 @@ function pathArgs(args: readonly string[]): string[] {
 
 /** Assistente externo: arquivos de segredos citados no sub-comando (sempre pergunta). */
 export function secretHits(
-  c: Pick<ShellCommand, 'tokens' | 'reads'>,
+  c: Pick<ShellCommand, 'tokens' | 'reads' | 'unsafe'>,
   ctx: SafetyCtx
 ): ProtectedHit[] {
   if (!ctx.external) return []
   const hits: ProtectedHit[] = []
-  for (const target of [...pathArgs(c.tokens.slice(1)), ...(c.reads ?? [])]) {
-    if (isOwnOutput(target, c.tokens[0], ctx)) continue
+  const [prog, ...args] = c.tokens
+  // comando que não deu para separar: as palavras são de vários programas, não só de `prog`
+  const one = !(c.unsafe && c.tokens.some((t) => /[;|&\n]/.test(t)))
+  // `find … -not -path './.git/*'`: o que fica de fora da busca
+  const skipped = (i: number): boolean =>
+    one &&
+    prog === 'find' &&
+    /^-i?(?:path|wholename|name)$/.test(args[i - 1]) &&
+    /^(?:-not|!)$/.test(args[i - 2])
+  for (const target of [...pathArgs(args.filter((_, i) => !skipped(i))), ...(c.reads ?? [])]) {
+    if (one && isOwnOutput(target, prog, ctx)) continue
     const path = normalizePath(target, ctx)
     const rule = secretRule(path, ctx)
+    // (o valor de uma opção não conta: `du --files0-from=x` lê x)
+    const git = !!rule && 'id' in rule && /^git-/.test(String(rule.id))
+    if (git && one && SHOWS_NAMES.has(prog) && args.includes(target)) continue
     // uma palavra solta (`grep secret src`) não é um arquivo
     if (rule && (/[./]/.test(target) || 'id' in rule)) hits.push({ target, path, why: rule.label })
   }
