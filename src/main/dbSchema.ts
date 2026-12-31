@@ -105,7 +105,8 @@ CREATE TABLE IF NOT EXISTS forum_topics (
   title      TEXT NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL,
-  seen_id    INTEGER NOT NULL DEFAULT 0
+  seen_id    INTEGER NOT NULL DEFAULT 0,
+  archived_at INTEGER
 );
 CREATE TABLE IF NOT EXISTS forum_posts (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -115,7 +116,9 @@ CREATE TABLE IF NOT EXISTS forum_posts (
   environment TEXT NOT NULL,
   text        TEXT NOT NULL,
   created_at  INTEGER NOT NULL,
-  edited_at   INTEGER
+  edited_at   INTEGER,
+  edited_by_user INTEGER NOT NULL DEFAULT 1,
+  edit_key    TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_forum_posts_topic ON forum_posts(topic_id, id);
 `

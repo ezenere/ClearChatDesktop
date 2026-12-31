@@ -352,8 +352,10 @@ export interface ChatConfig {
 }
 
 export interface McpEnvironment {
-  /** Para que serve (escrito pelo usuário): o assistente e o juiz do Smart-Approve leem. */
+  /** Para o juiz do Smart-Approve decidir (escrito pelo usuário, sem limite): o assistente NÃO lê. */
   purpose: string
+  /** Uma linha sobre o ambiente: é o que o assistente vê ao listar (1.32.0). */
+  description?: string
   /** Pausado: o assistente não o alcança. */
   paused?: boolean
 }

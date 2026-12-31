@@ -47,10 +47,21 @@ export const itemsIn = (
 ): ApprovalItem[] =>
   cfg?.mcpEnvironment ? items.filter((i) => ENVIRONMENT_ITEMS.includes(i)) : [...items]
 
+export const DESCRIPTION_MAX = 300
+export const environmentDescription = (v: unknown): string =>
+  typeof v === 'string'
+    ? v
+        .replace(/[\s\p{Cc}]+/gu, ' ')
+        .trim()
+        .slice(0, DESCRIPTION_MAX)
+    : ''
+
 export function normalizeEnvironment(v: unknown): McpEnvironment {
   const o = (v && typeof v === 'object' ? v : {}) as Record<string, unknown>
+  const description = environmentDescription(o.description)
   return {
     purpose: typeof o.purpose === 'string' ? o.purpose : '',
+    ...(description ? { description } : {}),
     ...(o.paused === true ? { paused: true } : {})
   }
 }

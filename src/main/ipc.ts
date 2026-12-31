@@ -1498,6 +1498,8 @@ export function registerIpc(): void {
     [IPC.forum.renameTopic]: (id: number, title: string) =>
       forum.renameTopic(Number(id), String(title)),
     [IPC.forum.deleteTopic]: (id: number) => forum.deleteTopic(Number(id)),
+    [IPC.forum.archiveTopic]: (id: number, on: boolean) =>
+      forum.archiveTopic(Number(id), on === true),
     [IPC.forum.post]: (topicId: number, text: string) =>
       forum.addPost(Number(topicId), String(text)),
     [IPC.forum.editPost]: (id: number, text: string) => forum.editPost(Number(id), String(text)),

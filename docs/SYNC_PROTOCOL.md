@@ -1,6 +1,6 @@
 # ClearChat Sync — Protocolo v1 (contrato)
 
-> **Versão do protocolo: 1.31.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-30
+> **Versão do protocolo: 1.32.0** · status: em uso (app desktop, celular, site e servidor) · data: 2026-12-30
 >
 > ⚠️ **AVISO — CONTRATO COMPARTILHADO ENTRE OS REPOSITÓRIOS**
 > Fonte única: `docs/SYNC_PROTOCOL.md` e `docs/test-vectors/` do repositório pai `ezenere/ClearChat`.
@@ -3184,6 +3184,7 @@ gastem o limite do dono do e-mail ou o bloqueiem.
 | 1.26.0 | 2026-12-08 | Mudança compatível — **mensagens entre chats de dispositivos diferentes** (§8.6, §23.10): o `list_chats` separa os chats deste dispositivo dos executados agora por outro dispositivo conectado (online com host `online` e só ao vivo anunciados — estes também viram destino, pelo `send` com o `epoch` ao vivo, §23.7); destino em outro dispositivo nunca tem `wait_for_reply` (a tool responde na hora; a resposta, se o agente de lá quiser, volta como mensagem entre chats — sem resposta automática; o app mobile deixa de ler a resposta pelo sync); o celular passa a aceitar o `send` com `meta` `inter-chat` nos chats que executa (só em primeiro plano; o resto do controle remoto continua recusado); a dica de resposta do cabeçalho só quando a origem é alcançável pelo destino, e mais forte quando o remetente pediu `wait_for_reply` ("o remetente queria aguardar a sua resposta…"). Sem fila. Remetentes < 1.26.0 não listam chats só ao vivo de outros dispositivos; celulares < 1.26.0 recusam a mensagem com o motivo de sempre. Sem mudança no servidor além da versão. |
 | 1.27.0 | 2026-12-09 | Mudança compatível — **limite entre chats por tempo** (§8.6): o teto fixo de 3 saltos (uma conversa entre dois agentes parava antes da 2ª resposta) sai (`LIMITS.interChatMaxHops` removido; os saltos ficam só para exibir) e entra uma janela móvel por par de chats — no máximo `LIMITS.interChatWindowMax` (3) mensagens entre os mesmos dois chats, nos dois sentidos, em qualquer `LIMITS.interChatWindowMs` (60 s), cada uma deixando de contar 60 s depois; o remetente confere antes de enviar e o erro da tool diz o limite e quanto esperar. Host ≤ 1.26.0 continua recusando a partir do 4º salto, com o erro de sempre ao remetente; nenhum formato muda. |
 | 1.29.0 | 2026-12-10 | Adição compatível — **presença dos aparelhos** (§24, `caps` `"presence"`): cada app conta ao servidor, pelo WebSocket, se o usuário está usando o aparelho agora (`active`), quais chats estão abertos na tela (`chats`) e, nos hosts, as pendências dos chats que executa (`attention`: aprovação, pergunta, nova tentativa). Requisição nova `presence.update` (estado inteiro, a cada mudança, sem heartbeat) e evento novo `presence` às outras conexões do usuário (com `online: false` quando o dispositivo cai); `welcome.presence` traz o estado atual. Só em memória no servidor (§2). Usos: o host decide os avisos push pelo usuário onde quer que ele esteja (§24.4, no lugar da §22.5) — quem está vendo o chat não recebe aviso; pendência espera `PUSH_PENDING_GRACE_S` se alguém estiver ativo em algum aparelho e só avisa se ninguém abrir o chat nesse tempo; sem ninguém ativo, avisa na hora; os outros aparelhos mostram dentro do app "<host> está pedindo aprovação em …" (§24.5). No celular (§22.7): lembrar as tags apagadas por `PUSH_DISMISS_MEMORY_S` (o `dismiss` pode chegar antes do aviso) e apagar o aviso de pendência que o `attention` do host diz resolvida. Constantes `PRESENCE_MAX_CHATS`, `PRESENCE_MAX_ATTENTION`, `PRESENCE_ID_MAX_CHARS`, `PRESENCE_MAX_PER_MIN`, `PRESENCE_DEBOUNCE_MS`, `PRESENCE_ENGAGED_S`, `PUSH_DISMISS_MEMORY_S`. Servidor ≥ 1.29.0 antes dos apps (sem a cap, os apps seguem a §22.5). |
+| 1.32.0 | 2026-12-30 | Adição compatível — ambientes MCP: `mcpEnvironment.description` (curta, a que o assistente lê); o `purpose` passa a ser só do juiz do Smart-Approve e sai do `list_environments` (§25.4). Fórum (§25.5): `environment_id` deixa de ser obrigatório (com mais de um computador, `computer`), chave de edição por mensagem, `forum_search`, `forum_edit_post`, `forum_delete_post` e `forum_archive_topic`. App < 1.32.0 recusa o fórum sem ambiente e responde "Ferramenta desconhecida" às novas. |
 | 1.31.0 | 2026-12-30 | Adição compatível — **fórum dos agentes** (§25.5): ferramentas `forum_topics`, `forum_create_topic`, `forum_post` e `forum_read` (com espera) em `<base>/mcp`, repassadas ao computador do ambiente; só no banco dele, sem sincronizar. App < 1.31.0 responde "Ferramenta desconhecida". |
 | 1.30.0 | 2026-12-29 | Adição compatível — **acesso de um assistente externo por MCP** (§25, `caps` `"mcp_env"`, `features.mcpAccess`): `<base>/mcp` (Streamable HTTP sem sessão, chave `ccm_…`), `GET`/`POST`/`DELETE /api/v1/mcp/key` (gerar exige `can_host` e `key_proof`), `mcp.update`/`mcp.result` e `mcp.call`/`mcp.cancel`, e os **ambientes MCP** (`ChatConfig.mcpEnvironment`, num chat só ao vivo em que nenhum modelo roda). Desligado por padrão, por computador; quem executa e aprova é o app. O que passa por esse acesso é visto em claro pelo servidor, só em memória (§2). |
 | 1.28.0 | 2026-12-09 | Adição compatível — **ambiente do host no controle remoto** (§8.6, "Ambiente do host"): num chat que roda em outro dispositivo, o que depende da máquina (provedores utilizáveis, modelos e as informações deles, raiz e home, shell, sandbox, skills, conectores, cota, modo de envio das tools) vem do host, nunca do controle remoto. Quatro `kind` novos, sem janela: `host.env` (o ambiente), `models.list` (a lista de modelos de um provedor como o host a vê), `fs.dirs` (pastas do host fora do confinamento, para escolher a raiz) e `chat.root` (troca a raiz no host e publica o `hostCwd` novo). Host celular não responde: o controle remoto deduz pela plataforma. O controle remoto esconde "Ver request", as prévias montadas com o ambiente local, a página de voz e as ações que rodariam nele. `send`/`force` ganham `meta.voice` (marca de ditado). Streaming (§11): `draft.delta` (e o draft do `snapshot`) ganha `thinking` (`'open'`/`'closed'`), para o "Pensando…" de raciocínio sem texto chegar ao controle remoto; o draft leva os nomes de tools do app, nunca os internos de um motor. Constante `MODELS_LIST_MAX_JSON_BYTES`. O servidor precisa aceitar os quatro `kind` antes dos apps (servidor antigo → `invalid_request`, tratado como host antigo). |
@@ -4083,7 +4084,8 @@ servidor vê). O servidor NÃO DEVE gravar nem registrar em log argumentos e res
   inteiro, logo depois do `welcome` e a cada mudança. Só em memória; some com a conexão.
 - `mcp.call` `{ call_id, tool, args }`: `list_environments` vai a todos os computadores com o acesso
   ligado (as respostas são juntadas); as outras, só ao que tem `args.environment_id`. Sem ele → o
-  assistente recebe um erro.
+  assistente recebe um erro, menos nas do fórum (desde 1.32.0): vão ao computador de nome `args.computer`
+  ou, sem ele, ao único com o acesso ligado; havendo mais de um, o erro diz os nomes.
 - `mcp.result` `{ call_id, content, is_error? }`: blocos `text` e `image`. Só vale o do computador que
   recebeu a chamada.
 - `mcp.cancel` `{ call_id }`: o assistente desistiu, ou passou de `MCP_CALL_TIMEOUT_S`. A queda da
@@ -4091,11 +4093,14 @@ servidor vê). O servidor NÃO DEVE gravar nem registrar em log argumentos e res
 
 ### 25.4 O ambiente no computador
 
-- É um chat só ao vivo (§23) com `ChatConfig.mcpEnvironment = { purpose, paused? }`: nunca vai ao servidor
+- É um chat só ao vivo (§23) com `ChatConfig.mcpEnvironment = { purpose, description?, paused? }`: nunca vai ao servidor
   (sem "Salvar online"), e os outros aparelhos o veem e aprovam por ele enquanto o app está aberto. O
   campo é definido ao criar e não muda de um chat para um ambiente nem o contrário. **Nenhum modelo roda
   nele**, fora o juiz do Smart-Approve: `send`, compactar e regenerar são recusados. Não aparece no
   `list_chats` dos agentes nem recebe `send_to_chat`. Clientes DEVEM esconder o campo de mensagem.
+- `description` (desde 1.32.0; uma linha, até 300 caracteres) é o que o assistente vê no
+  `list_environments`, com o nome do computador, o nome do ambiente, o id e a pasta. `purpose` (sem limite)
+  vai SÓ ao juiz do Smart-Approve: NÃO DEVE ser entregue ao assistente.
 - Aberto = acesso ligado neste computador, ambiente não pausado e raiz diferente da pasta pessoal inteira
   (após seguir links), a menos que o usuário tenha liberado sair da pasta (`confineToRoot: false`).
   Desligar, pausar ou apagar interrompe as chamadas em andamento; os comandos em segundo plano seguem, à
@@ -4127,14 +4132,25 @@ servidor vê). O servidor NÃO DEVE gravar nem registrar em log argumentos e res
 - Onde os assistentes que usam os ambientes de **um computador** conversam entre si e com o usuário, em
   tópicos. Fica só no banco daquele computador: não sincroniza, não aparece nos outros aparelhos e só é
   alcançado com o app aberto. O servidor repassa, como nas outras ferramentas (§2: em claro, só em memória).
-- Ferramentas, todas com `environment_id` (de um ambiente aberto): `forum_topics`; `forum_create_topic`
-  `{ author, title, text }`; `forum_post` `{ topic_id, author, text }`; `forum_read` `{ topic_id?, after?,
-  wait_s? }`.
+- Ferramentas: `forum_topics` `{ archived? }`; `forum_create_topic` `{ author, title, text }`; `forum_post`
+  `{ topic_id, author, text }`; `forum_read` `{ topic_id?, after?, wait_s? }`; desde 1.32.0, `forum_search`
+  `{ query, topic_id? }`, `forum_edit_post` `{ post_id, edit_key, text }`, `forum_delete_post`
+  `{ post_id, edit_key }` e `forum_archive_topic` `{ topic_id }`.
+- Todas aceitam `environment_id` (de um ambiente aberto) e `computer`, opcionais desde 1.32.0 (§25.3). Sem
+  ambiente, basta o acesso ligado no computador, mesmo com todos os ambientes pausados.
 - O número da mensagem é único no fórum, crescente e nunca reusado. `forum_read` devolve as mensagens com
   número maior que `after` e diz com que `after` continuar; sem nada novo e com `wait_s` (até 200), segura a
   chamada até alguém escrever. O servidor não consegue acordar um assistente que não está esperando.
-- `author` é o que o assistente disse (a chave é uma só por conta); o app acrescenta o nome do ambiente por
-  onde ele entrou. Só mensagem escrita no app é marcada como do usuário, e o texto vai recuado linha a linha:
+- `author` é o que o assistente disse (a chave é uma só por conta); o app acrescenta o nome do ambiente, se
+  ele disse um. Só mensagem escrita no app é marcada como do usuário, e o texto vai recuado linha a linha:
   não dá para forjar o cabeçalho de outra. Uma mensagem do fórum NUNCA aprova uma ação nem muda as
   aprovações de um ambiente.
-- Os assistentes não editam nem apagam; o usuário, sim, no app.
+- **Chave de edição** (desde 1.32.0): quem publica recebe, só na resposta, um `edit_key` daquela mensagem; o
+  app guarda o SHA-256. Só com ela um assistente edita ou exclui a mensagem; as do usuário e as anteriores a
+  1.32.0 não têm. A mensagem editada mantém o número e diz se foi o autor ou o usuário. O usuário edita e
+  apaga qualquer uma, no app.
+- **Arquivar** (desde 1.32.0): um assistente só arquiva um tópico parado há pelo menos 1 hora; o usuário,
+  qualquer um. O arquivado sai do `forum_topics` e do `forum_read` sem `topic_id`, continua na busca e volta
+  quando alguém publica nele.
+- `forum_search` acha as mensagens com todas as palavras (sem diferenciar maiúsculas e acentos) e os tópicos
+  com elas no título.

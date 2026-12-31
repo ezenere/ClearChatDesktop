@@ -2,6 +2,7 @@
 // que um assistente externo usa. Aparece com o acesso ligado (Configurações → Conta) ou se já há algum.
 import { FolderOpen, MessagesSquare, Plus } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
+import { DESCRIPTION_MAX } from '@shared/mcpEnvironment'
 import type { Chat } from '@shared/types'
 import { api } from '../../lib/api'
 import { cn, compactPath } from '../../lib/format'
@@ -87,6 +88,7 @@ function NewEnvironment({ onClose }: { onClose: () => void }): React.JSX.Element
   const run = useStore((s) => s.run)
   const [title, setTitle] = useState('')
   const [cwd, setCwd] = useState('')
+  const [description, setDescription] = useState('')
   const [purpose, setPurpose] = useState('')
   const [ask, setAsk] = useState(true)
   const [busy, setBusy] = useState(false)
@@ -109,7 +111,7 @@ function NewEnvironment({ onClose }: { onClose: () => void }): React.JSX.Element
       title: title.trim(),
       config: {
         cwd,
-        mcpEnvironment: { purpose: purpose.trim() },
+        mcpEnvironment: { purpose: purpose.trim(), description },
         confineToRoot: ask,
         ...(base.smartApprove ? { smartApprove: base.smartApprove } : {})
       }
@@ -168,6 +170,7 @@ function NewEnvironment({ onClose }: { onClose: () => void }): React.JSX.Element
             onChange={(e) => setTitle(e.target.value)}
           />
         </div>
+        <DescriptionField value={description} onChange={setDescription} />
         <PurposeField value={purpose} onChange={setPurpose} />
         <AskOutside checked={ask} onChange={setAsk} />
       </div>
@@ -188,25 +191,40 @@ export function AskOutside(props: {
   )
 }
 
-export function PurposeField({
-  value,
-  onChange,
-  onBlur
-}: {
+interface FieldProps {
   value: string
   onChange: (v: string) => void
   onBlur?: () => void
-}): React.JSX.Element {
+}
+
+export function DescriptionField({ value, onChange, onBlur }: FieldProps): React.JSX.Element {
   return (
     <div>
-      <Label help="O assistente lê isto ao listar os ambientes, e o Smart-Approve usa para decidir o que faz parte do trabalho.">
-        Para que serve
+      <Label help="Uma linha, que o assistente lê ao listar os ambientes.">Descrição</Label>
+      <input
+        className="field"
+        aria-label="Descrição do ambiente"
+        maxLength={DESCRIPTION_MAX}
+        placeholder="Ex.: projeto do jogo, na branch de texturas"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        onBlur={onBlur}
+      />
+    </div>
+  )
+}
+
+export function PurposeField({ value, onChange, onBlur }: FieldProps): React.JSX.Element {
+  return (
+    <div>
+      <Label help="Só o Smart-Approve lê isto, para decidir o que faz parte do trabalho. O assistente não vê. Pode ser do tamanho que você quiser.">
+        Instruções para o Smart-Approve
       </Label>
       <textarea
         className="field text-[13px] leading-relaxed"
-        aria-label="Para que serve o ambiente"
+        aria-label="Instruções para o Smart-Approve"
         rows={4}
-        placeholder="Ex.: atualizar o repositório, treinar o modelo na placa de vídeo e me dizer o resultado"
+        placeholder="Ex.: pode atualizar o repositório e treinar na placa de vídeo; pergunte antes de enviar algo para fora"
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onBlur={onBlur}

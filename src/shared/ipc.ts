@@ -203,6 +203,7 @@ export const IPC = {
     createTopic: 'forum:createTopic',
     renameTopic: 'forum:renameTopic',
     deleteTopic: 'forum:deleteTopic',
+    archiveTopic: 'forum:archiveTopic',
     post: 'forum:post',
     editPost: 'forum:editPost',
     deletePost: 'forum:deletePost',
@@ -1478,6 +1479,7 @@ export interface ClearApi {
     createTopic(title: string, text: string): Promise<import('./forum').ForumTopic>
     renameTopic(id: number, title: string): Promise<void>
     deleteTopic(id: number): Promise<void>
+    archiveTopic(id: number, on: boolean): Promise<void>
     post(topicId: number, text: string): Promise<number>
     editPost(id: number, text: string): Promise<void>
     deletePost(id: number): Promise<void>

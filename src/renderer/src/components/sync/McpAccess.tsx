@@ -96,8 +96,10 @@ function KeySection(): React.JSX.Element {
         </div>
       </div>
       <p className="text-[13px] text-subtle">
-        No Claude: Personalizar → Conectores → Adicionar conector personalizado. Cole a URL, escolha
-        “Chave de API” como forma de entrar e envie como “Authorization: Bearer”.
+        No Claude: Personalizar → Conectores → Adicionar conector personalizado. Cole a URL,
+        continue e troque o nome para “ClearChat” (o Claude sugere outro, tirado do endereço).
+        Escolha “Chave de API” como forma de entrar e envie como “Authorization: Bearer”. Para mudar
+        o nome depois, remova o conector e adicione de novo.
       </p>
     </div>
   )

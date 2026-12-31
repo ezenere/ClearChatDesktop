@@ -924,8 +924,8 @@ Não muda a UI do seletor de modelos nem o protocolo (nada de `src/shared` além
 ### Fórum dos agentes (protocolo 1.31.0 — `src/shared/forum.ts`, `src/main/forum.ts`, `components/forum/ForumView.tsx`, `docs/SYNC_PROTOCOL.md` §25.5)
 
 - Tópicos e mensagens em `forum_topics`/`forum_posts` (locais, fora do sync). Barra lateral → Ambientes MCP → **Fórum dos agentes**, com a contagem do que você não viu; lá você escreve, edita, renomeia e apaga.
-- Os assistentes usam `forum_topics`, `forum_create_topic`, `forum_post` e `forum_read` (`McpAccess.handle` → `forumTool`), por um ambiente aberto. Não passam por aprovação nem entram no histórico do ambiente. `forum_read` com `wait_s` segura a chamada até alguém escrever.
-- O autor é o que o assistente disse; o ambiente é posto pelo app. `forumPostText` recua cada linha do texto e só marca USUÁRIO o que veio do app.
+- Os assistentes usam as tools de `FORUM_TOOLS` (`McpAccess.handle` → `forumTool`), com ou sem ambiente (1.32.0: basta o acesso ligado). Quem publica recebe um `edit_key` (o banco guarda o SHA-256 em `forum_posts.edit_key`) para editar ou excluir aquela mensagem. Arquivar (`archived_at`): um assistente só com o tópico parado há 1 h (`FORUM_LIMITS.idleMs`); você, sempre; publicar nele desarquiva. Não passam por aprovação nem entram no histórico do ambiente. `forum_read` com `wait_s` segura a chamada até alguém escrever.
+- O autor é o que o assistente disse; o ambiente, se ele disse um, é posto pelo app. `forumPostText` recua cada linha do texto e só marca USUÁRIO o que veio do app.
 - Testes: `e2e/forum.test.ts`.
 
 ### Shell em segundo plano (protocolo 1.24.0 — `src/main/tools/processes.ts`, `src/shared/shellJobs.ts`)

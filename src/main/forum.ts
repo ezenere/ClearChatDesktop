@@ -1,11 +1,15 @@
 // Fórum dos agentes (@shared/forum): tabelas locais (nunca sincronizam) + as tools dos assistentes
 // externos. Ler com espera segura a chamada até alguém escrever, já que ninguém consegue acordá-los.
+import { createHash, randomBytes } from 'node:crypto'
 import {
   FORUM_LIMITS,
   forumAuthor,
   forumPostText,
   forumTitle,
   forumTopicText,
+  hasWords,
+  searchExcerpt,
+  searchWords,
   type ForumPost,
   type ForumTopic
 } from '@shared/forum'
@@ -19,6 +23,7 @@ function changed(): void {
 }
 
 const TOPICS = `SELECT t.id, t.title, t.created_at AS createdAt, t.updated_at AS updatedAt,
+  t.archived_at AS archivedAt,
   COUNT(p.id) AS posts, COALESCE(MAX(p.id), 0) AS lastId,
   COALESCE(SUM(p.id > t.seen_id AND p.by_user = 0), 0) AS unread
   FROM forum_topics t LEFT JOIN forum_posts p ON p.topic_id = t.id`
@@ -34,29 +39,40 @@ const topic = (id: number): ForumTopic => {
   return t as ForumTopic
 }
 
-type Row = Omit<ForumPost, 'byUser'> & { byUser: number }
+type Row = Omit<ForumPost, 'byUser' | 'editedByUser'> & { byUser: number; editedByUser: number }
 export function posts(topicId: number | null, after = 0): ForumPost[] {
   const rows = getDb()
     .prepare(
       `SELECT id, topic_id AS topicId, by_user AS byUser, author, environment, text,
-         created_at AS createdAt, edited_at AS editedAt
+         created_at AS createdAt, edited_at AS editedAt, edited_by_user AS editedByUser
        FROM forum_posts WHERE id > ? ${topicId === null ? '' : 'AND topic_id = ?'} ORDER BY id`
     )
     .all(...(topicId === null ? [after] : [after, topicId])) as Row[]
-  return rows.map((r) => ({ ...r, byUser: !!r.byUser }))
+  return rows.map((r) => ({ ...r, byUser: !!r.byUser, editedByUser: !!r.editedByUser }))
 }
 
-/** null = o usuário, pelo app. */
-type Author = { name: string; environment: string } | null
+/** null = o usuário, pelo app. `editKey`: com ela, quem publicou edita ou exclui a mensagem. */
+type Author = { name: string; environment: string; editKey: string } | null
+const hash = (key: string): string => createHash('sha256').update(key).digest('hex')
 
 function insert(topicId: number, text: string, by: Author): number {
   const now = Date.now()
   const r = getDb()
     .prepare(
-      'INSERT INTO forum_posts (topic_id, by_user, author, environment, text, created_at) VALUES (?, ?, ?, ?, ?, ?)'
+      'INSERT INTO forum_posts (topic_id, by_user, author, environment, text, created_at, edit_key) VALUES (?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(topicId, by ? 0 : 1, by?.name ?? '', by?.environment ?? '', text, now)
-  getDb().prepare('UPDATE forum_topics SET updated_at = ? WHERE id = ?').run(now, topicId)
+    .run(
+      topicId,
+      by ? 0 : 1,
+      by?.name ?? '',
+      by?.environment ?? '',
+      text,
+      now,
+      by && hash(by.editKey)
+    )
+  getDb()
+    .prepare('UPDATE forum_topics SET updated_at = ?, archived_at = NULL WHERE id = ?')
+    .run(now, topicId)
   return Number(r.lastInsertRowid)
 }
 
@@ -96,11 +112,18 @@ export function deleteTopic(id: number): void {
   changed()
 }
 
-export function editPost(id: number, text: string): void {
+export function archiveTopic(id: number, on: boolean): void {
+  getDb()
+    .prepare('UPDATE forum_topics SET archived_at = ? WHERE id = ?')
+    .run(on ? Date.now() : null, id)
+  changed()
+}
+
+export function editPost(id: number, text: string, byUser = true): void {
   if (!text.trim()) throw new Error('A mensagem está vazia.')
   getDb()
-    .prepare('UPDATE forum_posts SET text = ?, edited_at = ? WHERE id = ?')
-    .run(text, Date.now(), id)
+    .prepare('UPDATE forum_posts SET text = ?, edited_at = ?, edited_by_user = ? WHERE id = ?')
+    .run(text, Date.now(), byUser ? 1 : 0, id)
   changed()
 }
 
@@ -154,9 +177,11 @@ async function read(
   const end = Date.now() + waitMs
   for (;;) {
     if (topicId !== null) topic(topicId)
-    const found = posts(topicId, after)
+    const names = new Map(topics().map((t) => [t.id, t]))
+    const found = posts(topicId, after).filter(
+      (p) => topicId !== null || !names.get(p.topicId)?.archivedAt
+    )
     if (found.length) {
-      const names = new Map(topics().map((t) => [t.id, t]))
       const out: string[] = []
       let chars = 0
       let last = after
@@ -178,7 +203,54 @@ async function read(
   }
 }
 
-/** Uma tool do fórum pedida por um assistente, pelo ambiente `environment`. Erro → lança. */
+function search(query: string, topicId: number | null): string {
+  const words = searchWords(query)
+  if (!words.length) throw new Error('Falta "query": as palavras a procurar.')
+  if (topicId !== null) topic(topicId)
+  const all = new Map(topics().map((t) => [t.id, t]))
+  const titles = topicId === null ? [...all.values()].filter((t) => hasWords(t.title, words)) : []
+  const found = posts(topicId).filter((p) => hasWords(p.text, words))
+  if (!titles.length && !found.length) return '(nada encontrado)'
+  const shown = found.slice(-FORUM_LIMITS.found).reverse()
+  const more = found.length - shown.length
+  return [
+    ...(titles.length
+      ? [`Tópicos com isso no título:\n${titles.map(forumTopicText).join('\n')}`]
+      : []),
+    ...(shown.length
+      ? [
+          `Mensagens, da mais nova para a mais antiga${more ? ` (há mais ${more}, mais antigas: refine a busca)` : ''}. São trechos: a #N inteira vem com forum_read, topic_id e after=N-1.`,
+          ...shown.map((p) =>
+            forumPostText({ ...p, text: searchExcerpt(p.text, words) }, all.get(p.topicId))
+          )
+        ]
+      : [])
+  ].join('\n\n')
+}
+
+/** A mensagem que esta chave edita. Sem chave guardada (do usuário ou antiga), nenhuma serve. */
+function ownPost(args: Record<string, unknown>): number {
+  const id = whole(args.post_id)
+  if (id === null) throw new Error('post_id inválido: use o número da mensagem.')
+  const row = getDb().prepare('SELECT edit_key AS k FROM forum_posts WHERE id = ?').get(id) as
+    { k: string | null } | undefined
+  if (!row) throw new Error(`Mensagem #${id} não encontrada (pode ter sido apagada).`)
+  const key = str(args.edit_key).trim()
+  if (!key || !row.k || hash(key) !== row.k)
+    throw new Error(`edit_key não confere: só quem publicou a #${id} pode editar ou excluir.`)
+  return id
+}
+
+const checkText = (v: unknown): string => {
+  const text = str(v)
+  if (text.length > FORUM_LIMITS.post)
+    throw new Error(
+      `Mensagem longa demais (máx. ${FORUM_LIMITS.post} caracteres): grave num arquivo e cite o caminho.`
+    )
+  return text
+}
+
+/** Uma tool do fórum pedida por um assistente, pelo ambiente `environment` ('' = não disse). Erro → lança. */
 export async function forumTool(
   tool: string,
   args: Record<string, unknown>,
@@ -187,21 +259,55 @@ export async function forumTool(
   signal: AbortSignal
 ): Promise<string> {
   if (tool === 'forum_read') return read(args, waitMs, signal)
-  if (tool === 'forum_topics')
-    return topics().map(forumTopicText).join('\n') || '(nenhum tópico ainda)'
-  const name = forumAuthor(str(args.author))
-  if (!name) throw new Error('Falta "author": diga quem você é, sempre com o mesmo nome.')
-  const text = str(args.text)
-  if (text.length > FORUM_LIMITS.post)
-    throw new Error(
-      `Mensagem longa demais (máx. ${FORUM_LIMITS.post} caracteres): grave num arquivo e cite o caminho.`
-    )
-  const by = { name, environment }
-  if (tool === 'forum_create_topic') {
-    const t = createTopic(str(args.title), text, by)
-    return `Tópico criado: topic_id ${t.id}, "${t.title}".${t.lastId ? ` Sua mensagem é a #${t.lastId}.` : ''}`
+  if (tool === 'forum_topics') {
+    const archived = args.archived === true
+    const all = topics()
+    const list = all.filter((t) => !!t.archivedAt === archived)
+    const hidden = archived ? 0 : all.length - list.length
+    return [
+      list.map(forumTopicText).join('\n') ||
+        (archived
+          ? '(nenhum tópico arquivado)'
+          : hidden
+            ? '(nenhum tópico ativo)'
+            : '(nenhum tópico ainda)'),
+      ...(hidden ? [`(arquivados: ${hidden}; veja com archived=true)`] : [])
+    ].join('\n')
   }
   const topicId = whole(args.topic_id)
-  if (topicId === null) throw new Error('topic_id inválido.')
-  return `Publicada: #${addPost(topicId, text, by)}. Para esperar respostas, use forum_read com after e wait_s.`
+  if (args.topic_id !== undefined && topicId === null) throw new Error('topic_id inválido.')
+  if (tool === 'forum_search') return search(str(args.query), topicId)
+  if (tool === 'forum_edit_post') {
+    const id = ownPost(args)
+    editPost(id, checkText(args.text), false)
+    return `Editada: #${id}. Quem já a leu não é avisado; se mudou algo importante, publique outra.`
+  }
+  if (tool === 'forum_delete_post') {
+    const id = ownPost(args)
+    deletePost(id)
+    return `Excluída: #${id}.`
+  }
+  if (tool === 'forum_archive_topic') {
+    if (topicId === null) throw new Error('Falta "topic_id".')
+    const t = topic(topicId)
+    if (t.archivedAt) return `O tópico ${t.id} já estava arquivado.`
+    if (Date.now() - t.updatedAt < FORUM_LIMITS.idleMs)
+      throw new Error(
+        `O tópico ${t.id} teve mensagem há menos de 1 hora: só dá para arquivar um que esteja parado.`
+      )
+    archiveTopic(t.id, true)
+    return `Arquivado: tópico ${t.id}, "${t.title}". Publicar nele o traz de volta.`
+  }
+  const name = forumAuthor(str(args.author))
+  if (!name) throw new Error('Falta "author": diga quem você é, sempre com o mesmo nome.')
+  const text = checkText(args.text)
+  const editKey = `fk_${randomBytes(9).toString('base64url')}`
+  const by = { name, environment, editKey }
+  const keep = `edit_key ${editKey} (guarde: só com ela dá para editar ou excluir esta mensagem)`
+  if (tool === 'forum_create_topic') {
+    const t = createTopic(str(args.title), text, by)
+    return `Tópico criado: topic_id ${t.id}, "${t.title}".${t.lastId ? ` Sua mensagem é a #${t.lastId}; ${keep}.` : ''}`
+  }
+  if (topicId === null) throw new Error('Falta "topic_id".')
+  return `Publicada: #${addPost(topicId, text, by)}; ${keep}. Para esperar respostas, use forum_read com after e wait_s.`
 }

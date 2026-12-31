@@ -204,7 +204,7 @@ test('só os ambientes abertos: chat comum, pausado, pasta pessoal inteira e des
   const m = access()
   assert.deepEqual(m.sent[0], { t: 'mcp.update', enabled: true, environments: [ok.id] })
   const list = await m.call('list_environments')
-  for (const x of [ok.id, ok.root, 'treinar o modelo']) assert.ok(list.text.includes(x), x)
+  for (const x of [ok.id, ok.root]) assert.ok(list.text.includes(x), x)
   for (const id of [paused.id, wide.id, link.id, chat.id, 'x']) {
     assert.ok(!list.text.includes(`environment_id: ${id}`))
     assert.match(
@@ -226,21 +226,24 @@ test('só os ambientes abertos: chat comum, pausado, pasta pessoal inteira e des
   assert.ok((await m.inEnv(ok)('read_file', { path: 'a.txt' })).error)
 })
 
-test('descrição sem limite de tamanho: guardada e entregue inteira, sem esconder os outros ambientes', async () => {
-  const long = `INICIO\n${'regra do projeto; '.repeat(5500)}\nFIM`
-  assert.ok(long.length > 90_000)
-  const big = newEnv({ mcpEnvironment: { purpose: long } })
-  const small = newEnv({ mcpEnvironment: { purpose: 'curta' } })
-  assert.equal(repo.chatsRepo.get(big.id)!.config.mcpEnvironment!.purpose, long)
-  const m = access()
-  const { text } = await m.call('list_environments')
-  assert.ok(text.includes(long), 'inteira, com as quebras de linha')
-  // maior que o teto de um resultado: só o fim dela é cortado
-  repo.chatsRepo.update(big.id, {
-    config: { mcpEnvironment: { purpose: long + 'x'.repeat(200_000) } } as any
-  })
-  const cut = (await m.call('list_environments')).text
-  for (const x of [big.id, small.id, 'curta', 'FIM', '[cortado']) assert.ok(cut.includes(x), x)
+test('a lista: computador, ambiente e descrição; as instruções do Smart-Approve não saem do app', async () => {
+  const long = `SEGREDO\n${'regra do projeto; '.repeat(5500)}\nFIM`
+  const e = newEnv({ mcpEnvironment: { purpose: long, description: ' Projeto\n do jogo ' } })
+  const env = repo.chatsRepo.get(e.id)!.config.mcpEnvironment!
+  assert.equal(env.purpose, long, 'sem limite de tamanho')
+  assert.equal(env.description, 'Projeto do jogo')
+  const { text } = await access().call('list_environments')
+  assert.ok(text.startsWith('PC\n - '), text.slice(0, 200))
+  assert.ok(
+    text.includes(
+      ` - Ambiente ${n}\n    Projeto do jogo\n    environment_id: ${e.id} · pasta: ${e.root}`
+    )
+  )
+  for (const x of ['SEGREDO', 'regra do projeto', 'FIM', 'treinar o modelo'])
+    assert.ok(!text.includes(x), x)
+  // pausar mantém os dois textos
+  repo.chatsRepo.update(e.id, { config: { mcpEnvironment: { ...env, paused: true } } as any })
+  assert.deepEqual(repo.chatsRepo.get(e.id)!.config.mcpEnvironment, { ...env, paused: true })
 })
 
 test('nenhum modelo roda num ambiente, e os agentes dos chats não o veem', async () => {
@@ -809,7 +812,7 @@ test('segundo plano: acompanha por shell_logs; o fim do comando não acorda um m
   const r = await call('shell', { command: 'sleep 1.6; echo treino pronto', background: true })
   assert.match(r.text, /segundo plano como p1/)
   assert.doesNotMatch(r.text, /você será avisado/)
-  assert.match((await call('list_environments')).text, /comandos em segundo plano: p1/)
+  assert.match((await call('shell_list')).text, /p1/)
   assert.match((await call('shell_logs', { id: 'p1', wait_s: 5 })).text, /treino pronto/)
   await sleep(300)
   assert.equal(modelCalls, before)

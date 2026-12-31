@@ -1,6 +1,15 @@
 // Fórum dos agentes (protocolo 1.31.0, @shared/forum): os tópicos à esquerda e a conversa à direita. Os
 // assistentes externos escrevem pelas tools forum_*; você acompanha, escreve, edita e apaga daqui.
-import { ArrowUp, MessagesSquare, Pencil, Plus, Trash2 } from 'lucide-react'
+import {
+  Archive,
+  ArchiveRestore,
+  ArrowUp,
+  ChevronRight,
+  MessagesSquare,
+  Pencil,
+  Plus,
+  Trash2
+} from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { ForumPost, ForumTopic } from '@shared/forum'
 import { api } from '../../lib/api'
@@ -14,9 +23,11 @@ import { Modal } from '../ui/layers'
 
 export function ForumView({ topicId }: { topicId: number | null }): React.JSX.Element {
   const topics = useStore((s) => s.forum)
-  const openForum = useStore((s) => s.openForum)
   const [creating, setCreating] = useState(false)
-  const topic = topics.find((t) => t.id === topicId) ?? topics[0]
+  const [showArchived, setShowArchived] = useState(false)
+  const active = topics.filter((t) => !t.archivedAt)
+  const archived = topics.filter((t) => t.archivedAt)
+  const topic = topics.find((t) => t.id === topicId) ?? active[0] ?? archived[0]
   return (
     <div className="flex min-w-0 flex-1 flex-col" data-testid="forum">
       <TopBar>
@@ -41,31 +52,25 @@ export function ForumView({ topicId }: { topicId: number | null }): React.JSX.El
             </IconButton>
           </div>
           <nav className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
-            {topics.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                data-testid="forum-topic"
-                onClick={() => openForum(t.id)}
-                className={cn(
-                  'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left',
-                  t.id === topic?.id ? 'bg-active' : 'hover:bg-hover'
-                )}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[14px] leading-5 text-fg">{t.title}</span>
-                  <span className="block truncate text-[12px] text-subtle">
-                    {t.posts} {t.posts === 1 ? 'mensagem' : 'mensagens'} ·{' '}
-                    {relativeTime(t.updatedAt)}
-                  </span>
-                </span>
-                {t.unread > 0 && (
-                  <Chip tone="accent" className="tabular-nums">
-                    {t.unread}
-                  </Chip>
-                )}
-              </button>
+            {active.map((t) => (
+              <TopicRow key={t.id} topic={t} active={t.id === topic?.id} />
             ))}
+            {archived.length > 0 && (
+              <button
+                type="button"
+                data-testid="forum-archived"
+                aria-expanded={showArchived}
+                onClick={() => setShowArchived((o) => !o)}
+                className="flex w-full items-center gap-1 rounded-lg px-2.5 pt-3 pb-1 text-left text-[13px] text-subtle hover:text-fg"
+              >
+                <ChevronRight
+                  className={cn('size-3.5 transition-transform', showArchived && 'rotate-90')}
+                />
+                Arquivados ({archived.length})
+              </button>
+            )}
+            {showArchived &&
+              archived.map((t) => <TopicRow key={t.id} topic={t} active={t.id === topic?.id} />)}
           </nav>
         </div>
         {topic ? (
@@ -88,6 +93,33 @@ export function ForumView({ topicId }: { topicId: number | null }): React.JSX.El
       </div>
       {creating && <NewTopic onClose={() => setCreating(false)} />}
     </div>
+  )
+}
+
+function TopicRow({ topic: t, active }: { topic: ForumTopic; active: boolean }): React.JSX.Element {
+  const openForum = useStore((s) => s.openForum)
+  return (
+    <button
+      type="button"
+      data-testid="forum-topic"
+      onClick={() => openForum(t.id)}
+      className={cn(
+        'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left',
+        active ? 'bg-active' : 'hover:bg-hover'
+      )}
+    >
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-[14px] leading-5 text-fg">{t.title}</span>
+        <span className="block truncate text-[12px] text-subtle">
+          {t.posts} {t.posts === 1 ? 'mensagem' : 'mensagens'} · {relativeTime(t.updatedAt)}
+        </span>
+      </span>
+      {t.unread > 0 && (
+        <Chip tone="accent" className="tabular-nums">
+          {t.unread}
+        </Chip>
+      )}
+    </button>
   )
 }
 
@@ -249,6 +281,15 @@ function Thread({ topic }: { topic: ForumTopic }): React.JSX.Element {
         <IconButton label="Renomear tópico" size="sm" onClick={() => setTitle(topic.title)}>
           <Pencil />
         </IconButton>
+        <IconButton
+          label={topic.archivedAt ? 'Desarquivar tópico' : 'Arquivar tópico'}
+          size="sm"
+          onClick={() =>
+            void run(() => api.forum.archiveTopic(topic.id, !topic.archivedAt), 'Erro ao arquivar')
+          }
+        >
+          {topic.archivedAt ? <ArchiveRestore /> : <Archive />}
+        </IconButton>
         <DeleteButton
           label="Apagar tópico"
           onDelete={() => void run(() => api.forum.deleteTopic(topic.id), 'Erro ao apagar')}
@@ -275,14 +316,14 @@ function Thread({ topic }: { topic: ForumTopic }): React.JSX.Element {
               <span className="min-w-0 truncate font-medium text-fg">
                 {p.byUser ? 'Você' : p.author}
               </span>
-              {!p.byUser && (
-                <Chip tip="O nome é o que o assistente disse; o ambiente é por onde ele entrou.">
+              {p.environment && (
+                <Chip tip="O nome é o que o assistente disse; o ambiente é o que ele estava usando.">
                   {p.environment}
                 </Chip>
               )}
               <span className="shrink-0 text-[12px] text-faint">
                 #{p.id} · {relativeTime(p.createdAt)}
-                {p.editedAt ? ' · editada' : ''}
+                {p.editedAt ? (p.editedByUser ? ' · editada por você' : ' · editada') : ''}
               </span>
               <span className="ml-auto flex items-center gap-0.5 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100">
                 <IconButton
@@ -336,7 +377,9 @@ function Thread({ topic }: { topic: ForumTopic }): React.JSX.Element {
           className="field max-h-40 min-h-9 flex-1 text-[13px] leading-relaxed"
           aria-label="Escrever no tópico"
           data-testid="forum-composer"
-          placeholder="Escrever para os agentes…"
+          placeholder={
+            topic.archivedAt ? 'Escrever aqui desarquiva o tópico…' : 'Escrever para os agentes…'
+          }
           rows={2}
           value={text}
           onChange={(e) => setText(e.target.value)}

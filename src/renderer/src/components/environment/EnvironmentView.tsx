@@ -3,6 +3,7 @@
 // (chat/ChatView → ChatStage), sem composer nem modelo.
 import { FolderOpen, PanelRight, Pause, Play, Plug, Settings2 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { environmentDescription } from '@shared/mcpEnvironment'
 import type { Chat, ChatConfig } from '@shared/types'
 import { api } from '../../lib/api'
 import { useConfigFocusScroll } from '../../lib/configFocus'
@@ -16,7 +17,7 @@ import { TopBar } from '../TopBar'
 import { Chip } from '../ui/Chip'
 import { Button, IconButton, Label } from '../ui/controls'
 import { PageSection } from '../ui/pages'
-import { AskOutside, PurposeField } from './EnvironmentList'
+import { AskOutside, DescriptionField, PurposeField } from './EnvironmentList'
 
 type State = { text: string; tone: 'success' | 'warning' | 'neutral'; tip: string }
 
@@ -117,7 +118,7 @@ export function EnvironmentHeader({
 
 export function EmptyEnvironment({ chat }: { chat: Chat }): React.JSX.Element {
   const homeDir = useStore((s) => s.homeDir)
-  const purpose = chat.config.mcpEnvironment?.purpose
+  const description = chat.config.mcpEnvironment?.description
   return (
     <div className="flex animate-fade-in flex-col items-center pt-[16vh] text-center">
       <span className="flex size-11 items-center justify-center rounded-card bg-accent-soft text-accent-strong">
@@ -130,10 +131,8 @@ export function EmptyEnvironment({ chat }: { chat: Chat }): React.JSX.Element {
       <code className="mt-4 font-mono text-[12.5px] text-muted">
         {compactPath(chat.config.cwd, homeDir, 60)}
       </code>
-      {purpose && (
-        <p className="mt-2 max-h-40 max-w-[440px] overflow-y-auto text-[13px] leading-relaxed whitespace-pre-wrap text-muted">
-          {purpose}
-        </p>
+      {description && (
+        <p className="mt-2 max-w-[440px] text-[13px] leading-relaxed text-muted">{description}</p>
       )}
     </div>
   )
@@ -150,6 +149,7 @@ export function EnvironmentConfig({ chat }: { chat: Chat }): React.JSX.Element {
   const env = chat.config.mcpEnvironment!
   const patch = (p: Partial<ChatConfig>): void => patchConfig(chat.id, p)
   const [title, setTitle] = useState(chat.title)
+  const [description, setDescription] = useState(env.description ?? '')
   const [purpose, setPurpose] = useState(env.purpose)
   const [confirm, setConfirm] = useState(false)
   const ref = useRef<HTMLDivElement>(null)
@@ -160,8 +160,10 @@ export function EnvironmentConfig({ chat }: { chat: Chat }): React.JSX.Element {
     if (!cur?.config.mcpEnvironment) return
     const t = title.trim()
     if (t && t !== cur.title) void renameChat(chat.id, t)
-    if (purpose.trim() !== cur.config.mcpEnvironment.purpose.trim())
-      patch({ mcpEnvironment: { ...cur.config.mcpEnvironment, purpose: purpose.trim() } })
+    const was = cur.config.mcpEnvironment
+    const next = { purpose: purpose.trim(), description: environmentDescription(description) }
+    if (next.purpose !== was.purpose.trim() || next.description !== (was.description ?? ''))
+      patch({ mcpEnvironment: { ...was, ...next } })
   }
   // fechar (Esc, ×) com um campo editado também salva
   const latest = useRef(commit)
@@ -195,6 +197,7 @@ export function EnvironmentConfig({ chat }: { chat: Chat }): React.JSX.Element {
               }}
             />
           </div>
+          <DescriptionField value={description} onChange={setDescription} onBlur={commit} />
           <PurposeField value={purpose} onChange={setPurpose} onBlur={commit} />
           {!chat.liveViewer && (
             <div>

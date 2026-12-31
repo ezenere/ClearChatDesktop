@@ -200,6 +200,7 @@ const api: FullClearApi = {
     createTopic: (title, text) => invoke(IPC.forum.createTopic, title, text),
     renameTopic: (id, title) => invoke(IPC.forum.renameTopic, id, title),
     deleteTopic: (id) => invoke(IPC.forum.deleteTopic, id),
+    archiveTopic: (id, on) => invoke(IPC.forum.archiveTopic, id, on),
     post: (topicId, text) => invoke(IPC.forum.post, topicId, text),
     editPost: (id, text) => invoke(IPC.forum.editPost, id, text),
     deletePost: (id) => invoke(IPC.forum.deletePost, id),

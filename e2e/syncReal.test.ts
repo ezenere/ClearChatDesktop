@@ -375,7 +375,7 @@ export default { app, BrowserWindow, session, dialog, ipcMain, nativeImage }`
       title: 'Projeto',
       config: {
         cwd: root,
-        mcpEnvironment: { purpose: 'testes' },
+        mcpEnvironment: { purpose: 'testes', description: 'Pasta de teste' },
         approvalModes: { commands: 'lists', processes: 'always' }
       } as any
     })
@@ -429,14 +429,14 @@ export default { app, BrowserWindow, session, dialog, ipcMain, nativeImage }`
         .map((b) => b.text)
         .join('\n')
     try {
-      assert.equal((await mcp.listTools()).tools.length, 16)
+      assert.equal((await mcp.listTools()).tools.length, 20)
       assert.match(await call('list_environments'), /Nenhum computador/, 'desligado por padrão')
       eng.setMcpAccess(true)
       const list = await waitFor(async () => {
         const t = await call('list_environments')
         return t.includes(chat.id) && t
       }, 'ambiente na lista')
-      assert.match(list, /computador: PC do teste \(linux\)[\s\S]*nome: Projeto/)
+      assert.match(list, /^PC do teste\n - Projeto\n {4}Pasta de teste\n/)
       const id = { environment_id: chat.id }
       assert.match(await call('read_file', { ...id, path: 'a.txt' }), /conteúdo com ação/)
       // precisa de aprovação: volta com o call_id; aprovado, o check_call traz o resultado
@@ -453,10 +453,13 @@ export default { app, BrowserWindow, session, dialog, ipcMain, nativeImage }`
       )
       assert.match(await call('shell_logs', { ...id, id: 'p1', wait_s: 10 }), /pronto/)
       // fórum: um espera, outro escreve
-      await call('forum_create_topic', { ...id, author: 'A', title: 'T', text: 'começo' })
+      const made = await call('forum_create_topic', { author: 'A', title: 'T', text: 'começo' })
       const waiting = call('forum_read', { ...id, after: 1, wait_s: 10 })
       await call('forum_post', { ...id, topic_id: 1, author: 'B', text: 'chegou' })
       assert.match(await waiting, /assistente "B"[\s\S]*\| chegou/)
+      const edit_key = /edit_key (fk_[\w-]+)/.exec(made)![1]
+      await call('forum_edit_post', { post_id: 1, edit_key, text: 'começo corrigido' })
+      assert.match(await call('forum_search', { query: 'COMECO' }), /corrigido/)
       // chave revogada: a porta fecha
       await eng.deleteMcpKey()
       await assert.rejects(call('list_environments'))

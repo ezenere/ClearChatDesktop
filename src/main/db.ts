@@ -53,6 +53,16 @@ function migrate(conn: Database.Database): void {
   ).map((c) => c.name)
   if (ecols.length && !ecols.includes('prompt_hash'))
     conn.exec('ALTER TABLE engine_sessions ADD COLUMN prompt_hash TEXT')
+  // fórum (1.32.0): arquivar, chave de edição por mensagem (até aí, só o usuário editava)
+  const has = (table: string, col: string): boolean =>
+    (conn.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).some(
+      (c) => c.name === col
+    )
+  if (!has('forum_topics', 'archived_at'))
+    conn.exec('ALTER TABLE forum_topics ADD COLUMN archived_at INTEGER')
+  if (!has('forum_posts', 'edited_by_user'))
+    conn.exec('ALTER TABLE forum_posts ADD COLUMN edited_by_user INTEGER NOT NULL DEFAULT 1')
+  if (!has('forum_posts', 'edit_key')) conn.exec('ALTER TABLE forum_posts ADD COLUMN edit_key TEXT')
   // tool `bash` renomeada para `shell` (histórico, configs de chats e personas) — uma vez
   try {
     const r = migrateToolShellRename(conn)

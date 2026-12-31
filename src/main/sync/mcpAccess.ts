@@ -50,7 +50,7 @@ export interface McpRunner {
   environments: () => ExternalEnvironment[]
   jobs: (envId: string) => ProcessInfo[]
   waitJob: (envId: string, id: string, ms: number, signal: AbortSignal) => Promise<void>
-  /** Fórum dos agentes (main/forum.ts); `environment` = por onde o assistente entrou. */
+  /** Fórum dos agentes (main/forum.ts); `environment` = o que o assistente disse usar ('' = nenhum). */
   forum: (
     tool: string,
     args: Record<string, unknown>,
@@ -297,13 +297,20 @@ export class McpAccess {
     const run = this.runner!
     if (tool === 'list_environments') return text(this.listText())
     const envId = str(args.environment_id)
-    if (!this.allowed(envId)) return text('Este ambiente não está aberto neste computador.', true)
+    // o fórum é do computador: basta o acesso ligado (dito um ambiente, ele tem de estar aberto)
+    const noEnv = args.environment_id === undefined && FORUM_TOOLS.includes(tool)
+    const may = (): boolean => (noEnv ? this.enabled() : this.allowed(envId))
+    if (!may())
+      return text(
+        noEnv ? 'O acesso está desligado.' : 'Este ambiente não está aberto neste computador.',
+        true
+      )
     if (tool.startsWith('forum_')) {
       if (!FORUM_TOOLS.includes(tool)) return text(`Ferramenta desconhecida: ${tool}`, true)
-      const { title } = run.environment(envId)!
+      const title = noEnv ? '' : run.environment(envId)!.title
       const ms = Math.min(secs(args.wait_s, 0, MAX_WAIT_S) * 1000, this.t.budgetMs)
       const out = await run.forum(tool, args, title, ms, wait)
-      return this.allowed(envId) ? text(out) : text('Este ambiente foi fechado.', true)
+      return may() ? text(out) : text('O acesso foi fechado.', true)
     }
     const consult = (name: ToolName, a: Record<string, unknown>): Promise<McpResult> =>
       run.runTool(envId, `ext_${randomUUID()}`, name, a, wait, false)
@@ -438,29 +445,19 @@ export class McpAccess {
     )
   }
 
-  /** Primeiro todos os ambientes; as descrições (sem limite de tamanho) vêm depois, inteiras. */
+  /** O `purpose` não aparece aqui: é só do Smart-Approve. */
   private listText(): string {
     const envs = (this.enabled() ? this.runner!.environments() : []).filter((e) => this.open(e))
-    const rows = envs.map((e) => {
-      const jobs = this.runner!.jobs(e.id).filter((j) => j.status === 'running')
-      return [
-        `- environment_id: ${e.id}`,
-        `nome: ${e.title}`,
-        `pasta: ${e.root}`,
-        `fora da pasta: ${e.anywhere ? 'liberado' : 'o usuário aprova cada arquivo'}`,
-        ...(jobs.length ? [`comandos em segundo plano: ${jobs.map(jobText).join('; ')}`] : [])
-      ].join('\n  ')
-    })
-    const purposes = envs
-      .toSorted((x, y) => x.purpose.length - y.purpose.length)
-      .map(
-        (e) =>
-          `Para que serve "${e.title}" (${e.id}):\n${e.purpose.trim() || '(o usuário não disse)'}`
-      )
     return [
-      `computador: ${this.engine.deviceName} (${this.engine.deps.platform})`,
-      ...(rows.length ? rows : ['(nenhum ambiente aberto)']),
-      ...purposes.map((t) => `\n${t}`)
+      this.engine.deviceName,
+      ...(envs.length ? [] : [' (nenhum ambiente aberto)']),
+      ...envs.map((e) =>
+        [
+          ` - ${e.title.replace(/\s+/g, ' ')}`,
+          ...(e.description ? [e.description] : []),
+          `environment_id: ${e.id} · pasta: ${e.root}`
+        ].join('\n    ')
+      )
     ].join('\n')
   }
 
@@ -477,5 +474,3 @@ export class McpAccess {
     })
   }
 }
-
-const jobText = (j: ProcessInfo): string => `${j.id}${j.name ? ` "${j.name}"` : ''}`

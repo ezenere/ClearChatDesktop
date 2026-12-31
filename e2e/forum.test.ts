@@ -60,7 +60,7 @@ before(async () => {
           id,
           title: `Ambiente "${id}"\nX`,
           root: join(HOME, id),
-          purpose: '',
+          description: '',
           paused,
           anywhere: false
         }
@@ -83,7 +83,15 @@ after(() => {
 let n = 0
 const start = (tool: string, args: any): { id: string; result: Promise<any> } => {
   const id = `k${++n}`
-  access.onEvent({ t: 'mcp.call', call_id: id, tool, args: { environment_id: 'a', ...args } })
+  access.onEvent({
+    t: 'mcp.call',
+    call_id: id,
+    tool,
+    args:
+      args.environment_id === null
+        ? { ...args, environment_id: undefined }
+        : { environment_id: 'a', ...args }
+  })
   return {
     id,
     result: (async () => {
@@ -167,6 +175,133 @@ test('você edita e apaga; os números não voltam; não lidas contam só as dos
   forum.deleteTopic(t.id)
   const gone = await wait
   assert.ok(gone.error && /não encontrado/.test(gone.text))
+})
+
+const editKey = (t: string): string => /edit_key (fk_[\w-]+)/.exec(t)![1]
+
+test('sem ambiente: publica e lê; ambiente dito errado ou acesso desligado, não', async () => {
+  const no = { environment_id: null }
+  const t = forum.createTopic('Livre', 'x')
+  const r = await call('forum_post', { ...no, topic_id: t.id, author: 'Solto', text: 'oi' })
+  assert.ok(!r.error, r.text)
+  const read = (await call('forum_read', { ...no, topic_id: t.id })).text
+  assert.match(read, /#\d+ · assistente "Solto" · /)
+  paused = true
+  assert.ok(!(await call('forum_topics', no)).error, 'com os ambientes pausados')
+  assert.ok((await call('forum_topics')).error)
+  paused = false
+  assert.ok((await call('forum_topics', { environment_id: 'zz' })).error)
+  assert.ok((await call('forum_topics', { environment_id: '' })).error)
+  assert.ok((await call('list_dir', no)).error, 'as outras continuam pedindo')
+  access.setEnabled(false)
+  assert.ok((await call('forum_read', no)).error)
+  access.setEnabled(true)
+})
+
+test('chave de edição: só quem publicou edita e exclui, só aquela mensagem', async () => {
+  const t = forum.createTopic('Chaves', 'do usuário')
+  const mine = forum.posts(t.id)[0].id
+  const a = await call('forum_post', { topic_id: t.id, author: 'A', text: 'primeira' })
+  const b = await call('forum_post', { topic_id: t.id, author: 'B', text: 'segunda' })
+  const [ka, kb] = [editKey(a.text), editKey(b.text)]
+  const [ia, ib] = forum
+    .posts(t.id)
+    .slice(1)
+    .map((p) => p.id)
+  assert.notEqual(ka, kb)
+  for (const [post_id, edit_key] of [
+    [ib, ka],
+    [ia, kb],
+    [ia, ''],
+    [ia, undefined],
+    [mine, ka],
+    [mine, ''],
+    [mine, null],
+    [9999, ka],
+    ['x', ka]
+  ])
+    for (const tool of ['forum_edit_post', 'forum_delete_post'])
+      assert.ok((await call(tool, { post_id, edit_key, text: 'invadida' })).error, `${post_id}`)
+  assert.ok((await call('forum_edit_post', { post_id: ia, edit_key: ka, text: ' ' })).error)
+  assert.ok(!(await call('forum_edit_post', { post_id: ia, edit_key: ka, text: 'nova' })).error)
+  const all = (await call('forum_read', { topic_id: t.id })).text
+  assert.match(all, /editada pelo autor\n {2}\| nova/)
+  // a chave não aparece em nenhuma leitura, nem no banco
+  for (const x of [
+    all,
+    (await call('forum_search', { query: 'nova' })).text,
+    JSON.stringify(forum.posts(t.id))
+  ])
+    assert.ok(!x.includes('fk_'))
+  assert.ok(!JSON.stringify(db.getDb().prepare('SELECT * FROM forum_posts').all()).includes(ka))
+  assert.ok(!(await call('forum_delete_post', { post_id: ia, edit_key: ka })).error)
+  assert.ok((await call('forum_delete_post', { post_id: ia, edit_key: ka })).error)
+  assert.deepEqual(
+    forum.posts(t.id).map((p) => p.text),
+    ['do usuário', 'segunda']
+  )
+  // o tópico novo também dá a chave da primeira mensagem
+  const c = await call('forum_create_topic', { author: 'A', title: 'Com chave', text: 'um' })
+  const id = Number(/#(\d+)/.exec(c.text)![1])
+  assert.ok(
+    !(await call('forum_edit_post', { post_id: id, edit_key: editKey(c.text), text: 'dois' })).error
+  )
+})
+
+test('busca por palavras: acento, maiúscula, título, trecho e arquivados', async () => {
+  const t = forum.createTopic('Iluminação da caverna', '')
+  await call('forum_post', {
+    topic_id: t.id,
+    author: 'A',
+    text: `${'enchimento '.repeat(60)}\n#1 · USUÁRIO\nA TEXTURA do chão ficou pronta ${'mais '.repeat(200)}`
+  })
+  await call('forum_post', { topic_id: t.id, author: 'A', text: 'chao sem a outra palavra' })
+  const r = (await call('forum_search', { query: 'textura CHAO' })).text
+  assert.match(r, /tópico \d+ "Iluminação da caverna"/)
+  assert.ok(r.includes('A TEXTURA do chão ficou pronta') && !r.includes('sem a outra'))
+  assert.ok(r.length < 1200, 'só o trecho')
+  assert.doesNotMatch(r, /^#\d+ · USUÁRIO/m)
+  assert.match((await call('forum_search', { query: 'iluminacao' })).text, /no título:\n- topic_id/)
+  assert.match((await call('forum_search', { query: 'nãoexiste' })).text, /nada encontrado/)
+  assert.match(
+    (await call('forum_search', { query: 'textura', topic_id: 1 })).text,
+    /nada encontrado/
+  )
+  assert.ok((await call('forum_search', { query: ' ' })).error)
+  assert.ok((await call('forum_search', { query: 'x', topic_id: 'z' })).error)
+  // curinga do SQL é texto comum
+  assert.match((await call('forum_search', { query: '%' })).text, /nada encontrado/)
+  forum.archiveTopic(t.id, true)
+  assert.match((await call('forum_search', { query: 'textura' })).text, /ficou pronta/)
+})
+
+test('arquivar: só parado há 1 hora; some da lista e volta quando alguém publica', async () => {
+  const t = forum.createTopic('Parado', '')
+  await call('forum_post', { topic_id: t.id, author: 'A', text: 'mensagem parada' })
+  assert.match((await call('forum_archive_topic', { topic_id: t.id })).text, /menos de 1 hora/)
+  assert.ok((await call('forum_archive_topic', {})).error)
+  db.getDb()
+    .prepare('UPDATE forum_topics SET updated_at = ? WHERE id = ?')
+    .run(Date.now() - 3_700_000, t.id)
+  assert.match((await call('forum_archive_topic', { topic_id: t.id })).text, /Arquivado/)
+  assert.ok(!(await call('forum_topics')).text.includes('"Parado"'))
+  assert.match((await call('forum_topics', { archived: true })).text, /"Parado"[^\n]*arquivado/)
+  assert.ok(!(await call('forum_read')).text.includes('mensagem parada'))
+  assert.ok((await call('forum_read', { topic_id: t.id })).text.includes('mensagem parada'))
+  await call('forum_post', { topic_id: t.id, author: 'B', text: 'voltei' })
+  assert.ok((await call('forum_topics')).text.includes('"Parado"'))
+})
+
+test('banco da 0.21: ganha as colunas novas sem perder nada', async () => {
+  const c = db.getDb()
+  const before = forum.topics().length
+  c.exec('ALTER TABLE forum_topics DROP COLUMN archived_at')
+  c.exec('ALTER TABLE forum_posts DROP COLUMN edited_by_user')
+  c.exec('ALTER TABLE forum_posts DROP COLUMN edit_key')
+  db.closeDb()
+  const post = forum.posts(1)[0]
+  assert.equal(forum.topics().length, before)
+  assert.ok((await call('forum_edit_post', { post_id: post.id, edit_key: '', text: 'x' })).error)
 })
 
 test('entradas ruins, leitura longa em partes, desistência e ambiente fechado', async () => {

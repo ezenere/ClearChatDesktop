@@ -4022,7 +4022,7 @@ export function externalEnvironment(chatId: string): ExternalEnvironment | null 
     id: chat.id,
     title: chat.title || 'Ambiente MCP',
     root: chat.config.cwd,
-    purpose: env.purpose,
+    description: env.description ?? '',
     paused: !!env.paused,
     anywhere: chat.config.confineToRoot === false
   }
@@ -4032,7 +4032,7 @@ export interface ExternalEnvironment {
   id: string
   title: string
   root: string
-  purpose: string
+  description: string
   paused: boolean
   /** Pode trabalhar fora da pasta sem perguntar. */
   anywhere: boolean

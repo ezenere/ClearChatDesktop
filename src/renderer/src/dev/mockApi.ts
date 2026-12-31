@@ -2591,7 +2591,7 @@ export function createMockApi(scenario: string): ClearApi {
   }
 
   // Fórum dos agentes (?scenario=mcp-access)
-  const forumNames: { id: number; title: string }[] = []
+  const forumNames: { id: number; title: string; archivedAt: number | null }[] = []
   const forumPosts: ForumPost[] = []
   const forumSeen = new Set<number>()
   const forumAdd = (topicId: number, text: string, author = '', environment = ''): void => {
@@ -2603,7 +2603,8 @@ export function createMockApi(scenario: string): ClearApi {
       environment,
       text,
       createdAt: Date.now() - 600_000 + forumPosts.length * 60_000,
-      editedAt: null
+      editedAt: null,
+      editedByUser: false
     })
   }
   const forumTopics = (): ForumTopic[] =>
@@ -2623,8 +2624,9 @@ export function createMockApi(scenario: string): ClearApi {
       .sort((a, b) => b.updatedAt - a.updatedAt)
   if (scenario === 'mcp-access') {
     forumNames.push(
-      { id: 1, title: 'Divisão do trabalho' },
-      { id: 2, title: 'Resultado do treino' }
+      { id: 1, title: 'Divisão do trabalho', archivedAt: null },
+      { id: 2, title: 'Resultado do treino', archivedAt: null },
+      { id: 3, title: 'Configurar a placa de vídeo', archivedAt: now }
     )
     const env = 'Treino na placa de vídeo'
     forumAdd(
@@ -2643,6 +2645,7 @@ export function createMockApi(scenario: string): ClearApi {
       'Claude dos testes',
       env
     )
+    forumAdd(3, 'Driver instalado, pode arquivar.', 'Claude do treino')
     forumAdd(2, 'Época 3 terminou: perda `0,184`.', 'Claude do treino', env)
   }
 
@@ -2657,6 +2660,7 @@ export function createMockApi(scenario: string): ClearApi {
       config: {
         ...DEFAULT_CHAT_CONFIG(root),
         mcpEnvironment: {
+          description: 'Repositório do treino, na placa de vídeo',
           purpose: 'Atualizar o repositório, treinar o modelo e dizer o resultado.'
         },
         approvalModes: { commands: 'smart', processes: 'smart' }
@@ -3458,7 +3462,7 @@ export function createMockApi(scenario: string): ClearApi {
       topics: () => delay(forumTopics()),
       posts: (tid) => delay(forumPosts.filter((p) => p.topicId === tid)),
       createTopic: async (title, text) => {
-        const t = { id: forumNames.length + 1, title }
+        const t = { id: forumNames.length + 1, title, archivedAt: null }
         forumNames.push(t)
         if (text) forumAdd(t.id, text)
         emit({ type: 'forum-changed' })
@@ -3466,6 +3470,10 @@ export function createMockApi(scenario: string): ClearApi {
       },
       renameTopic: async (tid, title) => {
         forumNames.find((t) => t.id === tid)!.title = title
+        emit({ type: 'forum-changed' })
+      },
+      archiveTopic: async (tid, on) => {
+        forumNames.find((t) => t.id === tid)!.archivedAt = on ? Date.now() : null
         emit({ type: 'forum-changed' })
       },
       deleteTopic: async (tid) => {
@@ -3483,7 +3491,7 @@ export function createMockApi(scenario: string): ClearApi {
       editPost: async (pid, text) => {
         Object.assign(
           forumPosts.find((p) => p.id === pid)!,
-          { text, editedAt: Date.now() }
+          { text, editedAt: Date.now(), editedByUser: true }
         )
         emit({ type: 'forum-changed' })
       },

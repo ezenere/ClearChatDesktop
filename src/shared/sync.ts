@@ -10,7 +10,7 @@ export const OFFICIAL_SYNC_LABEL = 'clear.ezenere.com'
 /** Faixa de versões do protocolo que este app fala. */
 export const SYNC_PROTOCOL = 1
 /** Versão do contrato que este app implementa (docs/SYNC_PROTOCOL.md; vai no `host.env`, §8.6). */
-export const SYNC_PROTOCOL_VERSION = '1.31.0'
+export const SYNC_PROTOCOL_VERSION = '1.32.0'
 
 export type SyncServerKind = 'official' | 'self'
 
