@@ -11,6 +11,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  realpathSync,
   readFileSync,
   renameSync,
   rmSync,
@@ -22,7 +23,10 @@ import type { AddressInfo } from 'node:net'
 import { homedir, tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 
-const TMP = mkdtempSync(join(process.env.CLEARCHAT_TEST_TMP || tmpdir(), 'clearchat-mcpacc-'))
+// caminho real: no macOS o tmpdir é /var/… → /private/var/… e o app mostra o caminho resolvido
+const TMP = realpathSync(
+  mkdtempSync(join(process.env.CLEARCHAT_TEST_TMP || tmpdir(), 'clearchat-mcpacc-'))
+)
 const HOME = join(TMP, 'home')
 mkdirSync(HOME)
 process.env.HOME = HOME
